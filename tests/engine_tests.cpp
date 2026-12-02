@@ -405,21 +405,64 @@ int main()
         run(e, 4410);
         CHECK(e.voicesSounding() == 2, "split: %d voices", e.voicesSounding());
     }
-    /* the CPU: 16 voices, both layers, effects, 10 s of audio */
+    /* 24 BASIC PROGRAM voices stay under the safety (0.8); two saws or a stack in phase, under 0 dBFS */
     {
+        auto peak = [](const Program &p, const std::vector<int> &notes) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            for (int n : notes)
+                e.noteOn(n, 1.0f);
+            return run(e, 48000 * 3).peak;
+        };
+        std::vector<int> close, wide;
+        for (int k = 0; k < 24; k++) {
+            close.push_back(48 + k);
+            wide.push_back(36 + 2 * k);
+        }
+        Program p;
+        programInit(p);
+        float chordPeak = std::max(peak(p, close), peak(p, wide));
+        Program u = p;
+        u.layer[0][L_UNISON] = 1;
+        u.layer[0][L_UNI_MODE] = 23;
+        float uniPeak = 0.0f;
+        for (int d : {0, 8, 16}) {
+            u.layer[0][L_UNI_DETUNE] = (int16_t)d;
+            uniPeak = std::max(uniPeak, peak(u, {48}));
+        }
+        std::printf("  24 voices: peak %.3f, UNISON 24: peak %.3f\n", chordPeak, uniPeak);
+        CHECK(chordPeak < 0.8f && uniPeak < 0.8f, "24 voices reach the safety (%.3f, UNISON %.3f)", chordPeak, uniPeak);
+        Program t = p;
+        t.layer[0][L_O2_SHAPE] = t.layer[0][L_O1_SHAPE];
+        t.layer[0][L_OSC_MIX] = 64;
+        u.layer[0][L_UNI_DETUNE] = 0;
+        u.layer[0][L_O1_RESET] = u.layer[0][L_O2_RESET] = 1;
+        float hot = std::max(peak(t, close), peak(u, {48}));
+        std::printf("  two saws, a stack in phase: peak %.3f\n", hot);
+        CHECK(hot < 1.0f, "the output reaches 0 dBFS (%.3f)", hot);
+    }
+    /* the real-time factor of UNISON 24 at 48 kHz in each QUALITY */
+    for (int q = 0; q < 2; q++) {
         Engine e;
         e.prepare(48000.0);
-        Program p = FACTORY[0];
-        p.prog[G_LAYER_MODE] = LM_STACK;
-        p.layer[0][L_FX_ON] = p.layer[1][L_FX_ON] = 1;
-        p.layer[0][L_FX_TYPE] = p.layer[1][L_FX_TYPE] = FX_REVERB;
+        e.setQuality(q);
+        Program p;
+        programInit(p);
+        p.layer[0][L_O2_SHAPE] = p.layer[0][L_O1_SHAPE];
+        p.layer[0][L_OSC_MIX] = 64;
+        p.layer[0][L_UNISON] = 1;
+        p.layer[0][L_UNI_MODE] = 23;
+        p.layer[0][L_UNI_DETUNE] = 8;
+        p.layer[0][L_FX_ON] = 1;
+        p.layer[0][L_FX_TYPE] = FX_REVERB;
         e.setProgram(p);
-        for (int n = 0; n < 8; n++)
-            e.noteOn(40 + n * 5, 0.9f);
+        e.noteOn(48, 0.9f);
         auto t0 = std::chrono::steady_clock::now();
         run(e, 48000 * 10);
         double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        std::printf("  CPU: 16 voices + 2 effects: %.1f %% of one core\n", s * 10.0);
+        std::printf("  CPU: UNISON 24, %s: real-time factor %.3f (%d voices)\n", q ? "HIGH" : "ECO", s / 10.0,
+                    e.voicesSounding());
     }
     /* a Rev2 SysEx program (made up here, packed as a Rev2 sends it): read back into a program */
     {

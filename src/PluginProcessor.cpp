@@ -55,9 +55,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayou
         })));
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"low_hold", 1}, "Low Hold", false));
     layout.add(std::make_unique<juce::AudioParameterFloat>(
-        juce::ParameterID{"volume", 1}, "Master Volume", juce::NormalisableRange<float>(0.0f, 1.0f), 0.7f,
+        juce::ParameterID{"volume", 1}, "Master Volume", juce::NormalisableRange<float>(0.0f, 1.0f), VOLUME_DEFAULT,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            return v <= 0.0001f ? juce::String("-inf") : juce::String(20.0f * std::log10(v * v * 2.0f), 1) + " dB";
+            return v <= 0.0001f ? juce::String("-inf") : juce::String(20.0f * std::log10(volumeGain(v)), 1) + " dB";
         })));
     return layout;
 }
@@ -341,7 +341,6 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int)
     pendingSet.store(true);
     started = false;
     sentVoices = -1;
-    lastGain = -1.0f;
 }
 
 void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
@@ -437,6 +436,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
                  (int)std::lround(apvts.getRawParameterValue("lsplit_point")->load()),
                  apvts.getRawParameterValue("low_hold")->load() > 0.5f);
     engine.setQuality(apvts.getRawParameterValue("quality")->load() > 0.5f ? 1 : 0);
+    engine.setVolume(apvts.getRawParameterValue("volume")->load());
 
     /* the panel's commands */
     {
@@ -520,14 +520,6 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         }
     }
 
-    float vol = apvts.getRawParameterValue("volume")->load();
-    float gain = vol * vol * 2.0f;
-    if (lastGain < 0.0f)
-        lastGain = gain;
-    buffer.applyGainRamp(0, 0, n, lastGain, gain);
-    if (buffer.getNumChannels() > 1)
-        buffer.applyGainRamp(1, 0, n, lastGain, gain);
-    lastGain = gain;
     for (int c = 2; c < buffer.getNumChannels(); c++)
         buffer.clear(c, 0, n);
 }

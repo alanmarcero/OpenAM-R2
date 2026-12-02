@@ -115,7 +115,6 @@ private:
     int sentVoices = -1;
     bool started = false;
     int program = 0;
-    float lastGain = -1.0f;
     int transpose = 0;
     rv::LowSplit lowSplit;                      /* LOW SPLIT on the MIDI notes */
     std::atomic<bool> panicPending{false};

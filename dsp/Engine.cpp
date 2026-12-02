@@ -74,7 +74,8 @@ const float DIV_SPB[NDIVIDE] = {0.5f, 1, 2, 2, 2, 3, 4, 4, 4, 6, 8, 12, 16};   /
 const float DIV_SWING[NDIVIDE] = {0, 0, 0, 0.1667f, 0.3333f, 0, 0, 0.1667f, 0.3333f, 0, 0, 0, 0};
 
 enum { K_ARP = 1000, K_UNI = 2000, K_SEQ = 3000 };
-constexpr float VOICE_GAIN = 0.32f;           /* a voice's level: a four-note chord of the BASIC PROGRAM about -10 dB RMS */
+/* 24 BASIC PROGRAM voices stay under the safety at the default volume */
+constexpr float VOICE_GAIN = 0.13f;
 
 inline float envSec(float v) { return v <= 0.0f ? 0.0005f : 0.0005f * std::exp2(v * (15.9f / 127.0f)); }   /* 0.5 ms .. 30 s */
 /* the Rev2's filter envelope as measured on its recordings: attack and decay times at 0, 25, 50, 75 and 100 %,
@@ -161,6 +162,7 @@ void Engine::prepare(double sampleRate)
         L_[l].dcL = L_[l].dcR = L_[l].dcxL = L_[l].dcxR = 0.0f;
     }
     dcR = 1.0f - 2.0f * PI * 8.0f / sr;
+    volNow = vol;
     for (float &c : ctl)
         c = 0.0f;
     gpos = CH;
@@ -344,7 +346,6 @@ void Engine::playNote(int l, int key, int note, float vel)
     if (P[L_UNISON] && key >= K_ARP) {
         n = std::max(1, std::min<int>(P[L_UNI_MODE] == UNI_CHORD ? 1 : P[L_UNI_MODE] + 1, cap(l)));
         det = (float)P[L_UNI_DETUNE] * 3.0f;
-        L_[l].uniN = n;
     }
     for (int j = 0; j < n; j++) {
         int i = findVoice(l);
@@ -465,6 +466,11 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
     }
     ly.lastPitch = (float)note;
     ly.lastNote = note;
+    if (fresh) {
+        /* free-running oscillators: a silent voice starts at a random phase */
+        v.o1.ph = 0.5f * (rndF(v.seed) + 1.0f);
+        v.o2.ph = 0.5f * (rndF(v.seed) + 1.0f);
+    }
     if (retrig || fresh) {
         if (P[L_O1_RESET])
             v.o1.ph = 0.0f;
@@ -570,7 +576,6 @@ void Engine::unisonUpdate(int l, bool newKey)
             k++;
         }
     }
-    ly.uniN = n;
     if (k == 0) {
         /* strike: free the layer's unison voices and start n */
         for (int i = base; i < base + c; i++)
@@ -1282,8 +1287,6 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* the amplifier */
     float avs = 1.0f - (float)P[L_AVEL] / 127.0f * (1.0f - v.vel);
     float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN;
-    if ((v.key == K_UNI || (v.key >= K_ARP && P[L_UNISON])) && ly.uniN > 1)
-        pgm *= 1.0f / std::sqrt((float)ly.uniN);   /* (a stack as loud as a fat note, not N notes) */
     /* the pan */
     float pan;
     if (P[L_PAN_MODE] == 0)
@@ -1570,19 +1573,20 @@ void Engine::chunk()
         ly.fx.process(bufL[l], bufR[l], CH);
         ly.lastOut = 0.5f * (bufL[l][CH - 1] + bufR[l][CH - 1]);
     }
-    /* a safety at the output: untouched up to -2 dB, then rounded off below full scale, so a big chord with the filter
-     * wide open never clips the host's or the interface's output (which crackles) */
+    /* a soft limit from -2 dB to -0.2 dB after MASTER VOLUME, so no volume setting clips */
     auto safe = [](float x) {
         float a = std::fabs(x);
         if (a <= 0.8f)
             return x;
-        float y = 0.8f + 0.2f * std::tanh((a - 0.8f) * 5.0f);
+        float y = 0.8f + 0.18f * std::tanh((a - 0.8f) * (1.0f / 0.18f));
         return x < 0.0f ? -y : y;
     };
     for (int s = 0; s < CH; s++) {
-        outL[s] = safe(bufL[0][s] + bufL[1][s]);
-        outR[s] = safe(bufR[0][s] + bufR[1][s]);
+        float g = volNow + (vol - volNow) * (float)(s + 1) / (float)CH;
+        outL[s] = safe(g * (bufL[0][s] + bufL[1][s]));
+        outR[s] = safe(g * (bufR[0][s] + bufR[1][s]));
     }
+    volNow = vol;
 }
 
 void Engine::render(float *L, float *R, int n)

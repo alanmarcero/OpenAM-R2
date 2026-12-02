@@ -2,8 +2,8 @@
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 /* REEVES' engine: a Prophet Rev2 in the manner of PROPHET 67 (its oscillators, ladder and envelopes).
  *
- *   voices     8, 16 (the Rev2's two models) or 24, shared by the layers: SINGLE all to A, STACK A+B and SPLIT A|B
- *              half each. Two oscillators (sawtooth, saw+tri, triangle, pulse, each with SHAPE MOD), a square sub an octave
+ *   voices     8, 16 or 24 (the Rev2 has 8 or 16), shared by the layers: SINGLE all to A, STACK A+B and SPLIT A|B half
+ *              each. Two oscillators (sawtooth, saw+tri, triangle, pulse, each with SHAPE MOD), a square sub an octave
  *              under oscillator 1, white noise, hard sync, OSC SLOP (each oscillator's own slow drift), glide (four
  *              modes, each oscillator its own rate), KEY ON/OFF and NOTE RESET per oscillator
  *   filter     a Curtis-style low-pass, 4-pole (24 dB, four saturating OTA stages, self-oscillating) or 2-pole (12 dB, a
@@ -27,6 +27,9 @@
 namespace rv
 {
 constexpr int MAXV = 24, CH = 16, NKEYS = 32;
+/* MASTER VOLUME (0..1): about 0 dB at 0.7, +6 dB at 1 */
+constexpr float VOLUME_DEFAULT = 0.7f;
+constexpr float volumeGain(float v) { return 2.0f * v * v; }
 /* the values ramped across a chunk */
 enum { SM_G1, SM_G2, SM_GS, SM_GN, SM_CUT, SM_ENV, SM_RES, SM_AM, SM_AMT, SM_BASE, SM_PGM, SM_PAN, SM_INC1, SM_INC2, NSM };
 
@@ -42,6 +45,7 @@ public:
     void setProgramParam(int p, int v);
     void setVoices(int n);                       /* 8, 16 or 24 */
     void setQuality(int q) { quality = q ? 1 : 0; }   /* 1 HIGH: the filters at 4x; 0 ECO: at 2x */
+    void setVolume(float v) { vol = volumeGain(v); }
     int voiceCount() const { return nVoices; }
 
     void noteOn(int note, float vel);            /* vel 0..1 */
@@ -154,7 +158,6 @@ private:
         float outLvl = 0.0f, lastOut = 0.0f;
         float trackHz = 0.0f;
         float dcL = 0, dcR = 0, dcxL = 0, dcxR = 0;   /* the DC blocker */
-        int uniN = 1;                            /* voices in the unison now */
         float fxDst[3] = {};                     /* FX MIX, P1, P2 from the newest voice's modulation */
     };
 
@@ -163,6 +166,7 @@ private:
     Voice V[MAXV];
     int nVoices = MAXV, quality = 1;
     float sr = 44100.0f;
+    float vol = volumeGain(VOLUME_DEFAULT), volNow = volumeGain(VOLUME_DEFAULT);
     const float *tab = nullptr;
     uint32_t ageN = 0, noiseSeed = 0x2545F491u;
     float bendV = 0, mwV = 0, prV = 0, brV = 0, ftV = 0, exV = 0;
