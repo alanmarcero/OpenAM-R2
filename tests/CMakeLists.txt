@@ -18,7 +18,7 @@ else()
 endif()
 
 # the SysEx codecs: sysex_tests presets/Alan-M_Prophet_08_Patches_rev4.syx ['08 factory bank] [Rev2 factory bank]
-add_executable(sysex_tests sysex_tests.cpp ${R}/dsp/P08Syx.cpp ${R}/dsp/Rev2Syx.cpp ${R}/dsp/Params.cpp)
+add_executable(sysex_tests sysex_tests.cpp ${R}/dsp/P08Program.cpp ${R}/dsp/P08Syx.cpp ${R}/dsp/Rev2Syx.cpp ${R}/dsp/Params.cpp)
 target_include_directories(sysex_tests PRIVATE ${R}/dsp)
 if(NOT MSVC)
     target_compile_options(sysex_tests PRIVATE -O2 -Wall -Wextra)

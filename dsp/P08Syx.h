@@ -3,6 +3,7 @@
 // The Prophet '08's program dumps: F0 01 23 02 <bank> <program> <439 packed bytes> F7, and the edit buffer's:
 // F0 01 23 03 <439 packed bytes> F7. A program unpacks to 384 bytes (docs/SYSEX.md).
 #pragma once
+#include "Params.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -10,8 +11,6 @@
 
 namespace rv
 {
-constexpr int P08_BYTES = 384;
-
 struct P08Dump {
     int bank = -1, number = -1;                  // -1: the edit buffer
     std::array<uint8_t, P08_BYTES> raw{};

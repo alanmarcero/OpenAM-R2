@@ -28,8 +28,10 @@ An '08 field counts as known when the '08 manual's table and an editor written a
 KnobKraft) agree on it, or when a test vector shows it. Sequential never published the Rev2's byte layout, so a
 Rev2 field counts as known when two of the three editors agree on it.
 
-The test vectors are two '08 factory programs that Sequential converted into Rev2 factory programs without changes:
-A/D Test ('08 bank 1 program 126, Rev2 bank 3 program 127) and Filter Test ('08 1/127, Rev2 3/125).
+The test vectors are two '08 factory programs that Sequential converted into Rev2 factory programs: A/D Test ('08
+bank 1 program 126, Rev2 bank 3 program 127) and Filter Test ('08 1/127, Rev2 3/125). Filter Test's layer A also
+carries hand edits that no rule makes: a mono delay (mix 50, parameters 85 and 0) and LFO 1 at frequency 41, square,
+to Pan, with amount 0.
 Bank and program numbers in this file are the dump bytes; the synths show each one plus one.
 
 ## Messages
@@ -262,6 +264,15 @@ controllers' amounts; BPM, sequencer trigger, unison and arpeggiator on.
 Edisyn's own converter gets three rules wrong against the test vectors: it sends key mode 4 to 3, writes the
 gated sequencer switch straight into 139, and maps Seq Slew to 52 (effect parameter 2). A forum user who imported
 two '08 banks into a Rev2 reports that every value copies over unchanged except slop, which doubles (forum 2712).
+
+### Writing an '08 program back
+
+An '08 program keeps the 384 bytes it came from. To write it back, each '08 field keeps its original byte while
+that byte still means the program's value. A changed field takes the byte closest to the new value. These values
+fit no '08 byte and are listed as losses: a Rev2-only setting away from the basic program's value, a source or
+destination the '08 lacks, glide switched off while a glide rate is above 0, and a poly sequence. The bytes that no
+field reads (102-117, 302-317, 318 and 319) stay as they were. Every program of Alan's bank and the '08 factory
+bank comes back byte for byte.
 
 ## What differs between the two formats
 

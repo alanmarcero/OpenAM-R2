@@ -129,14 +129,17 @@ struct SeqData {
 };
 void seqClear(SeqData &s);
 
-/* a whole program: both layers, the program's parameters, a sequence each layer, a chord memory each layer */
-constexpr int NAME_LEN = 20;
+/* a whole program: both layers, the program's parameters, a sequence each layer, a chord memory each layer, and
+ * the '08 program it came from (P08Program.h) */
+constexpr int NAME_LEN = 20, P08_BYTES = 384;
 struct Program {
     char name[NAME_LEN];
     int16_t layer[2][NLAYER];
     int16_t prog[NPROGRAM];
     SeqData seq[2];
     int8_t chord[2][16];                             /* UNISON CHORD's notes, relative to the lowest (-1: none) */
+    bool fromP08;
+    uint8_t p08[P08_BYTES];
 };
 void programInit(Program &p);                         /* the BASIC PROGRAM (the Rev2's) */
 
