@@ -12,14 +12,15 @@ static const char *const ONOFF[] = {"Off", "On"};
 static const char *const GLIDEMODE[] = {"Fixed Rate", "Fixed Rate A", "Fixed Time", "Fixed Time A"};
 static const char *const KEYMODE[] = {"Low", "High", "Last", "Low Retrig", "High Retrig", "Last Retrig"};
 static const char *const ARPMODE[] = {"Up", "Down", "Up+Down", "Random", "Assign"};
+static const char *const ARPRANGE[] = {"1 Octave", "2 Octaves", "3 Octaves"};
 static const char *const SEQTYPE[] = {"Gated", "Poly"};
 static const char *const GATEDMODE[] = {"Normal", "No Reset", "No Gate", "No Gate/Reset", "Key Step"};
 static const char *const LAYERMODE[] = {"Single", "Stack A+B", "Split A|B"};
 static const char *const PANMODE[] = {"Alternate", "Fixed"};
 static const char *const EDITB[] = {"Layer A", "Layer B"};
-const char *const FXTYPE_NAME[NFXTYPE] = {"Delay Mono", "DDL Stereo", "BBD Delay", "Chorus",   "Phaser High",
-                                          "Phaser Low", "Phaser Mst", "Flanger 1", "Flanger 2", "Reverb",
-                                          "Ring Mod",   "Distortion", "HP Filter"};
+const char *const FXTYPE_NAME[NFXTYPE] = {"Off",        "Delay Mono", "DDL Stereo", "BBD Delay", "Chorus",
+                                          "Phaser High", "Phaser Low", "Phaser Mst", "Flanger 1", "Flanger 2",
+                                          "Reverb",     "Ring Mod",   "Distortion", "HP Filter"};
 const char *const DIVIDE_NAME[NDIVIDE] = {"Half",   "Quarter",  "8th",      "8 Half", "8 Swing",  "8 Trip", "16th",
                                           "16 Half", "16 Swing", "16 Trip", "32nd",   "32 Trip", "64 Trip"};
 /* a synced LFO's cycle (a step is a 16th) */
@@ -44,7 +45,7 @@ const char *const MODDST_NAME[NMODDST + 1] = {
     "Mod 8 Amount", "Osc Slop",     "FX Mix",       "FX Param 1",   "FX Param 2",   "Slew"};
 
 #define N(id, name, lo, hi, def) {id, name, lo, hi, def, K_NUM, nullptr}
-#define S(id, name, lo, hi, def) {id, name, lo, hi, def, K_SIGNED, nullptr}
+#define S(id, name, hi) {id, name, 0, hi, (hi) / 2, K_SIGNED, nullptr}
 #define C(id, name, n, def, list) {id, name, 0, (n) - 1, def, K_CHOICE, list}
 #define B(id, name, def) {id, name, 0, 1, def, K_ONOFF, ONOFF}
 #define LFO(n, dest)                                                                                                    \
@@ -55,15 +56,15 @@ const char *const MODDST_NAME[NMODDST + 1] = {
 #define MOD(n)                                                                                                          \
     C("mod" #n "_src", "Mod " #n " Source", NMODSRC, 0, MODSRC_NAME),                                                   \
         C("mod" #n "_dst", "Mod " #n " Destination", NMODDST, 0, MODDST_NAME),                                          \
-        S("mod" #n "_amt", "Mod " #n " Amount", -127, 127, 0)
+        S("mod" #n "_amt", "Mod " #n " Amount", 254)
 
 const ParamDef LAYER[NLAYER] = {
     {"o1_freq", "Osc 1 Freq", 0, 120, 36, K_FREQ, nullptr},
-    S("o1_fine", "Osc 1 Fine Tune", -50, 50, 0),
+    S("o1_fine", "Osc 1 Fine Tune", 100),
     C("o1_shape", "Osc 1 Shape", NSHAPE, SH_SAW, OSCSHAPE_NAME),
     N("o1_shmod", "Osc 1 Shape Mod", 0, 99, 0),
     {"o2_freq", "Osc 2 Freq", 0, 120, 36, K_FREQ, nullptr},
-    S("o2_fine", "Osc 2 Fine Tune", -50, 50, 0),
+    S("o2_fine", "Osc 2 Fine Tune", 100),
     C("o2_shape", "Osc 2 Shape", NSHAPE, SH_SAW, OSCSHAPE_NAME),
     N("o2_shmod", "Osc 2 Shape Mod", 0, 99, 0),
     B("sync", "Osc Sync", 0),
@@ -81,7 +82,7 @@ const ParamDef LAYER[NLAYER] = {
     C("glide_mode", "Glide Mode", NGLIDEMODE, 0, GLIDEMODE),
     N("cutoff", "Cutoff", 0, 164, 164),
     N("reso", "Resonance", 0, 127, 0),
-    S("fenv_amt", "LPF Env Amount", -127, 127, 0),
+    S("fenv_amt", "LPF Env Amount", 254),
     N("fvel", "LPF Velocity", 0, 127, 0),
     N("keyamt", "LPF Key Amount", 0, 127, 0),
     N("audiomod", "Audio Mod", 0, 127, 0),
@@ -101,7 +102,7 @@ const ParamDef LAYER[NLAYER] = {
     N("arel", "Amp Env Release", 0, 127, 20),
     N("vca_level", "VCA Level", 0, 127, 0),
     C("e3_dest", "Env 3 Destination", NMODDST, 0, MODDST_NAME),
-    S("e3_amt", "Env 3 Amount", -127, 127, 0),
+    S("e3_amt", "Env 3 Amount", 254),
     N("e3_vel", "Env 3 Velocity", 0, 127, 0),
     N("e3del", "Env 3 Delay", 0, 127, 0),
     N("e3att", "Env 3 Attack", 0, 127, 0),
@@ -114,15 +115,15 @@ const ParamDef LAYER[NLAYER] = {
     LFO(3, MD_OSC_SHAPE),
     LFO(4, MD_PAN),
     MOD(1), MOD(2), MOD(3), MOD(4), MOD(5), MOD(6), MOD(7), MOD(8),
-    S("mw_amt", "Mod Wheel Amount", -127, 127, 0),
+    S("mw_amt", "Mod Wheel Amount", 254),
     C("mw_dst", "Mod Wheel Destination", NMODDST, MD_LFO1_AMT, MODDST_NAME),
-    S("at_amt", "Pressure Amount", -127, 127, 0),
+    S("at_amt", "Pressure Amount", 254),
     C("at_dst", "Pressure Destination", NMODDST, MD_CUTOFF, MODDST_NAME),
-    S("br_amt", "Breath Amount", -127, 127, 0),
+    S("br_amt", "Breath Amount", 254),
     C("br_dst", "Breath Destination", NMODDST, MD_CUTOFF, MODDST_NAME),
-    S("vel_amt", "Velocity Amount", -127, 127, 0),
+    S("vel_amt", "Velocity Amount", 254),
     C("vel_dst", "Velocity Destination", NMODDST, MD_OFF, MODDST_NAME),
-    S("ft_amt", "Foot Amount", -127, 127, 0),
+    S("ft_amt", "Foot Amount", 254),
     C("ft_dst", "Foot Destination", NMODDST, MD_CUTOFF, MODDST_NAME),
     B("fx_on", "FX On/Off", 0),
     C("fx_type", "FX Select", NFXTYPE, FX_DDL_STEREO, FXTYPE_NAME),
@@ -134,8 +135,8 @@ const ParamDef LAYER[NLAYER] = {
     C("divide", "Clock Divide", NDIVIDE, DV_16, DIVIDE_NAME),
     B("arp_on", "Arp On/Off", 0),
     C("arp_mode", "Arp Mode", NARPMODE, 0, ARPMODE),
-    N("arp_range", "Arp Range", 1, 3, 1),
-    N("arp_repeat", "Arp Repeats", 1, 3, 1),
+    C("arp_range", "Arp Range", 3, 0, ARPRANGE),
+    N("arp_repeat", "Arp Repeats", 0, 3, 0),
     B("arp_relatch", "Arp Relatch", 0),
     B("seq_on", "Seq Play", 0),
     C("seq_type", "Seq Type", 2, ST_GATED, SEQTYPE),
@@ -146,7 +147,7 @@ const ParamDef LAYER[NLAYER] = {
     C("seq_d4", "Seq 4 Destination", NMODDST + 1, MD_OFF, MODDST_NAME),
     N("pgm_vol", "Program Volume", 0, 127, 100),
     B("unison", "Unison", 0),
-    N("uni_mode", "Unison Mode", 1, 17, 4),
+    N("uni_mode", "Unison Mode", 0, UNI_CHORD, 3),
     N("uni_detune", "Unison Detune", 0, 16, 4),
     C("key_mode", "Key Mode", NKEYMODE, KM_LAST, KEYMODE),
     N("pb_range", "Pitchbend Range", 0, 12, 2),
@@ -165,7 +166,7 @@ void paramText(int p, int v, char *out, int n, bool synced, int fxType)
 {
     const ParamDef &d = LAYER[p];
     switch (d.kind) {
-    case K_SIGNED: std::snprintf(out, (size_t)n, v > 0 ? "+%d" : "%d", v); break;
+    case K_SIGNED: v -= d.hi / 2; std::snprintf(out, (size_t)n, v > 0 ? "+%d" : "%d", v); break;
     case K_CHOICE:
     case K_ONOFF: std::snprintf(out, (size_t)n, "%s", d.choice[v < d.lo ? d.lo : v > d.hi ? d.hi : v]); break;
     case K_NOTE: std::snprintf(out, (size_t)n, "%s%d", NOTE12[v % 12], v / 12 - 2); break;
@@ -177,16 +178,16 @@ void paramText(int p, int v, char *out, int n, bool synced, int fxType)
             std::snprintf(out, (size_t)n, "%d", v);
         break;
     case K_FXP1:
-        if (synced && fxType <= FX_BBD)
+        if (synced && fxType != FX_OFF && fxType <= FX_BBD)
             std::snprintf(out, (size_t)n, "%s", DLYSYNC_NAME[v * 11 / 256]);
         else
             std::snprintf(out, (size_t)n, "%d", v);
         break;
     default:
-        if (p == L_UNI_MODE && v == 17)
+        if (p == L_UNI_MODE && v == UNI_CHORD)
             std::snprintf(out, (size_t)n, "Chord");
         else
-            std::snprintf(out, (size_t)n, "%d", v);
+            std::snprintf(out, (size_t)n, "%d", p == L_UNI_MODE ? v + 1 : v);
     }
 }
 

@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 /* REEVES' parameters, laid out as a Prophet Rev2 program: two layers (A and B) of the same parameters, and the
- * program's own (STACK / SPLIT, the split point). Every value is an integer in the Rev2's own range (CUTOFF 0..164,
- * FINE TUNE -50..50, ENV AMOUNT -127..127, ...), so what the editor's display shows is what the Rev2 shows.
+ * program's own (STACK / SPLIT, the split point). Each value is the number the Rev2 stores (FINE TUNE 0..100,
+ * ENV AMOUNT 0..254). The display shows it as the Rev2 does (-50..+50, -127..+127).
  *
  * The modulation sources and destinations are the Rev2's (its manual, appendices A and B): 22 sources, 53
  * destinations, the same order. */
@@ -21,7 +21,7 @@ enum SeqType { ST_GATED, ST_POLY };
 enum GatedMode { GS_NORMAL, GS_NORESET, GS_NOGATE, GS_NOGATE_NORESET, GS_KEYSTEP, NGATEDMODE };
 enum LayerMode { LM_SINGLE, LM_STACK, LM_SPLIT };
 enum FxType {
-    FX_DELAY_MONO, FX_DDL_STEREO, FX_BBD, FX_CHORUS, FX_PHASER_HI, FX_PHASER_LO, FX_PHASER_MST, FX_FLANGER1,
+    FX_OFF, FX_DELAY_MONO, FX_DDL_STEREO, FX_BBD, FX_CHORUS, FX_PHASER_HI, FX_PHASER_LO, FX_PHASER_MST, FX_FLANGER1,
     FX_FLANGER2, FX_REVERB, FX_RINGMOD, FX_DISTORTION, FX_HPF, NFXTYPE
 };
 enum Divide {
@@ -79,12 +79,15 @@ enum LayerParam {
     NLAYER
 };
 
+/* UNISON MODE: 0..23 stack 1..24 voices, 24 plays the chord memory (the Rev2 stores 0..15 and chord 16) */
+constexpr int UNI_CHORD = 24;
+
 /* the program's own and the plugin's */
 enum ProgramParam { G_LAYER_MODE, G_SPLIT_POINT, G_EDIT_B, NPROGRAM };
 
 enum Kind : uint8_t {
     K_NUM,      /* a number as it is */
-    K_SIGNED,   /* with its sign (+12, -3) */
+    K_SIGNED,   /* stored 0..hi, shown as v - hi / 2 with its sign (+12, -3) */
     K_CHOICE,   /* a name from the list */
     K_ONOFF,
     K_NOTE,     /* a MIDI note's name (C3, F#4) */

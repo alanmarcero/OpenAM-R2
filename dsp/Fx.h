@@ -91,9 +91,9 @@ public:
         const float kp = 1.0f - std::exp(-1.0f / (0.02f * sr));     /* the parameters' glide: 20 ms */
         const float kx = 1.0f / (0.012f * sr);                      /* a crossfade: 12 ms */
         for (int i = 0; i < n; i++) {
-            /* a new type or off: out, then the new one in */
+            /* a new type or off fades out, then the new type fades in; a silent effect changes type at once */
             bool wantRun = wantOn;
-            if ((wantType != type || !wantRun) && xf > 0.0f) {
+            if (wantType != type || (!wantRun && xf > 0.0f)) {
                 xf -= kx;
                 if (xf <= 0.0f) {
                     xf = 0.0f;

@@ -76,7 +76,7 @@ int main()
                 std::printf("  %-20s peak %.2f rms %.3f\n", FACTORY[p].name, a.peak, a.rms);
         }
     /* every effect, the filter both ways, resonance at the top */
-    for (int fx = 0; fx < NFXTYPE; fx++)
+    for (int fx = FX_DELAY_MONO; fx < NFXTYPE; fx++)
         for (int pole = 0; pole < 2; pole++) {
             Engine e;
             e.prepare(48000.0);
@@ -89,7 +89,7 @@ int main()
             p.layer[0][L_FX_P2] = 127;
             p.layer[0][L_POLE4] = (int16_t)pole;
             p.layer[0][L_RESO] = 127;
-            p.layer[0][L_CUTOFF] = 80;
+            p.layer[0][L_CUTOFF] = 74;
             e.setProgram(p);
             chord(e, true);
             Stats a = run(e, 48000 * 2);
@@ -98,6 +98,21 @@ int main()
             CHECK(!a.nan && !b.nan, "fx %s pole %d: NaN", FXTYPE_NAME[fx], pole);
             CHECK(a.peak < 6.0f && b.peak < 6.0f, "fx %s pole %d: peak %.2f / %.2f", FXTYPE_NAME[fx], pole, a.peak, b.peak);
         }
+    /* an effect turned on with a new type while silent plays that type */
+    {
+        Fx fx;
+        fx.prepare(48000.0f);
+        fx.set(false, FX_DELAY_MONO, 127.0f, 100.0f, 0.0f, false, 120.0f, 0.0f);
+        std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
+        fx.process(L.data(), R.data(), 4800);
+        fx.set(true, FX_REVERB, 127.0f, 200.0f, 100.0f, false, 120.0f, 0.0f);
+        L[2400] = R[2400] = 1.0f;                  /* (after the 12 ms fade in) */
+        fx.process(L.data(), R.data(), 48000);
+        float wet = 0.0f;
+        for (int i = 4800; i < 48000; i++)
+            wet += std::fabs(L[i]) + std::fabs(R[i]);
+        CHECK(wet > 0.01f, "fx: a new type while off stays silent (%.4f)", wet);
+    }
     /* the 4-pole sings at full resonance with nothing in */
     {
         Engine e;
@@ -106,7 +121,7 @@ int main()
         programInit(p);
         p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
         p.layer[0][L_RESO] = 127;
-        p.layer[0][L_CUTOFF] = 90;
+        p.layer[0][L_CUTOFF] = 81;
         p.layer[0][L_KEYAMT] = 64;
         p.layer[0][L_NOISE] = 2;
         e.setProgram(p);
@@ -123,7 +138,7 @@ int main()
         programInit(p);
         p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
         p.layer[0][L_RESO] = 114;
-        p.layer[0][L_CUTOFF] = 90;
+        p.layer[0][L_CUTOFF] = 81;
         p.layer[0][L_KEYAMT] = 64;
         p.layer[0][L_NOISE] = 2;
         e.setProgram(p);
@@ -139,9 +154,9 @@ int main()
         e.prepare(48000.0);
         Program p;
         programInit(p);
-        p.layer[0][L_CUTOFF] = 0;
+        p.layer[0][L_CUTOFF] = 15;
         p.layer[0][L_RESO] = 0;
-        p.layer[0][L_FENV_AMT] = 40;           /* (38 semitones: up to about 185 Hz) */
+        p.layer[0][L_FENV_AMT] = 167;          /* (+40, 38 semitones: up to about 185 Hz) */
         p.layer[0][L_FATT] = 64;
         p.layer[0][L_FSUS] = 127;
         p.layer[0][L_ASUS] = 127;
@@ -172,7 +187,7 @@ int main()
         for (int b = 0; b < 48000 * 2 / 64; b++) {
             int sb = (b / 30) * 30;
             float t = (float)(sb % 600) / 600.0f, tri = t < 0.5f ? t * 2.0f : 2.0f - t * 2.0f;
-            e.setParam(0, L_CUTOFF, (int)(20.0f + 144.0f * tri));
+            e.setParam(0, L_CUTOFF, (int)(30.0f + 105.0f * tri));
             e.render(L, R, 64);
             for (int i = 0; i < 64; i++)
                 pk = std::max(pk, std::max(std::fabs(L[i]), std::fabs(R[i])));
@@ -209,7 +224,7 @@ int main()
         Program p;
         programInit(p);
         p.layer[0][L_UNISON] = 1;
-        p.layer[0][L_UNI_MODE] = 16;
+        p.layer[0][L_UNI_MODE] = 15;
         p.layer[0][L_UNI_DETUNE] = 8;
         e.setProgram(p);
         e.noteOn(40, 1.0f);
@@ -228,7 +243,7 @@ int main()
         Program p;
         programInit(p);
         p.layer[0][L_ARP_ON] = 1;
-        p.layer[0][L_ARP_RANGE] = 2;
+        p.layer[0][L_ARP_RANGE] = 1;
         p.layer[0][L_ARP_MODE] = AM_UPDOWN;
         p.layer[0][L_AREL] = 5;
         e.setProgram(p);
@@ -241,7 +256,7 @@ int main()
         CHECK(e.voicesSounding() == 0, "arp: %d voices after", e.voicesSounding());
         /* the arp with UNISON: each note a stack */
         p.layer[0][L_UNISON] = 1;
-        p.layer[0][L_UNI_MODE] = 4;
+        p.layer[0][L_UNI_MODE] = 3;
         e.setProgram(p);
         chord(e, true);
         Stats u = run(e, 44100);
@@ -372,14 +387,14 @@ int main()
             const int16_t *A = p.layer[0];
             CHECK(got[0].bank == 2 && got[0].number == 5, "rev2 syx: place");
             CHECK(std::string(p.name) == "Test Patch", "rev2 syx: name '%s'", p.name);
-            CHECK(A[L_O1_FREQ] == 36 && A[L_O1_FINE] == 10 && A[L_O1_SHAPE] == 4 && A[L_SYNC] == 1, "rev2 syx: osc");
-            CHECK(A[L_CUTOFF] == 116 && A[L_RESO] == 64 && A[L_FENV_AMT] == 73, "rev2 syx: filter");
+            CHECK(A[L_O1_FREQ] == 36 && A[L_O1_FINE] == 60 && A[L_O1_SHAPE] == 4 && A[L_SYNC] == 1, "rev2 syx: osc");
+            CHECK(A[L_CUTOFF] == 100 && A[L_RESO] == 64 && A[L_FENV_AMT] == 200, "rev2 syx: filter");
             CHECK(A[L_LFO1 + LFO_FREQ] == 80 && A[L_LFO1 + LFO_DEST] == 11, "rev2 syx: lfo");
-            CHECK(A[L_MOD1 + MOD_SRC] == 13 && A[L_MOD1 + MOD_AMT] == -100 && A[L_MOD1 + MOD_DST] == 3, "rev2 syx: mod");
+            CHECK(A[L_MOD1 + MOD_SRC] == 13 && A[L_MOD1 + MOD_AMT] == 27 && A[L_MOD1 + MOD_DST] == 3, "rev2 syx: mod");
             CHECK(A[L_FX_ON] == 1 && A[L_FX_TYPE] == FX_REVERB, "rev2 syx: fx");
-            CHECK(A[L_UNI_MODE] == 17 && A[L_SEQ_TYPE] == ST_POLY && A[L_SEQ_ON] == 0, "rev2 syx: unison, seq");
+            CHECK(A[L_UNI_MODE] == UNI_CHORD && A[L_SEQ_TYPE] == ST_POLY && A[L_SEQ_ON] == 0, "rev2 syx: unison, seq");
             CHECK(p.prog[G_LAYER_MODE] == LM_SPLIT && p.prog[G_SPLIT_POINT] == 64, "rev2 syx: split");
-            CHECK(p.layer[1][L_CUTOFF] == 0, "rev2 syx: layer B");
+            CHECK(p.layer[1][L_CUTOFF] == 7, "rev2 syx: layer B");
             CHECK(p.seq[0].gated[0][0] == 30 && p.seq[0].gated[0][1] == GSEQ_RESET, "rev2 syx: gated");
             CHECK(p.seq[0].note[0][0] == 62 && p.seq[0].vel[0][0] == 100 && p.seq[0].note[1][0] == PN_TIE &&
                       p.seq[0].length == 2, "rev2 syx: poly seq");

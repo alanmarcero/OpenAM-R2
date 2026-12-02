@@ -340,7 +340,7 @@ void Engine::playNote(int l, int key, int note, float vel)
     int n = 1;
     float det = 0.0f;
     if (P[L_UNISON] && key >= K_ARP) {
-        n = std::max(1, std::min<int>(P[L_UNI_MODE] >= 17 ? 1 : P[L_UNI_MODE], cap(l)));
+        n = std::max(1, std::min<int>(P[L_UNI_MODE] == UNI_CHORD ? 1 : P[L_UNI_MODE] + 1, cap(l)));
         det = (float)P[L_UNI_DETUNE] * 3.0f;
         L_[l].uniN = n;
     }
@@ -532,19 +532,19 @@ void Engine::unisonUpdate(int l, bool newKey)
     /* the voices: N stacked (or the chord's notes) */
     int c = cap(l), base = prog.prog[G_LAYER_MODE] == LM_SINGLE ? 0 : l * (nVoices / 2);
     int offs[MAXV], n = 0;
-    if (P[L_UNI_MODE] >= 17) {
+    if (P[L_UNI_MODE] == UNI_CHORD) {
         for (int i = 0; i < 16 && n < c; i++)
             if (prog.chord[l][i] >= 0)
                 offs[n++] = prog.chord[l][i];
         if (n == 0)
             offs[n++] = 0;
     } else {
-        n = std::min<int>(P[L_UNI_MODE], c);
+        n = std::min<int>(P[L_UNI_MODE] + 1, c);
         for (int i = 0; i < n; i++)
             offs[i] = 0;
     }
     float det = (float)P[L_UNI_DETUNE] * 3.0f;     /* cents a step */
-    bool chord = P[L_UNI_MODE] >= 17;
+    bool chord = P[L_UNI_MODE] == UNI_CHORD;
     /* voices already on the unison: move them (legato) or strike again */
     int k = 0;
     for (int i = base; i < base + c && k < n; i++) {
@@ -898,7 +898,7 @@ void Engine::arpStep(int l)
                 std::swap(order[j], order[j - 1]);
                 std::swap(ov[j], ov[j - 1]);
             }
-    int oct = P[L_ARP_RANGE], rep = P[L_ARP_REPEAT];
+    int oct = P[L_ARP_RANGE] + 1, rep = P[L_ARP_REPEAT] + 1;
     int total = n * oct;
     if (ly.arpRep + 1 < rep && ly.arpI >= 0) {
         ly.arpRep++;
@@ -1053,7 +1053,7 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     /* ENV 3 */
     {
         float vs = 1.0f - (float)P[L_E3_VEL] / 127.0f * (1.0f - v.vel);
-        float amt = clampf((float)P[L_E3_AMT] + old[MD_ENV3_AMT] + old[MD_ENV_AMT], -127.0f, 127.0f);
+        float amt = clampf((float)(P[L_E3_AMT] - 127) + old[MD_ENV3_AMT] + old[MD_ENV_AMT], -127.0f, 127.0f);
         d[P[L_E3_DEST]] += src[MS_ENV3] * amt * vs;
     }
     /* the eight slots */
@@ -1061,15 +1061,15 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
         const int16_t *Q = P + L_MOD1 + k * MOD_N;
         if (Q[MOD_SRC] == MS_OFF || Q[MOD_DST] == MD_OFF)
             continue;
-        float amt = clampf((float)Q[MOD_AMT] + old[MD_MOD1_AMT + k], -127.0f, 127.0f);
+        float amt = clampf((float)(Q[MOD_AMT] - 127) + old[MD_MOD1_AMT + k], -127.0f, 127.0f);
         d[Q[MOD_DST]] += src[Q[MOD_SRC]] * amt;
     }
     /* the dedicated ones */
-    d[P[L_MW_DST]] += src[MS_MODWHEEL] * (float)P[L_MW_AMT];
-    d[P[L_AT_DST]] += src[MS_PRESSURE] * (float)P[L_AT_AMT];
-    d[P[L_BR_DST]] += src[MS_BREATH] * (float)P[L_BR_AMT];
-    d[P[L_VEL_DST]] += src[MS_VELOCITY] * (float)P[L_VEL_AMT];
-    d[P[L_FT_DST]] += src[MS_FOOT] * (float)P[L_FT_AMT];
+    d[P[L_MW_DST]] += src[MS_MODWHEEL] * (float)(P[L_MW_AMT] - 127);
+    d[P[L_AT_DST]] += src[MS_PRESSURE] * (float)(P[L_AT_AMT] - 127);
+    d[P[L_BR_DST]] += src[MS_BREATH] * (float)(P[L_BR_AMT] - 127);
+    d[P[L_VEL_DST]] += src[MS_VELOCITY] * (float)(P[L_VEL_AMT] - 127);
+    d[P[L_FT_DST]] += src[MS_FOOT] * (float)(P[L_FT_AMT] - 127);
     /* the gated sequencer's tracks, straight to their destinations */
     if (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED)
         for (int t = 0; t < 4; t++) {
@@ -1249,8 +1249,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.p2 = v.t2;
     float bendS = ctl[0] * (float)P[L_PB_RANGE];
     float k1 = P[L_O1_KEY] ? v.p1 : 60.0f, k2 = P[L_O2_KEY] ? v.p2 : 60.0f;
-    float n1 = k1 + (float)(P[L_O1_FREQ] - 36) + P[L_O1_FINE] * 0.01f + (v.dr1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
-    float n2 = k2 + (float)(P[L_O2_FREQ] - 36) + P[L_O2_FINE] * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
+    float n1 = k1 + (float)(P[L_O1_FREQ] - 36) + (P[L_O1_FINE] - 50) * 0.01f + (v.dr1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
+    float n2 = k2 + (float)(P[L_O2_FREQ] - 36) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
     float inc1 = minf(hzOf(n1) * isr, 0.45f), inc2 = minf(hzOf(n2) * isr, 0.45f);
     Wave w1, w2;
     w1.set(P[L_O1_SHAPE], ((float)P[L_O1_SHMOD] + (d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE]) * (99.0f / 127.0f)) / 99.0f);
@@ -1262,12 +1262,13 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     for (int i = 0; i < 3; i++)
         envChunk(v.e[i], i, v, P, &et[i], &ek[i], &el[i]);
     /* the filter: cutoff in its units (0..164 over ten octaves from 20 Hz) */
-    float famt = clampf((float)P[L_FENV_AMT] + d[MD_FENV_AMT] + d[MD_ENV_AMT], -127.0f, 127.0f);
+    float famt = clampf((float)(P[L_FENV_AMT] - 127) + d[MD_FENV_AMT] + d[MD_ENV_AMT], -127.0f, 127.0f);
     /* the knobs themselves eased over about 20 ms: a phone, a controller or a host's automation sends them in steps
      * (the phone page every 35 ms and more), and a filter jumping several semitones at once crackles */
     {
         float ka = v.smOk ? 1.0f - std::exp(-(float)CH / (0.02f * sr)) : 1.0f;
-        v.kCut += ((float)P[L_CUTOFF] - v.kCut) * ka;
+        /* CUTOFF counts semitones (60 is 261.6 Hz); the filter counts 164 steps over ten octaves from 20 Hz */
+        v.kCut += (((float)P[L_CUTOFF] - 15.487f) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
     float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 127.0f) + v.vel * (float)P[L_FVEL] * 0.6f;
@@ -1549,7 +1550,7 @@ void Engine::chunk()
             ly.fxDst[1] = d[MD_FX_P1];
             ly.fxDst[2] = d[MD_FX_P2];
         }
-        ly.fx.set(P[L_FX_ON] != 0, P[L_FX_TYPE], (float)P[L_FX_MIX] + ly.fxDst[0], (float)P[L_FX_P1] + ly.fxDst[1] * 2.0f,
+        ly.fx.set(P[L_FX_ON] != 0 && P[L_FX_TYPE] != FX_OFF, P[L_FX_TYPE], (float)P[L_FX_MIX] + ly.fxDst[0], (float)P[L_FX_P1] + ly.fxDst[1] * 2.0f,
                   (float)P[L_FX_P2] + ly.fxDst[2], P[L_FX_CLK] != 0, ly.bpmNow, trackLo[l] < 1e8f ? hzOf(trackLo[l]) : 0.0f);
         /* the layer's DC let go (8 Hz: a hard-driven filter or the sub never pushes the sum off the middle) */
         for (int i = 0; i < CH; i++) {

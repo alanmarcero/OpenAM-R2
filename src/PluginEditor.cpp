@@ -37,11 +37,11 @@ class Knob : public juce::Component, public Panel::Live
 {
 public:
     using Target = std::function<juce::RangedAudioParameter *()>;
-    Knob(Panel &p, Target t, std::function<void(juce::RangedAudioParameter *)> touched)
-        : panel(p), target(std::move(t)), onTouch(std::move(touched))
+    Knob(Target t, std::function<void(juce::RangedAudioParameter *)> touched)
+        : target(std::move(t)), onTouch(std::move(touched))
     {
     }
-    Knob(Panel &p, std::function<void(int)> turn) : panel(p), onTurn(std::move(turn)) { endless = true; }
+    explicit Knob(std::function<void(int)> turn) : onTurn(std::move(turn)) { endless = true; }
     std::function<void(int)> afterSet;           /* (RATE/TIME: both oscillators' glide) */
 
     void paint(juce::Graphics &g) override
@@ -57,6 +57,7 @@ public:
     /* the knob itself in its square (the scale round it) */
     bool isEndless() const { return endless; }
     bool isBipolar() const { return bipolar; }
+    void setBipolar(bool b) { bipolar = b; }     /* (a K_SIGNED parameter's scale shows - 0 +) */
     static juce::Rectangle<float> capOf(juce::Rectangle<float> r)
     {
         float d = juce::jmin(r.getWidth(), r.getHeight()) * 0.76f;
@@ -68,14 +69,8 @@ public:
             return;
         auto *p = target();
         float pos = p ? p->getValue() : 0.0f;
-        bool bip = false;
-        if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p))
-            bip = ip->getRange().getStart() < 0;
-        if (bip != bipolar && shownPos >= 0.0f)
-            panel.redrawPanel();                  /* (its '-' and '+' under it) */
-        if (pos != shownPos || bip != bipolar) {
+        if (pos != shownPos) {
             shownPos = pos;
-            bipolar = bip;
             repaint();
         }
     }
@@ -185,7 +180,6 @@ private:
         if (afterSet)
             afterSet(v);
     }
-    Panel &panel;
     Target target;
     std::function<void(juce::RangedAudioParameter *)> onTouch;
     std::function<void(int)> onTurn;
@@ -1055,18 +1049,19 @@ void Panel::build()
         c->setBounds(Rectangle<float>(w, h).withCentre(at(px, py)).toNearestInt());
     };
     auto knob = [&](float px, float py, int p) {
-        auto *k = add<Knob>(*this, P(p), touchP(p));
+        auto *k = add<Knob>(P(p), touchP(p));
+        k->setBipolar(LAYER[p].kind == K_SIGNED);
         place(k, px, py, KD, KD);
         return k;
     };
     auto lknob = [&](float px, float py, int off) {
-        auto *k = add<Knob>(*this, [this, off]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_LFO1 + lfoSel * LFO_N + off); },
+        auto *k = add<Knob>([this, off]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_LFO1 + lfoSel * LFO_N + off); },
                             [this, off](juce::RangedAudioParameter *) { touch(layer(), L_LFO1 + lfoSel * LFO_N + off); });
         place(k, px, py, KD, KD);
         return k;
     };
     auto encoder = [&](float px, float py, std::function<void(int)> f) {
-        auto *k = add<Knob>(*this, std::move(f));
+        auto *k = add<Knob>(std::move(f));
         place(k, px, py, KD, KD);
         return k;
     };
@@ -1105,7 +1100,7 @@ void Panel::build()
 
     /* the top: MASTER VOLUME; MODULATION; RATE/TIME, GLIDE, UNISON, HOLD */
     {
-        auto *k = add<Knob>(*this, [glob] { return glob("volume"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
+        auto *k = add<Knob>([glob] { return glob("volume"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
         place(k, 85, 100, KD, KD);
         auto modPick = [this](int off) {
             return [this, off] {
@@ -1120,8 +1115,9 @@ void Panel::build()
             modSlot = juce::jlimit(0, 7, modSlot + d);
             openPage(P_MOD, 0);
         });
-        auto *amt = add<Knob>(*this, [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
+        auto *amt = add<Knob>([this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
                               [this](juce::RangedAudioParameter *) { openPage(P_MOD, 3); });
+        amt->setBipolar(true);
         place(amt, 233, 148, KD, KD);
         auto *g = knob(322, 80, L_O1_GLIDE);
         g->afterSet = [this](int v) { proc.setValue(layer(), L_O2_GLIDE, v); };
@@ -1131,7 +1127,7 @@ void Panel::build()
                    int l = layer();
                    bool on = proc.value(l, L_UNISON) != 0;
                    proc.setValue(l, L_UNISON, on ? 0 : 1);
-                   if (!on && proc.value(l, L_UNI_MODE) >= 17)
+                   if (!on && proc.value(l, L_UNI_MODE) == UNI_CHORD)
                        proc.command(ReevesProcessor::C_CHORD, l);
                    touch(l, L_UNISON);
                },
@@ -1275,7 +1271,7 @@ void Panel::build()
     button(476, 288, toggle(L_ARP_ON), isOn(L_ARP_ON))->param = P(L_ARP_ON);
     /* LOW SPLIT (the plugin's own, on the MIDI notes: below POINT the left hand SPLIT octaves down; LOW HOLD) */
     {
-        auto *k = add<Knob>(*this, [glob] { return glob("lsplit"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
+        auto *k = add<Knob>([glob] { return glob("lsplit"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
         place(k, 561, 243, KD, KD);
         auto *sl = leds(596, 228, 4, LS, [this](int i) { return (int)std::lround(proc.apvts.getRawParameterValue("lsplit")->load()) == i ? 1.0f : 0.0f; },
              [this, glob](int i) {
@@ -1286,7 +1282,7 @@ void Panel::build()
                  touchGlobal(q);
              });
         sl->param = [glob] { return glob("lsplit"); };
-        auto *pt = add<Knob>(*this, [glob] { return glob("lsplit_point"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
+        auto *pt = add<Knob>([glob] { return glob("lsplit_point"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
         place(pt, 666, 243, KD, KD);
         gbutton(613, 303, "low_hold", [this] { return proc.apvts.getRawParameterValue("low_hold")->load() > 0.5f; });
     }

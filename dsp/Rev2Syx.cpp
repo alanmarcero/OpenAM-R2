@@ -3,7 +3,6 @@
 #include "Rev2Syx.h"
 #include "DsiPack.h"
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 
 namespace rv
@@ -15,15 +14,14 @@ constexpr int LAYER_B = 1024;
 
 int clampTo(int p, int v) { return std::clamp(v, LAYER[p].lo, LAYER[p].hi); }
 
-/* a layer: where the Rev2 keeps each parameter in its 1024 bytes, and how its value becomes REEVES' */
+/* a layer: where the Rev2 keeps each parameter in its 1024 bytes */
 void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
 {
     auto set = [&](int p, int v) { L[p] = (int16_t)clampTo(p, v); };
-    auto bip = [&](int p, int v) { L[p] = (int16_t)clampTo(p, v - 127); };   /* 0..254 around 127 */
     set(L_O1_FREQ, b[0]);
     set(L_O2_FREQ, b[1]);
-    set(L_O1_FINE, b[2] - 50);
-    set(L_O2_FINE, b[3] - 50);
+    set(L_O1_FINE, b[2]);
+    set(L_O2_FINE, b[3]);
     set(L_O1_SHAPE, b[4]);
     set(L_O2_SHAPE, b[5]);
     set(L_O1_SHMOD, b[6]);
@@ -42,9 +40,7 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     set(L_GLIDE, b[19]);
     set(L_PB_RANGE, b[20]);
     set(L_SLOP, b[21]);
-    /* the Rev2's cutoff is a note (a semitone a step, 60 = 261.6 Hz); REEVES's spreads 0..164 over ten octaves from
-     * 20 Hz: the same frequency */
-    set(L_CUTOFF, std::clamp((int)std::lround(((float)b[22] - 15.487f) / (12.0f * 10.0f / 164.0f)), 0, 164));
+    set(L_CUTOFF, b[22]);
     set(L_RESO, b[23]);
     set(L_KEYAMT, b[24]);
     set(L_AUDIOMOD, b[25]);
@@ -54,9 +50,9 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     set(L_PAN_SPREAD, b[29]);
     set(L_E3_DEST, b[30]);
     set(L_E3_REPEAT, b[31]);
-    bip(L_FENV_AMT, b[32]);
+    set(L_FENV_AMT, b[32]);
     set(L_AENV_AMT, b[33]);
-    bip(L_E3_AMT, b[34]);
+    set(L_E3_AMT, b[34]);
     /* the three envelopes side by side: LPF, VCA, ENV 3 */
     const int env[3][6] = {{L_FVEL, L_FDEL, L_FATT, L_FDEC, L_FSUS, L_FREL},
                            {L_AVEL, L_ADEL, L_AATT, L_ADEC, L_ASUS, L_AREL},
@@ -77,26 +73,21 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     for (int k = 0; k < 8; k++) {
         int q = L_MOD1 + k * MOD_N;
         set(q + MOD_SRC, b[77 + k]);
-        bip(q + MOD_AMT, b[85 + k]);
+        set(q + MOD_AMT, b[85 + k]);
         set(q + MOD_DST, b[93 + k]);
     }
     const int ctl[5][2] = {{L_MW_AMT, L_MW_DST}, {L_AT_AMT, L_AT_DST}, {L_BR_AMT, L_BR_DST}, {L_VEL_AMT, L_VEL_DST},
                            {L_FT_AMT, L_FT_DST}};
     for (int k = 0; k < 5; k++) {
-        bip(ctl[k][0], b[101 + 2 * k]);
+        set(ctl[k][0], b[101 + 2 * k]);
         set(ctl[k][1], b[102 + 2 * k]);
     }
     set(L_SEQ_D1, b[111]);
     set(L_SEQ_D2, b[112]);
     set(L_SEQ_D3, b[113]);
     set(L_SEQ_D4, b[114]);
-    /* the Rev2's effect 0 is OFF; its 1..13 are REEVES' 13 */
-    if (b[115] == 0) {
-        set(L_FX_ON, 0);
-    } else {
-        set(L_FX_ON, b[116]);
-        set(L_FX_TYPE, b[115] - 1);
-    }
+    set(L_FX_TYPE, b[115]);
+    set(L_FX_ON, b[116]);
     set(L_FX_MIX, b[117]);
     set(L_FX_P1, b[118]);
     set(L_FX_P2, b[119]);
@@ -104,12 +95,12 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     set(L_UNI_DETUNE, b[121]);
     set(L_KEY_MODE, b[122]);
     set(L_UNISON, b[123]);
-    set(L_UNI_MODE, b[124] + 1);         /* 1..16 voices, then CHORD */
+    set(L_UNI_MODE, b[124] == 16 ? UNI_CHORD : b[124]);
     set(L_BPM, b[130]);
     set(L_DIVIDE, b[131]);
     set(L_ARP_MODE, b[132]);
-    set(L_ARP_RANGE, b[133] + 1);
-    set(L_ARP_REPEAT, b[134] + 1);
+    set(L_ARP_RANGE, b[133]);
+    set(L_ARP_REPEAT, b[134]);
     set(L_ARP_RELATCH, b[135]);
     set(L_ARP_ON, b[136]);
     set(L_SEQ_ON, 0);                     /* (a program never starts its sequence by itself) */
