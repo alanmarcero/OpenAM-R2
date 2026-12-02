@@ -1,0 +1,396 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 swtdr34mz (REEVES) */
+/* REEVES' engine tests, without JUCE: every factory program at 44.1, 48 and 96 kHz (no NaN, no runaway, sound
+ * where there should be, silence after), every effect type, both filters, unison, the arp, both sequencers, any
+ * buffer size the same, 8 and 16 voices, the CPU. A failure exits non-zero. */
+#include "Engine.h"
+#include "Presets.h"
+#include "Rev2Syx.h"
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace rv;
+static int fails = 0;
+#define CHECK(c, ...)                                                                                                   \
+    do {                                                                                                                \
+        if (!(c)) {                                                                                                     \
+            std::printf("FAIL: " __VA_ARGS__);                                                                          \
+            std::printf("\n");                                                                                          \
+            fails++;                                                                                                    \
+        }                                                                                                               \
+    } while (0)
+
+struct Stats {
+    float peak = 0, rms = 0;
+    bool nan = false;
+};
+static Stats run(Engine &e, int frames, int block = 256)
+{
+    std::vector<float> L(block), R(block);
+    Stats s;
+    double sum = 0;
+    int done = 0;
+    while (done < frames) {
+        int n = std::min(block, frames - done);
+        e.render(L.data(), R.data(), n);
+        for (int i = 0; i < n; i++) {
+            if (!std::isfinite(L[i]) || !std::isfinite(R[i]))
+                s.nan = true;
+            s.peak = std::max(s.peak, std::max(std::fabs(L[i]), std::fabs(R[i])));
+            sum += L[i] * L[i] + R[i] * R[i];
+        }
+        done += n;
+    }
+    s.rms = (float)std::sqrt(sum / (2.0 * frames));
+    return s;
+}
+
+static void chord(Engine &e, bool on)
+{
+    const int notes[4] = {48, 55, 60, 64};
+    for (int n : notes)
+        on ? e.noteOn(n, 0.8f) : e.noteOff(n);
+}
+
+int main()
+{
+    /* every factory program, three rates */
+    const double rates[3] = {44100.0, 48000.0, 96000.0};
+    for (double sr : rates)
+        for (int p = 0; p < NFACTORY; p++) {
+            Engine e;
+            e.prepare(sr);
+            e.setProgram(FACTORY[p]);
+            e.host(false, 0.0, 120.0, false);
+            chord(e, true);
+            Stats a = run(e, (int)(sr * 1.5));
+            chord(e, false);
+            Stats b = run(e, (int)(sr * 1.0));
+            CHECK(!a.nan && !b.nan, "%s @%g: NaN", FACTORY[p].name, sr);
+            CHECK(a.peak < 4.0f, "%s @%g: peak %.2f", FACTORY[p].name, sr, a.peak);
+            CHECK(a.rms > 0.003f, "%s @%g: too quiet (rms %.4f)", FACTORY[p].name, sr, a.rms);
+            if (sr == 44100.0)
+                std::printf("  %-20s peak %.2f rms %.3f\n", FACTORY[p].name, a.peak, a.rms);
+        }
+    /* every effect, the filter both ways, resonance at the top */
+    for (int fx = 0; fx < NFXTYPE; fx++)
+        for (int pole = 0; pole < 2; pole++) {
+            Engine e;
+            e.prepare(48000.0);
+            Program p;
+            programInit(p);
+            p.layer[0][L_FX_ON] = 1;
+            p.layer[0][L_FX_TYPE] = (int16_t)fx;
+            p.layer[0][L_FX_MIX] = 127;
+            p.layer[0][L_FX_P1] = 200;
+            p.layer[0][L_FX_P2] = 127;
+            p.layer[0][L_POLE4] = (int16_t)pole;
+            p.layer[0][L_RESO] = 127;
+            p.layer[0][L_CUTOFF] = 80;
+            e.setProgram(p);
+            chord(e, true);
+            Stats a = run(e, 48000 * 2);
+            chord(e, false);
+            Stats b = run(e, 48000 * 3);
+            CHECK(!a.nan && !b.nan, "fx %s pole %d: NaN", FXTYPE_NAME[fx], pole);
+            CHECK(a.peak < 6.0f && b.peak < 6.0f, "fx %s pole %d: peak %.2f / %.2f", FXTYPE_NAME[fx], pole, a.peak, b.peak);
+        }
+    /* the 4-pole sings at full resonance with nothing in */
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
+        p.layer[0][L_RESO] = 127;
+        p.layer[0][L_CUTOFF] = 90;
+        p.layer[0][L_KEYAMT] = 64;
+        p.layer[0][L_NOISE] = 2;
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        Stats a = run(e, 44100 * 2);
+        std::printf("  self-oscillation: peak %.2f rms %.3f\n", a.peak, a.rms);
+        CHECK(a.rms > 0.02f, "the 4-pole does not self-oscillate (rms %.4f)", a.rms);
+    }
+    /* ... and only at the very top (measured on the Rev2: at 90 % it still needs something to ring) */
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
+        p.layer[0][L_RESO] = 114;
+        p.layer[0][L_CUTOFF] = 90;
+        p.layer[0][L_KEYAMT] = 64;
+        p.layer[0][L_NOISE] = 2;
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        run(e, 44100);
+        Stats a = run(e, 44100);
+        std::printf("  resonance 90 %%: rms %.4f\n", a.rms);
+        CHECK(a.rms < 0.01f, "the 4-pole sings already at 90 %% (rms %.4f)", a.rms);
+    }
+    /* the filter envelope's attack takes the Rev2's measured time (50 %: 366 ms) */
+    {
+        Engine e;
+        e.prepare(48000.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_CUTOFF] = 0;
+        p.layer[0][L_RESO] = 0;
+        p.layer[0][L_FENV_AMT] = 40;           /* (38 semitones: up to about 185 Hz) */
+        p.layer[0][L_FATT] = 64;
+        p.layer[0][L_FSUS] = 127;
+        p.layer[0][L_ASUS] = 127;
+        p.layer[0][L_AATT] = 0;
+        e.setProgram(p);
+        e.noteOn(36, 1.0f);
+        Stats early = run(e, 1920);              /* the first 40 ms */
+        run(e, 48000 * 3 / 10 - 1920);
+        Stats late = run(e, 4800);               /* 300..400 ms */
+        run(e, 48000);
+        Stats open = run(e, 4800);
+        std::printf("  filter attack 50 %%: rms %.4f -> %.4f -> %.4f\n", early.rms, late.rms, open.rms);
+        CHECK(early.rms < 0.5f * late.rms && late.rms > 0.6f * open.rms, "filter attack time (rms %.4f %.4f %.4f)",
+              early.rms, late.rms, open.rms);
+    }
+    /* eight notes, the filter swept wide open and shut in big steps (a phone, a controller): never past full scale */
+    {
+        Engine e;
+        e.prepare(48000.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_RESO] = 100;
+        e.setProgram(p);
+        const int notes[8] = {48, 52, 55, 60, 64, 67, 72, 76};
+        for (int nt : notes)
+            e.noteOn(nt, 1.0f);
+        float L[64], R[64], pk = 0.0f;
+        for (int b = 0; b < 48000 * 2 / 64; b++) {
+            int sb = (b / 30) * 30;
+            float t = (float)(sb % 600) / 600.0f, tri = t < 0.5f ? t * 2.0f : 2.0f - t * 2.0f;
+            e.setParam(0, L_CUTOFF, (int)(20.0f + 144.0f * tri));
+            e.render(L, R, 64);
+            for (int i = 0; i < 64; i++)
+                pk = std::max(pk, std::max(std::fabs(L[i]), std::fabs(R[i])));
+        }
+        std::printf("  eight notes swept: peak %.3f\n", pk);
+        CHECK(pk <= 1.0f, "the output goes past full scale (%.3f)", pk);
+    }
+    /* any buffer size: the same samples */
+    {
+        Engine a, b;
+        a.prepare(44100.0);
+        b.prepare(44100.0);
+        a.setProgram(FACTORY[1]);
+        b.setProgram(FACTORY[1]);
+        chord(a, true);
+        chord(b, true);
+        std::vector<float> L1(44100), R1(44100), L2(44100), R2(44100);
+        a.render(L1.data(), R1.data(), 44100);
+        int done = 0, sizes[5] = {1, 7, 64, 333, 1000}, k = 0;
+        while (done < 44100) {
+            int n = std::min(sizes[k++ % 5], 44100 - done);
+            b.render(L2.data() + done, R2.data() + done, n);
+            done += n;
+        }
+        float diff = 0;
+        for (int i = 0; i < 44100; i++)
+            diff = std::max(diff, std::fabs(L1[i] - L2[i]));
+        CHECK(diff < 1e-6f, "the buffer size changes the sound (%.3g)", diff);
+    }
+    /* unison 16, chord memory, the arp, both sequencers, stack and split, 8 voices */
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_UNISON] = 1;
+        p.layer[0][L_UNI_MODE] = 16;
+        p.layer[0][L_UNI_DETUNE] = 8;
+        e.setProgram(p);
+        e.noteOn(40, 1.0f);
+        Stats a = run(e, 44100);
+        CHECK(e.voicesSounding() == 16, "unison 16: %d voices", e.voicesSounding());
+        CHECK(!a.nan && a.peak < 6.0f, "unison: peak %.2f", a.peak);
+        e.setVoices(8);
+        run(e, 4410);
+        CHECK(e.voicesSounding() <= 8, "8 voices: %d sound", e.voicesSounding());
+        e.noteOff(40);
+        run(e, 44100);
+    }
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_ARP_ON] = 1;
+        p.layer[0][L_ARP_RANGE] = 2;
+        p.layer[0][L_ARP_MODE] = AM_UPDOWN;
+        p.layer[0][L_AREL] = 5;
+        e.setProgram(p);
+        e.host(false, 0.0, 120.0, false);
+        chord(e, true);
+        Stats a = run(e, 44100 * 2);
+        CHECK(a.rms > 0.005f && !a.nan, "arp: rms %.4f", a.rms);
+        chord(e, false);
+        run(e, 44100);
+        CHECK(e.voicesSounding() == 0, "arp: %d voices after", e.voicesSounding());
+        /* the arp with UNISON: each note a stack */
+        p.layer[0][L_UNISON] = 1;
+        p.layer[0][L_UNI_MODE] = 4;
+        e.setProgram(p);
+        chord(e, true);
+        Stats u = run(e, 44100);
+        CHECK(!u.nan && u.rms > 0.005f && u.peak < 4.0f, "arp + unison: rms %.4f peak %.2f", u.rms, u.peak);
+        chord(e, false);
+        run(e, 44100);
+    }
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_SEQ_TYPE] = ST_POLY;
+        p.layer[0][L_AREL] = 5;
+        p.seq[0].length = 4;
+        for (int s = 0; s < 4; s++) {
+            p.seq[0].note[s][0] = (uint8_t)(48 + s * 3 + 2);
+            p.seq[0].vel[s][0] = 100;
+        }
+        p.seq[0].note[2][0] = PN_TIE;
+        e.setProgram(p);
+        e.host(false, 0.0, 120.0, false);
+        e.seqPlay(0, true);
+        Stats a = run(e, 44100 * 2);
+        CHECK(a.rms > 0.005f, "poly seq: rms %.4f", a.rms);
+        e.seqPlay(0, false);
+        run(e, 44100);
+        CHECK(e.voicesSounding() == 0, "poly seq: %d voices after stop", e.voicesSounding());
+        /* recording */
+        e.seqRecord(0, true);
+        e.noteOn(60, 0.9f);
+        e.noteOn(64, 0.9f);
+        e.noteOff(60);
+        e.noteOff(64);
+        e.seqRest(0);
+        e.noteOn(67, 0.9f);
+        e.noteOff(67);
+        e.seqRecord(0, false);
+        const SeqData &s = e.seqData(0);
+        CHECK(s.length == 3, "recorded length %d", s.length);
+        CHECK(s.note[0][0] == 62 && s.note[0][1] == 66 && s.note[2][0] == 69, "recorded notes");
+    }
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_SEQ_ON] = 1;
+        p.layer[0][L_SEQ_TYPE] = ST_GATED;
+        p.layer[0][L_SEQ_D1] = MD_OSC_FREQ;
+        p.layer[0][L_SEQ_D2] = MD_SLEW;
+        for (int s = 0; s < 16; s++) {
+            p.seq[0].gated[0][s] = (uint8_t)((s * 5) % 24);
+            p.seq[0].gated[1][s] = (uint8_t)(s & 1 ? 40 : 0);
+        }
+        p.seq[0].gated[0][12] = GSEQ_RESET;
+        e.setProgram(p);
+        e.noteOn(48, 1.0f);
+        Stats a = run(e, 44100 * 2);
+        CHECK(a.rms > 0.005f && !a.nan, "gated seq: rms %.4f", a.rms);
+        e.noteOff(48);
+        run(e, 44100);
+    }
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p = FACTORY[0];
+        p.prog[G_LAYER_MODE] = LM_STACK;
+        e.setProgram(p);
+        chord(e, true);
+        run(e, 4410);
+        CHECK(e.voicesSounding() == 8, "stack: %d voices for 4 notes", e.voicesSounding());
+        chord(e, false);
+        p.prog[G_LAYER_MODE] = LM_SPLIT;
+        e.setProgram(p);
+        run(e, 44100 * 10);
+        e.noteOn(40, 1.0f);
+        e.noteOn(80, 1.0f);
+        run(e, 4410);
+        CHECK(e.voicesSounding() == 2, "split: %d voices", e.voicesSounding());
+    }
+    /* the CPU: 16 voices, both layers, effects, 10 s of audio */
+    {
+        Engine e;
+        e.prepare(48000.0);
+        Program p = FACTORY[0];
+        p.prog[G_LAYER_MODE] = LM_STACK;
+        p.layer[0][L_FX_ON] = p.layer[1][L_FX_ON] = 1;
+        p.layer[0][L_FX_TYPE] = FX_REVERB;
+        e.setProgram(p);
+        for (int n = 0; n < 8; n++)
+            e.noteOn(40 + n * 5, 0.9f);
+        auto t0 = std::chrono::steady_clock::now();
+        run(e, 48000 * 10);
+        double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("  CPU: 16 voices + 2 effects: %.1f %% of one core\n", s * 10.0);
+    }
+    /* a Rev2 SysEx program (made up here, packed as a Rev2 sends it): read back into a program */
+    {
+        std::vector<uint8_t> raw(2046, 0);
+        raw[0] = 36; raw[2] = 60; raw[4] = 4; raw[17] = 1; raw[22] = 100; raw[23] = 64; raw[32] = 200;
+        raw[53] = 80; raw[65] = 11; raw[77] = 13; raw[85] = 27; raw[93] = 3; raw[115] = 10; raw[116] = 1;
+        raw[124] = 16; raw[139] = 0; raw[231] = 2; raw[232] = 64;
+        raw[28] = 100; raw[33] = 127; raw[48] = 127;            /* (audible: volume, VCA env amount, sustain) */
+        const char *nm = "Test Patch";
+        for (int i = 0; i < 20; i++)
+            raw[235 + i] = (uint8_t)(i < 10 ? nm[i] : ' ');
+        raw[140] = 30; raw[141] = 126;                           /* gated track 1: one step, then its end */
+        raw[256] = 60; raw[320] = 128 + 100;                     /* poly: C4 at velocity 100, then a tie */
+        raw[257] = 0; raw[321] = 129;
+        raw[1024 + 22] = 7;                                      /* layer B's cutoff */
+        std::vector<uint8_t> sx = {0xF0, 0x01, 0x2F, 0x02, 2, 5};
+        for (size_t i = 0; i < raw.size(); i += 7) {
+            uint8_t ms = 0;
+            for (size_t j = 0; j < 7 && i + j < raw.size(); j++)
+                ms |= (uint8_t)((raw[i + j] >> 7) << j);
+            sx.push_back(ms);
+            for (size_t j = 0; j < 7 && i + j < raw.size(); j++)
+                sx.push_back(raw[i + j] & 0x7F);
+        }
+        sx.push_back(0xF7);
+        std::vector<uint8_t> file = {0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7};   /* other SysEx around it */
+        file.insert(file.end(), sx.begin(), sx.end());
+        auto got = rev2ReadSyx(file.data(), file.size());
+        CHECK(got.size() == 1, "rev2 syx: %d programs", (int)got.size());
+        if (got.size() == 1) {
+            const Program &p = got[0].program;
+            const int16_t *A = p.layer[0];
+            CHECK(got[0].bank == 2 && got[0].number == 5, "rev2 syx: place");
+            CHECK(std::string(p.name) == "Test Patch", "rev2 syx: name '%s'", p.name);
+            CHECK(A[L_O1_FREQ] == 36 && A[L_O1_FINE] == 10 && A[L_O1_SHAPE] == 4 && A[L_SYNC] == 1, "rev2 syx: osc");
+            CHECK(A[L_CUTOFF] == 116 && A[L_RESO] == 64 && A[L_FENV_AMT] == 73, "rev2 syx: filter");
+            CHECK(A[L_LFO1 + LFO_FREQ] == 80 && A[L_LFO1 + LFO_DEST] == 11, "rev2 syx: lfo");
+            CHECK(A[L_MOD1 + MOD_SRC] == 13 && A[L_MOD1 + MOD_AMT] == -100 && A[L_MOD1 + MOD_DST] == 3, "rev2 syx: mod");
+            CHECK(A[L_FX_ON] == 1 && A[L_FX_TYPE] == FX_REVERB, "rev2 syx: fx");
+            CHECK(A[L_UNI_MODE] == 17 && A[L_SEQ_TYPE] == ST_POLY && A[L_SEQ_ON] == 0, "rev2 syx: unison, seq");
+            CHECK(p.prog[G_LAYER_MODE] == LM_SPLIT && p.prog[G_SPLIT_POINT] == 64, "rev2 syx: split");
+            CHECK(p.layer[1][L_CUTOFF] == 0, "rev2 syx: layer B");
+            CHECK(p.seq[0].gated[0][0] == 30 && p.seq[0].gated[0][1] == GSEQ_RESET, "rev2 syx: gated");
+            CHECK(p.seq[0].note[0][0] == 62 && p.seq[0].vel[0][0] == 100 && p.seq[0].note[1][0] == PN_TIE &&
+                      p.seq[0].length == 2, "rev2 syx: poly seq");
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            chord(e, true);
+            Stats a = run(e, 48000);
+            CHECK(!a.nan && a.peak < 4.0f && a.rms > 0.001f, "rev2 syx: plays (peak %.2f rms %.4f)", a.peak, a.rms);
+        }
+    }
+    std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
+    return fails ? 1 : 0;
+}

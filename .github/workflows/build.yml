@@ -1,0 +1,230 @@
+# Builds OpenAM-R2 for Windows (VST3, Standalone) and the Mac (VST3, AU, Standalone; Apple Silicon and Intel) and Linux (VST3, LV2, Standalone) on every
+# push. The zips are under the run's "Artifacts"; a tag v* (or a release published on GitHub) also puts them in its
+# release.
+# Mac runners are scarce (a few at a time for the whole account): the Mac builds only on a release (tag, release,
+# manual run) and on every pull request from this repository (so automerge merges only after a green Mac) - not on every push.
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: the Mac to build on
+        default: macos-15-intel
+      only_mac:
+        description: build the Mac alone (the fallback)
+        type: boolean
+        default: false
+      release_tag:
+        description: put the downloads into this release (e.g. v1.0.0)
+        default: ''
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+env:
+  # what JUCE needs to build on Linux
+  LINUX_DEPS: >-
+    libasound2-dev libjack-jackd2-dev libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev
+    libxcomposite-dev libxrender-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+
+# a pull request's older runs stop when a newer one starts
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ inputs.only_mac && '-mac' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # what to build: the Mac on a release, a manual run or a PR labelled 'mac'; its runner chosen at run time (the fallback)
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      mac: ${{ steps.m.outputs.mac }}
+    steps:
+      - id: m
+        shell: bash
+        env:
+          MAC_RUNNER: ${{ inputs.mac_runner || 'macos-15-intel' }}
+          ONLY_MAC: ${{ inputs.only_mac && 'true' || 'false' }}
+          WANT_MAC: ${{ (github.event_name == 'release' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'mac') || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
+        run: |
+          if [ "$ONLY_MAC" = true ]; then m="[{\"os\": \"$MAC_RUNNER\", \"name\": \"macOS\"}]"
+          elif [ "$WANT_MAC" = true ]; then m="[{\"os\": \"windows-latest\", \"name\": \"Windows\"},{\"os\": \"$MAC_RUNNER\", \"name\": \"macOS\"},{\"os\": \"ubuntu-22.04\", \"name\": \"Linux\"}]"
+          else m='[{"os": "windows-latest", "name": "Windows"}, {"os": "ubuntu-22.04", "name": "Linux"}]'; fi
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"; echo "mac=$WANT_MAC" >> "$GITHUB_OUTPUT"; echo "$m"
+
+  # the engine's tests (tests/engine_tests.cpp): every program at three rates, every effect, both filters, unison,
+  # the arp, both sequencers, stack and split, 8 voices, any buffer size; no JUCE needed
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: cmake -S tests -B build-tests -DCMAKE_BUILD_TYPE=Release && cmake --build build-tests --parallel 4
+      - name: run
+        run: build-tests/engine_tests
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq $LINUX_DEPS
+
+      - name: configure
+        shell: bash
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      - name: pluginval (Windows)
+        # the plugin checked as a host would: loading, its parameters fuzzed, state saved and restored, the editor
+        # opened, every buffer size and rate (Tracktion's pluginval, strictness 8)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          for ($i = 1; $i -le 6; $i++) {
+            try { Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pluginval.zip; Expand-Archive pluginval.zip -DestinationPath pluginval; break }
+            catch { if ($i -eq 6) { throw }; Start-Sleep -Seconds 10 }
+          }
+          $p = Start-Process -FilePath pluginval/pluginval.exe -ArgumentList '--strictness-level','8','--timeout-ms','600000','--output-dir','pluginval-log','--validate','"build/OpenAMR2_artefacts/Release/VST3/OpenAM-R2.vst3"' -Wait -PassThru -NoNewWindow
+          Get-ChildItem pluginval-log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName | Select-Object -Last 60 }
+          if ($p.ExitCode -ne 0) { throw "pluginval failed ($($p.ExitCode))" }
+
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: pluginval-log
+          path: pluginval-log
+          if-no-files-found: ignore
+
+      - name: package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $a = "build/OpenAMR2_artefacts/Release"
+          $o = "OpenAM-R2-Windows"
+          New-Item -ItemType Directory -Force $o | Out-Null
+          Copy-Item -Recurse "$a/VST3/OpenAM-R2.vst3" $o/
+          Copy-Item README.md $o/
+          Compress-Archive -Path $o -DestinationPath OpenAM-R2-Windows.zip
+
+      - name: auval (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/OpenAMR2_artefacts/Release/AU/OpenAM-R2.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aumu Oar2 Amrc
+
+      - name: package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          a="build/OpenAMR2_artefacts/Release"
+          o=OpenAM-R2-macOS
+          mkdir -p $o
+          cp -R "$a/VST3/OpenAM-R2.vst3" "$a/AU/OpenAM-R2.component" "$a/Standalone/OpenAM-R2.app" $o/
+          for b in $o/*.vst3 $o/*.component $o/*.app; do codesign --force --deep -s - "$b"; done
+          cp README.md $o/
+          lipo -info "$o/OpenAM-R2.vst3/Contents/MacOS/OpenAM-R2"
+          ditto -c -k --sequesterRsrc --keepParent $o $o.zip
+          # the installer: VST3, AU and app in their folders, no xattr step (packaging/macos/build_pkg.sh)
+          packaging/macos/build_pkg.sh "$o" "$o.pkg"
+          tar -czf $o.tar.gz $o   # (the same as a .tar.gz: some Macs' unzip had lost the plugins' signatures)
+
+      - name: pluginval (Linux)
+        # the same check as on Windows, in a virtual screen. Up to three tries: pluginval's own VST3 host (stock JUCE 8
+        # code) can crash by itself at the end of its parameter fuzz test (Tracktion/pluginval#177); a plug-in that
+        # really fails, fails all three
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Linux.zip
+          unzip -q pluginval.zip
+          for i in 1 2 3; do
+            xvfb-run -a ./pluginval --strictness-level 8 --timeout-ms 600000 --validate "build/OpenAMR2_artefacts/Release/VST3/OpenAM-R2.vst3" && exit 0
+            echo "::warning::pluginval try $i did not pass"
+          done
+          exit 1
+
+      - name: package (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          a="build/OpenAMR2_artefacts/Release"
+          o=OpenAM-R2-Linux
+          mkdir -p $o
+          cp -R "$a/VST3/OpenAM-R2.vst3" "$a/LV2/OpenAM-R2.lv2" "$a/Standalone/OpenAM-R2" $o/
+          cp README.md $o/
+          tar czf $o.tar.gz $o
+
+      - name: version in the file names
+        # (users see which version they have: NAME-1.2.0-Windows.zip; the plugins inside keep their names, so projects
+        #  still find them)
+        shell: bash
+        run: |
+          v=$(tr -d ' \r\n' < VERSION 2>/dev/null || true)
+          [ -n "$v" ] || v=$(sed -n 's/^project([A-Za-z0-9_]* VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt | head -1)
+          for f in *-Windows.zip *-macOS.zip *-macOS.pkg *-macOS.tar.gz *-Linux.tar.gz; do
+            [ -e "$f" ] || continue
+            case "$f" in *-"$v"-*) continue ;; esac
+            mv -v "$f" "${f%-*}-$v-${f##*-}"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenAM-R2-${{ matrix.name }}
+          path: |
+            OpenAM-R2-*.zip
+            OpenAM-R2-*.tar.gz
+            OpenAM-R2-*.pkg
+
+      - name: release
+        if: (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'release' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: |
+            OpenAM-R2-*.zip
+            OpenAM-R2-*.tar.gz
+            OpenAM-R2-*.pkg
+
+  # a release whose Mac build never got a Mac (GitHub's Macs of that kind all busy): the Mac again, on the other kind
+  mac-fallback:
+    needs: [plan, build]
+    if: ${{ always() && needs.plan.outputs.mac == 'true' && !inputs.only_mac && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || inputs.release_tag != '') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          r=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50" --jq '[.jobs[] | select(.name | test("macOS")) | .conclusion] | first // ""')
+          echo "the Mac build: ${r:-none}"
+          [ "$r" = success ] && exit 0
+          gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH" -f mac_runner=macos-15 -f only_mac=true -f release_tag="$TAG"
+          echo "the Mac again on macos-15, into $TAG"
