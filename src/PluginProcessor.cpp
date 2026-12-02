@@ -39,7 +39,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayou
             })));
     }
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"voices", 1}, "Voices",
-                                                            juce::StringArray{"8 Voice", "16 Voice"}, 1));
+                                                            juce::StringArray{"8 Voice", "16 Voice", "24 Voice"}, 2));
     layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"host_sync", 1}, "Host Sync", true));
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"quality", 1}, "Quality",
                                                             juce::StringArray{"ECO (2x)", "HIGH (4x)"}, 1));
@@ -427,7 +427,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
             sentP[i] = (int16_t)v;
         }
     }
-    int voices = apvts.getRawParameterValue("voices")->load() > 0.5f ? 16 : 8;
+    int voices = 8 * (1 + (int)std::lround(apvts.getRawParameterValue("voices")->load()));
     if (voices != sentVoices) {
         engine.setVoices(voices);
         sentVoices = voices;

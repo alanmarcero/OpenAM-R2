@@ -2,8 +2,8 @@
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 /* REEVES' engine: a Prophet Rev2 in the manner of PROPHET 67 (its oscillators, ladder and envelopes).
  *
- *   voices     8 or 16 (the Rev2's two models), shared by the layers: SINGLE all to A, STACK A+B and SPLIT A|B half
- *              each. Two oscillators (sawtooth, saw+tri, triangle, pulse, each with SHAPE MOD), a square sub an octave
+ *   voices     8, 16 (the Rev2's two models) or 24, shared by the layers: SINGLE all to A, STACK A+B and SPLIT A|B
+ *              half each. Two oscillators (sawtooth, saw+tri, triangle, pulse, each with SHAPE MOD), a square sub an octave
  *              under oscillator 1, white noise, hard sync, OSC SLOP (each oscillator's own slow drift), glide (four
  *              modes, each oscillator its own rate), KEY ON/OFF and NOTE RESET per oscillator
  *   filter     a Curtis-style low-pass, 4-pole (24 dB, four saturating OTA stages, self-oscillating) or 2-pole (12 dB, a
@@ -14,7 +14,7 @@
  *              the dedicated mod wheel, pressure, breath, velocity and foot routes, the gated sequencer's four tracks
  *   layers     two of everything, each with its own EFFECT, clock, ARP, poly sequencer (64 steps of up to six notes)
  *              and gated sequencer (four tracks of 16 steps, SLEW)
- *   unison     1..16 voices on a note, DETUNE, KEY MODE; CHORD memory
+ *   unison     1..24 voices on a note, DETUNE, KEY MODE; CHORD memory
  *
  * The engine renders in chunks of 16 samples (the modulation's rate, 0.36 ms); notes land on the next chunk. All
  * calls from the audio thread. */
@@ -26,7 +26,7 @@
 
 namespace rv
 {
-constexpr int MAXV = 16, CH = 16, NKEYS = 32;
+constexpr int MAXV = 24, CH = 16, NKEYS = 32;
 /* the values ramped across a chunk */
 enum { SM_G1, SM_G2, SM_GS, SM_GN, SM_CUT, SM_ENV, SM_RES, SM_AM, SM_AMT, SM_BASE, SM_PGM, SM_PAN, SM_INC1, SM_INC2, NSM };
 
@@ -40,7 +40,7 @@ public:
     const Program &program() const { return prog; }
     void setParam(int layer, int p, int v);      /* one of a layer's (the host's automation) */
     void setProgramParam(int p, int v);
-    void setVoices(int n);                       /* 8 or 16 */
+    void setVoices(int n);                       /* 8, 16 or 24 */
     void setQuality(int q) { quality = q ? 1 : 0; }   /* 1 HIGH: the filters at 4x; 0 ECO: at 2x */
     int voiceCount() const { return nVoices; }
 
@@ -161,7 +161,7 @@ private:
     Program prog;
     Layer L_[2];
     Voice V[MAXV];
-    int nVoices = 16, quality = 1;
+    int nVoices = MAXV, quality = 1;
     float sr = 44100.0f;
     const float *tab = nullptr;
     uint32_t ageN = 0, noiseSeed = 0x2545F491u;

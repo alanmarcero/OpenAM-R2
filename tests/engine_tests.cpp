@@ -2,7 +2,7 @@
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 /* REEVES' engine tests, without JUCE: every factory program at 44.1, 48 and 96 kHz (no NaN, no runaway, sound
  * where there should be, silence after), every effect type, both filters, unison, the arp, both sequencers, any
- * buffer size the same, 8 and 16 voices, the CPU. A failure exits non-zero. */
+ * buffer size the same, 8, 16 and 24 voices, the CPU. A failure exits non-zero. */
 #include "Engine.h"
 #include "Presets.h"
 #include "Rev2Syx.h"
@@ -257,19 +257,46 @@ int main()
             diff = std::max(diff, std::fabs(L1[i] - L2[i]));
         CHECK(diff < 1e-6f, "the buffer size changes the sound (%.3g)", diff);
     }
-    /* unison 16, chord memory, the arp, both sequencers, stack and split, 8 voices */
+    /* 24 voices: a 25th note takes one, none hangs; 12 a layer in STACK, UNISON too */
+    {
+        Engine e;
+        e.prepare(44100.0);
+        Program p;
+        programInit(p);
+        e.setProgram(p);
+        for (int n = 0; n < 25; n++)
+            e.noteOn(36 + n, 0.8f);
+        run(e, 4410);
+        CHECK(e.voicesSounding() == 24, "25 notes: %d voices", e.voicesSounding());
+        for (int n = 0; n < 25; n++)
+            e.noteOff(36 + n);
+        run(e, 44100 * 3);
+        CHECK(e.voicesSounding() == 0, "25 notes: %d voices after", e.voicesSounding());
+        p.prog[G_LAYER_MODE] = LM_STACK;
+        p.layer[0][L_UNISON] = 1;
+        p.layer[0][L_UNI_MODE] = 23;
+        e.setProgram(p);
+        for (int n = 0; n < 13; n++)
+            e.noteOn(48 + n, 0.8f);
+        run(e, 4410);
+        CHECK(e.voicesSounding() == 24, "stack, A in unison: %d voices", e.voicesSounding());
+        for (int n = 0; n < 13; n++)
+            e.noteOff(48 + n);
+        run(e, 44100 * 3);
+    }
+    /* unison 24, chord memory, the arp, both sequencers, stack and split, 8 voices */
     {
         Engine e;
         e.prepare(44100.0);
         Program p;
         programInit(p);
         p.layer[0][L_UNISON] = 1;
-        p.layer[0][L_UNI_MODE] = 15;
+        p.layer[0][L_UNI_MODE] = 23;
         p.layer[0][L_UNI_DETUNE] = 8;
         e.setProgram(p);
         e.noteOn(40, 1.0f);
         Stats a = run(e, 44100);
-        CHECK(e.voicesSounding() == 16, "unison 16: %d voices", e.voicesSounding());
+        CHECK(e.voicesSounding() == 24, "unison 24: %d voices", e.voicesSounding());
         CHECK(!a.nan && a.peak < 6.0f, "unison: peak %.2f", a.peak);
         e.setVoices(8);
         run(e, 4410);

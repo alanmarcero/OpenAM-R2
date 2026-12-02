@@ -62,10 +62,12 @@ namespace
 {
 /* each unison voice's place in the detune (cents per step of DETUNE) */
 const float U_DET[MAXV] = {0.0f, -1.0f, 1.0f, -0.5f, 0.5f, -0.75f, 0.75f, -0.25f,
-                           0.25f, -0.88f, 0.88f, -0.38f, 0.38f, -0.62f, 0.62f, -0.12f};
+                           0.25f, -0.88f, 0.88f, -0.38f, 0.38f, -0.62f, 0.62f, -0.12f,
+                           0.12f, -0.94f, 0.94f, -0.31f, 0.31f, -0.69f, 0.69f, -0.06f};
 /* PAN SPREAD: each voice's side and how far (every other voice the other way) */
 const float PAN_SLOT[MAXV] = {-1.0f, 1.0f, -0.6f, 0.6f, -0.85f, 0.85f, -0.4f, 0.4f,
-                              -0.95f, 0.95f, -0.7f, 0.7f, -0.5f, 0.5f, -0.75f, 0.75f};
+                              -0.95f, 0.95f, -0.7f, 0.7f, -0.5f, 0.5f, -0.75f, 0.75f,
+                              -0.9f, 0.9f, -0.65f, 0.65f, -0.45f, 0.45f, -0.8f, 0.8f};
 const float LFO_SYNC_STEPS[16] = {32, 16, 8, 6, 4, 3, 2, 1.5f, 1, 2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f,
                                   1.0f / 6.0f, 0.125f, 0.0625f};
 const float DIV_SPB[NDIVIDE] = {0.5f, 1, 2, 2, 2, 3, 4, 4, 4, 6, 8, 12, 16};   /* steps a beat */
@@ -194,7 +196,7 @@ void Engine::setProgramParam(int p, int v)
 }
 void Engine::setVoices(int n)
 {
-    n = n <= 8 ? 8 : 16;
+    n = n <= 8 ? 8 : n <= 16 ? 16 : 24;
     if (n == nVoices)
         return;
     nVoices = n;
