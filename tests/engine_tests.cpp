@@ -4,11 +4,15 @@
  * where there should be, silence after), every effect type, both filters, unison, the arp, both sequencers, any
  * buffer size the same, 8, 16 and 24 voices, the CPU. A failure exits non-zero. */
 #include "Engine.h"
+#include "P08Program.h"
+#include "P08Syx.h"
 #include "Presets.h"
 #include "Rev2Syx.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -155,11 +159,12 @@ int main()
     }
     /* a synced LFO: 76 is 1 Step, 94 is 1/2 Step, a step follows CLOCK DIVIDE */
     {
-        auto period = [](int freq, int divide) {
+        auto period = [](int freq, int divide, bool p08 = false) {
             Engine e;
             e.prepare(48000.0);
             Program p;
             programInit(p);
+            p.fromP08 = p08;
             p.layer[0][L_LFO1 + LFO_CLK] = 1;
             p.layer[0][L_LFO1 + LFO_FREQ] = (int16_t)freq;
             p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SAW;
@@ -179,10 +184,126 @@ int main()
             }
             return wraps > 1 ? (float)((at - first) * CH) / 48000.0f / (float)(wraps - 1) : 0.0f;
         };
-        float a = period(76, 6), b = period(76, 1), c = period(94, 6);
+        float a = period(76, 6), b = period(76, 1), c = period(94, 6), d = period(76, 6, true);
         std::printf("  synced LFO at 120 BPM: 1 Step %.4f s (16ths), %.4f s (quarters), 1/2 Step %.4f s\n", a, b, c);
         CHECK(std::fabs(a - 0.125f) < 0.001f && std::fabs(b - 0.5f) < 0.001f && std::fabs(c - 0.0625f) < 0.001f,
               "synced LFO periods %.4f %.4f %.4f s", a, b, c);
+        CHECK(std::fabs(d - 0.5f) < 0.001f, "'08 mode: a synced 1 Step takes %.4f s, not a quarter", d);
+    }
+    /* '08 mode: shape, pulse ends, noise and the A glide modes */
+    {
+        auto render = [](Program p, bool p08, const std::vector<int> &notes, std::vector<float> &out) {
+            p.fromP08 = p08;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            for (size_t k = 0; k < notes.size(); k++) {
+                e.noteOn(notes[k], 1.0f);
+                if (k + 1 < notes.size()) {
+                    std::vector<float> L(48000), R(48000);
+                    e.render(L.data(), R.data(), 48000);
+                    e.noteOff(notes[k]);
+                    e.render(L.data(), R.data(), 48000);
+                }
+            }
+            out.assign(9600, 0.0f);
+            std::vector<float> R(9600);
+            e.render(out.data(), R.data(), 9600);
+            double sum = 0;
+            for (float x : out)
+                sum += x * x;
+            return (float)std::sqrt(sum / 9600.0);
+        };
+        std::vector<float> a, b;
+        Program p;
+        programInit(p);
+        p.layer[0][L_LFO1 + LFO_DEST] = MD_OSC1_SHAPE;
+        p.layer[0][L_LFO1 + LFO_FREQ] = 60;
+        Program plain = p;
+        p.layer[0][L_LFO1 + LFO_AMT] = 127;
+        auto diff = [&](bool p08) {
+            render(p, p08, {48}, a);
+            render(plain, p08, {48}, b);
+            float d = 0.0f;
+            for (size_t i = 0; i < a.size(); i++)
+                d = std::max(d, std::fabs(a[i] - b[i]));
+            return d;
+        };
+        CHECK(diff(false) > 0.01f && diff(true) == 0.0f, "'08 mode: an LFO on a saw's shape (%.4f, '08 %.4f)",
+              diff(false), diff(true));
+        Program q;
+        programInit(q);
+        q.layer[0][L_O1_SHAPE] = SH_PULSE;
+        for (int w : {0, 99}) {
+            q.layer[0][L_O1_SHMOD] = (int16_t)w;
+            float rev2 = render(q, false, {48}, a), p08 = render(q, true, {48}, a);
+            CHECK(rev2 > 0.002f && p08 < 0.0002f, "pulse width %d: rms %.4f, '08 mode %.5f", w, rev2, p08);
+        }
+        q.layer[0][L_O1_SHAPE] = SH_OFF;
+        q.layer[0][L_NOISE] = 64;
+        float ratio = render(q, true, {48}, a) / render(q, false, {48}, a);
+        CHECK(ratio > 1.85f && ratio < 2.05f, "'08 mode: noise %.2f times the Rev2's", ratio);
+        /* two notes apart: Fixed Rate A glides only in '08 mode (zero crossings) */
+        Program g;
+        programInit(g);
+        g.layer[0][L_O1_SHAPE] = SH_TRI;
+        g.layer[0][L_GLIDE] = 1;
+        g.layer[0][L_GLIDE_MODE] = GM_RATE_A;
+        g.layer[0][L_O1_GLIDE] = g.layer[0][L_O2_GLIDE] = 100;
+        auto crossings = [&](bool p08) {
+            render(g, p08, {48, 72}, a);
+            int n = 0;
+            for (size_t i = 1; i < 2400; i++)
+                n += (a[i - 1] < 0.0f) != (a[i] < 0.0f);
+            return n;
+        };
+        int rev2 = crossings(false), p08 = crossings(true);
+        std::printf("  Fixed Rate A, two notes apart: %d zero crossings, %d in '08 mode\n", rev2, p08);
+        CHECK(p08 < rev2 * 7 / 10, "'08 mode: Fixed Rate A without legato (%d crossings, Rev2 %d)", p08, rev2);
+    }
+    /* '08 UNISON stacks 8 voices, or 4 a layer in STACK */
+    {
+        uint8_t raw[P08_BYTES] = {};
+        raw[35] = raw[235] = 127;                  /* (VCA sustain) */
+        raw[95] = raw[99] = 1;                     /* (A: all voices, unison on) */
+        for (int stack = 0; stack < 2; stack++) {
+            raw[119] = (uint8_t)stack;
+            raw[295] = raw[299] = (uint8_t)stack;
+            Program p;
+            p08ToProgram(raw, p);
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(48, 1.0f);
+            run(e, 4800);
+            CHECK(e.voicesSounding() == 8, "'08 unison%s: %d voices", stack ? " in STACK" : "", e.voicesSounding());
+        }
+    }
+    /* Alan's programs at 44.1 and 96 kHz: finite, not silent, under 0 dBFS */
+    {
+        std::ifstream in(OPENAMR2_BANK, std::ios::binary);
+        const std::vector<uint8_t> file{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const auto dumps = p08ReadSyx(file.data(), file.size());
+        CHECK(dumps.size() == 128, "Alan's bank: %zu programs", dumps.size());
+        float hot = 0.0f, quiet = 1.0f;
+        for (double sr : {44100.0, 96000.0})
+            for (const auto &d : dumps) {
+                Program p;
+                p08ToProgram(d.raw.data(), p);
+                Engine e;
+                e.prepare(sr);
+                e.setProgram(p);
+                chord(e, true);
+                Stats a = run(e, (int)(sr * 1.5));
+                chord(e, false);
+                Stats b = run(e, (int)sr);
+                CHECK(!a.nan && !b.nan && a.peak < 1.0f && b.peak < 1.0f, "%s @%g: peak %.3f / %.3f", p.name, sr,
+                      a.peak, b.peak);
+                CHECK(a.rms > 0.00001f, "%s @%g: silent (rms %.6f)", p.name, sr, a.rms);
+                hot = std::max(hot, a.peak);
+                quiet = std::min(quiet, a.rms);
+            }
+        std::printf("  Alan's bank: hottest peak %.3f, quietest rms %.4f\n", hot, quiet);
     }
     /* the 4-pole sings at full resonance with nothing in */
     {

@@ -26,7 +26,7 @@ struct Field {
 // '08 destinations 6-43 are one higher on the Rev2, which adds Sub Osc at 6. Seq Slew (48) exists on tracks 2 and 4.
 int destOf(int b, bool slew) { return b < 6 ? b : b < 44 ? b + 1 : slew && b == 48 ? MD_SLEW : MD_OFF; }
 
-std::vector<Field> makeFields()
+std::vector<Field> makeFields(int all)
 {
     std::vector<Field> f;
     auto one = [&f](int at, int hi, int p, std::function<int(int)> conv) {
@@ -89,10 +89,10 @@ std::vector<Field> makeFields()
         one(81 + 2 * k, 254, ctl[k][0], same);
         one(82 + 2 * k, 43, ctl[k][1], dest);
     }
-    // unison: 0 one voice; 1-4 all voices with detune 0-3
+    // unison: 0 one voice; 1-4 all the '08's voices with detune 0-3
     f.push_back({95, 4, {L_UNI_MODE, L_UNI_DETUNE},
-                 [](int b, int16_t *L) {
-                     L[L_UNI_MODE] = (int16_t)(b ? 15 : 0);
+                 [all](int b, int16_t *L) {
+                     L[L_UNI_MODE] = (int16_t)(b ? all - 1 : 0);
                      L[L_UNI_DETUNE] = (int16_t)(b ? b - 1 : 0);
                  },
                  [](const int16_t *L) { return L[L_UNI_MODE] * 100 + L[L_UNI_DETUNE]; }});
@@ -112,10 +112,11 @@ std::vector<Field> makeFields()
     return f;
 }
 
-const std::vector<Field> &fields()
+// The '08 has 8 voices, 4 a layer in STACK and SPLIT.
+const std::vector<Field> &fields(int layerMode)
 {
-    static const std::vector<Field> f = makeFields();
-    return f;
+    static const std::vector<Field> single = makeFields(8), halves = makeFields(4);
+    return layerMode == LM_SINGLE ? single : halves;
 }
 
 void clampLayer(int16_t *L)
@@ -129,9 +130,9 @@ bool glides(const int16_t *L) { return L[L_O1_GLIDE] > 0 || L[L_O2_GLIDE] > 0; }
 int16_t progValue(int q, int b) { return (int16_t)std::clamp(b, PROGRAM[q].lo, PROGRAM[q].hi); }
 
 // a layer from its 200 bytes, over the basic program's values
-void decodeLayer(const uint8_t *b, int16_t *L)
+void decodeLayer(const uint8_t *b, int16_t *L, int layerMode)
 {
-    for (const auto &f : fields())
+    for (const auto &f : fields(layerMode))
         f.decode(b[f.at], L);
     L[L_GLIDE] = glides(L);
     clampLayer(L);
@@ -153,7 +154,7 @@ void encodeLayer(const Program &p, int l, const uint8_t *orig, uint8_t *raw, std
     const int16_t *L = p.layer[l];
     bool covered[NLAYER] = {};
     covered[L_GLIDE] = true;
-    for (const auto &f : fields()) {
+    for (const auto &f : fields(p.prog[G_LAYER_MODE])) {
         for (int q : f.params)
             covered[q] = true;
         int16_t tmp[NLAYER];                         // the layer as one '08 byte plays it
@@ -214,13 +215,13 @@ void nameOf(const uint8_t *raw, char *name)
 void p08ToProgram(const uint8_t *raw, Program &p)
 {
     programInit(p);
+    p.prog[G_LAYER_MODE] = progValue(G_LAYER_MODE, raw[KEYBOARD]);
     for (int l = 0; l < 2; l++) {
         const uint8_t *b = raw + l * LAYER_B;
-        decodeLayer(b, p.layer[l]);
+        decodeLayer(b, p.layer[l], p.prog[G_LAYER_MODE]);
         for (int i = 0; i < GSEQ_TRACKS * GSEQ_STEPS; i++)
             p.seq[l].gated[i / GSEQ_STEPS][i % GSEQ_STEPS] = (uint8_t)gatedStep(b[GATED + i]);
     }
-    p.prog[G_LAYER_MODE] = progValue(G_LAYER_MODE, raw[KEYBOARD]);
     p.prog[G_SPLIT_POINT] = progValue(G_SPLIT_POINT, raw[SPLIT]);
     nameOf(raw, p.name);
     std::memcpy(p.p08, raw, P08_BYTES);

@@ -242,7 +242,7 @@ How an '08 layer becomes Rev2 bytes, with the evidence. Alan's column counts lay
 | osc shape 4-103 | shape, shape mod | 4 with shape mod = value - 4 | three edited factory programs, Edisyn's converter | 224 oscillators |
 | osc shape 2, 3 | shape | by name: triangle 3, saw/tri 2 | both lists, Edisyn's converter; three edited factory layers keep 2 as 2 | 20 use 2, 6 use 3 |
 | slop 0-5 | slop 0-127 | doubled | test vectors (5 becomes 10), Edisyn's converter, forum 2712 | 210 layers above 0 |
-| unison mode (95) | unison mode (124), detune (208) | 0 becomes (0, 0); m becomes (15, m - 1) | test vectors (0, 2), one edited factory program (3); 1 and 4 estimated | 44 layers have unison on |
+| unison mode (95) | unison mode (124), detune (208) | 0 becomes (0, 0); m becomes (7, m - 1), or (3, m - 1) in a stack or split: the '08's 8 voices, 4 a layer | test vectors (0, 2), one edited factory program (3); 1 and 4 estimated. Sequential's conversion writes 15, all 16 Rev2 voices | 44 layers have unison on |
 | key mode (96) | key mode (122) | by name: 0, 1, 2, 3, 4, 5 become 0, 3, 1, 4, 2, 5 | both lists, test vectors (4), edited factory programs (5) | uses 0, 4, 5 |
 | destinations 0-43 | destinations | 0-5 unchanged, 6-43 plus one | test vectors, both lists | highest is 39 |
 | Seq Slew | 53 | by name | estimated | unused |

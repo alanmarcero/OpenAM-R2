@@ -448,7 +448,9 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
     /* glide: from the layer's last note (the Rev2's), or none */
     float from = ly.lastPitch;
     bool legato = ly.anyHeld;
-    bool glideOn = P[L_GLIDE] && (P[L_GLIDE_MODE] == GM_RATE || P[L_GLIDE_MODE] == GM_TIME || legato);
+    /* ('08 mode: the A modes need legato only in UNISON) */
+    bool glideOn = P[L_GLIDE] && (P[L_GLIDE_MODE] == GM_RATE || P[L_GLIDE_MODE] == GM_TIME || legato ||
+                                  (prog.fromP08 && !P[L_UNISON]));
     v.t1 = v.t2 = (float)note;
     if (glideOn && (P[L_O1_GLIDE] > 0 || P[L_O2_GLIDE] > 0)) {
         bool timeMode = P[L_GLIDE_MODE] >= GM_TIME;
@@ -1016,11 +1018,12 @@ void Engine::gatedStep(int l, bool fromKey)
 }
 
 /* --------------------------------------------------------------- modulation --- */
-/* in quarter notes: division FREQ / 9 (as Edisyn reads the Rev2), in steps of CLOCK DIVIDE */
+/* in quarter notes: division FREQ / 9 (as Edisyn reads the Rev2), in steps of CLOCK DIVIDE, or of a quarter note in
+ * '08 mode (one report) */
 double Engine::lfoCycle(const Layer &ly, int k) const
 {
     const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
-    return LFO_SYNC_STEPS[std::min(Q[LFO_FREQ] / 9, 15)] / DIV_SPB[ly.P[L_DIVIDE]];
+    return LFO_SYNC_STEPS[std::min(Q[LFO_FREQ] / 9, 15)] / (prog.fromP08 ? 1.0f : DIV_SPB[ly.P[L_DIVIDE]]);
 }
 float Engine::lfoHz(const Layer &ly, int k, float extra) const
 {
@@ -1265,8 +1268,19 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
     float inc1 = minf(hzOf(n1) * isr, 0.45f), inc2 = minf(hzOf(n2) * isr, 0.45f);
     Wave w1, w2;
-    w1.set(P[L_O1_SHAPE], ((float)P[L_O1_SHMOD] + (d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE]) * (99.0f / 127.0f)) / 99.0f);
-    w2.set(P[L_O2_SHAPE], ((float)P[L_O2_SHMOD] + (d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE]) * (99.0f / 127.0f)) / 99.0f);
+    float m1 = (float)P[L_O1_SHMOD] + (d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE]) * (99.0f / 127.0f);
+    float m2 = (float)P[L_O2_SHMOD] + (d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE]) * (99.0f / 127.0f);
+    /* '08 mode: SHAPE MOD reaches only the pulse; widths 0 and 99 are silent */
+    auto shapeOf = [this](int sh, float &m) {
+        if (!prog.fromP08)
+            return sh;
+        if (sh != SH_PULSE)
+            m = 0.0f;
+        return sh == SH_PULSE && (m < 0.5f || m >= 98.5f) ? (int)SH_OFF : sh;
+    };
+    int s1 = shapeOf(P[L_O1_SHAPE], m1), s2 = shapeOf(P[L_O2_SHAPE], m2);
+    w1.set(s1, m1 / 99.0f);
+    w2.set(s2, m2 / 99.0f);
     bool sync = P[L_SYNC] != 0;
     /* the envelopes' targets this chunk (the attack a straight line, decay and release curves: the Rev2's) */
     float et[3], ek[3];
@@ -1307,6 +1321,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* (measured: at 100 the Rev2's sub is 5.5 dB under the saw's fundamental) */
     tgt[SM_GS] = 0.148f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
     tgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + d[MD_NOISE], 0.0f, 127.0f) / 127.0f * std::sqrt(sr / 44100.0f);
+    if (prog.fromP08)
+        tgt[SM_GN] *= 2.0f;                      /* ('08 noise is twice as loud: one report) */
     tgt[SM_CUT] = oct0;
     tgt[SM_ENV] = envOct;
     tgt[SM_RES] = pole4 ? reso4(reso) : reso2(reso);   /* (the 4-pole's feedback, or the 2-pole's damping) */

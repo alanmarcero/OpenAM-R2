@@ -126,6 +126,12 @@ static void checkTestVectors(const std::vector<P08Dump> &p08, const std::vector<
         const char *name;
         std::vector<int> skipA;
     } V[] = {{1 * 128 + 126, 3 * 128 + 127, "A/D Test", {}}, {1 * 128 + 127, 3 * 128 + 125, "Filter Test", handEdits}};
+    // Sequential stacks all 16 Rev2 voices; this converter stacks the '08's 8, or 4 a layer.
+    auto same = [](const Program &a, const Program &b, int l, int q) {
+        if (q == L_UNI_MODE && b.layer[l][q] == 15)
+            return a.layer[l][q] == (a.prog[G_LAYER_MODE] == LM_SINGLE ? 7 : 3);
+        return a.layer[l][q] == b.layer[l][q];
+    };
     for (const auto &v : V) {
         Program a;
         p08ToProgram(p08[(size_t)v.p08].raw.data(), a);
@@ -133,7 +139,7 @@ static void checkTestVectors(const std::vector<P08Dump> &p08, const std::vector<
         int diff = 0;
         for (int l = 0; l < 2; l++)
             for (int q = 0; q < NLAYER; q++)
-                if (a.layer[l][q] != b.layer[l][q] && !(l == 0 && std::count(v.skipA.begin(), v.skipA.end(), q))) {
+                if (!same(a, b, l, q) && !(l == 0 && std::count(v.skipA.begin(), v.skipA.end(), q))) {
                     std::printf("  %s %c %s: %d from the '08, %d on the Rev2\n", v.name, l ? 'B' : 'A', LAYER[q].name,
                                 a.layer[l][q], b.layer[l][q]);
                     diff++;
