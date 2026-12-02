@@ -279,7 +279,7 @@ int main()
             CHECK(e.voicesSounding() == 8, "'08 unison%s: %d voices", stack ? " in STACK" : "", e.voicesSounding());
         }
     }
-    /* Alan's programs at 44.1 and 96 kHz: finite, not silent, under 0 dBFS */
+    /* Alan's programs at 44.1 and 96 kHz: finite, audible, under 0 dBFS */
     {
         std::ifstream in(OPENAMR2_BANK, std::ios::binary);
         const std::vector<uint8_t> file{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -299,28 +299,40 @@ int main()
                 Stats b = run(e, (int)sr);
                 CHECK(!a.nan && !b.nan && a.peak < 1.0f && b.peak < 1.0f, "%s @%g: peak %.3f / %.3f", p.name, sr,
                       a.peak, b.peak);
-                CHECK(a.rms > 0.00001f, "%s @%g: silent (rms %.6f)", p.name, sr, a.rms);
+                CHECK(a.rms > 0.001f, "%s @%g: too quiet (rms %.5f)", p.name, sr, a.rms);
                 hot = std::max(hot, a.peak);
                 quiet = std::min(quiet, a.rms);
             }
         std::printf("  Alan's bank: hottest peak %.3f, quietest rms %.4f\n", hot, quiet);
     }
-    /* the 4-pole sings at full resonance with nothing in */
-    {
+    /* Filter Test (cutoff 24, key amount 64, full resonance): the 4-pole sings at the key's pitch */
+    for (int note : {36, 60, 84}) {
         Engine e;
         e.prepare(44100.0);
         Program p;
         programInit(p);
         p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
         p.layer[0][L_RESO] = 127;
-        p.layer[0][L_CUTOFF] = 81;
+        p.layer[0][L_CUTOFF] = 24;
         p.layer[0][L_KEYAMT] = 64;
         p.layer[0][L_NOISE] = 2;
         e.setProgram(p);
-        e.noteOn(60, 1.0f);
-        Stats a = run(e, 44100 * 2);
-        std::printf("  self-oscillation: peak %.2f rms %.3f\n", a.peak, a.rms);
-        CHECK(a.rms > 0.02f, "the 4-pole does not self-oscillate (rms %.4f)", a.rms);
+        e.noteOn(note, 1.0f);
+        run(e, 44100);
+        std::vector<float> L(44100), R(44100);
+        e.render(L.data(), R.data(), 44100);
+        int first = 0, last = 0, n = 0;
+        for (int i = 1; i < 44100; i++)
+            if (L[i - 1] < 0.0f && L[i] >= 0.0f) {
+                first = n++ ? first : i;
+                last = i;
+            }
+        float hz = n > 1 ? (float)(n - 1) * 44100.0f / (float)(last - first) : 0.0f;
+        float cents = hz > 0.0f ? 1200.0f * std::log2(hz / (440.0f * std::exp2((float)(note - 69) / 12.0f))) : 999.0f;
+        Stats a = run(e, 44100);
+        std::printf("  self-oscillation at note %d: %+.1f cents, rms %.3f\n", note, cents, a.rms);
+        CHECK(a.rms > 0.02f && std::fabs(cents) < 12.0f, "Filter Test at note %d: %+.1f cents, rms %.4f", note, cents,
+              a.rms);
     }
     /* ... and only at the very top (measured on the Rev2: at 90 % it still needs something to ring) */
     {
@@ -330,7 +342,7 @@ int main()
         programInit(p);
         p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
         p.layer[0][L_RESO] = 114;
-        p.layer[0][L_CUTOFF] = 81;
+        p.layer[0][L_CUTOFF] = 45;
         p.layer[0][L_KEYAMT] = 64;
         p.layer[0][L_NOISE] = 2;
         e.setProgram(p);
@@ -346,7 +358,7 @@ int main()
         e.prepare(48000.0);
         Program p;
         programInit(p);
-        p.layer[0][L_CUTOFF] = 15;
+        p.layer[0][L_CUTOFF] = 39;
         p.layer[0][L_RESO] = 0;
         p.layer[0][L_FENV_AMT] = 167;          /* (+40, 38 semitones: up to about 185 Hz) */
         p.layer[0][L_FATT] = 64;
