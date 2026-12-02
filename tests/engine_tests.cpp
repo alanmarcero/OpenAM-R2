@@ -185,8 +185,8 @@ int main()
         Engine a, b;
         a.prepare(44100.0);
         b.prepare(44100.0);
-        a.setProgram(FACTORY[1]);
-        b.setProgram(FACTORY[1]);
+        a.setProgram(FACTORY[0]);
+        b.setProgram(FACTORY[0]);
         chord(a, true);
         chord(b, true);
         std::vector<float> L1(44100), R1(44100), L2(44100), R2(44100);
