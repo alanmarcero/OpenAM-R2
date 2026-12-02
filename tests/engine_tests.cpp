@@ -102,16 +102,33 @@ int main()
     {
         Fx fx;
         fx.prepare(48000.0f);
-        fx.set(false, FX_DELAY_MONO, 127.0f, 100.0f, 0.0f, false, 120.0f, 0.0f);
+        fx.set(false, FX_DELAY_MONO, 127.0f, 100.0f, 0.0f, false, 3, 120.0f, 0.0f);
         std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
         fx.process(L.data(), R.data(), 4800);
-        fx.set(true, FX_REVERB, 127.0f, 200.0f, 100.0f, false, 120.0f, 0.0f);
+        fx.set(true, FX_REVERB, 127.0f, 200.0f, 100.0f, false, 3, 120.0f, 0.0f);
         L[2400] = R[2400] = 1.0f;                  /* (after the 12 ms fade in) */
         fx.process(L.data(), R.data(), 48000);
         float wet = 0.0f;
         for (int i = 4800; i < 48000; i++)
             wet += std::fabs(L[i]) + std::fabs(R[i]);
         CHECK(wet > 0.01f, "fx: a new type while off stays silent (%.4f)", wet);
+    }
+    /* a synced delay takes its time from FX SYNC TIME: 6 is a quarter, 0.5 s at 120 BPM */
+    {
+        Fx fx;
+        fx.prepare(48000.0f);
+        fx.set(true, FX_DELAY_MONO, 127.0f, 0.0f, 0.0f, true, 6, 120.0f, 0.0f);
+        std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
+        fx.process(L.data(), R.data(), 48000);   /* (the time glides from its start) */
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        L[0] = R[0] = 1.0f;
+        fx.process(L.data(), R.data(), 48000);
+        int at = 0;
+        for (int i = 1; i < 48000; i++)
+            if (std::fabs(L[i]) > std::fabs(L[at]))
+                at = i;
+        CHECK(std::abs(at - 24000) < 48, "fx: the synced quarter echoes at %d, not 24000", at);
     }
     /* the 4-pole sings at full resonance with nothing in */
     {
@@ -359,7 +376,8 @@ int main()
         std::vector<uint8_t> raw(2046, 0);
         raw[0] = 36; raw[2] = 60; raw[4] = 4; raw[17] = 1; raw[22] = 100; raw[23] = 64; raw[32] = 200;
         raw[53] = 80; raw[65] = 11; raw[77] = 13; raw[85] = 27; raw[93] = 3; raw[115] = 10; raw[116] = 1;
-        raw[124] = 16; raw[139] = 0; raw[231] = 2; raw[232] = 64;
+        raw[124] = 16; raw[137] = 1; raw[139] = 1; raw[231] = 2; raw[232] = 64;
+        raw[121] = 7; raw[208] = 5; raw[209] = 1;
         raw[28] = 100; raw[33] = 127; raw[48] = 127;            /* (audible: volume, VCA env amount, sustain) */
         const char *nm = "Test Patch";
         for (int i = 0; i < 20; i++)
@@ -392,7 +410,8 @@ int main()
             CHECK(A[L_LFO1 + LFO_FREQ] == 80 && A[L_LFO1 + LFO_DEST] == 11, "rev2 syx: lfo");
             CHECK(A[L_MOD1 + MOD_SRC] == 13 && A[L_MOD1 + MOD_AMT] == 27 && A[L_MOD1 + MOD_DST] == 3, "rev2 syx: mod");
             CHECK(A[L_FX_ON] == 1 && A[L_FX_TYPE] == FX_REVERB, "rev2 syx: fx");
-            CHECK(A[L_UNI_MODE] == UNI_CHORD && A[L_SEQ_TYPE] == ST_POLY && A[L_SEQ_ON] == 0, "rev2 syx: unison, seq");
+            CHECK(A[L_UNI_MODE] == UNI_CHORD && A[L_UNI_DETUNE] == 5 && A[L_PAN_MODE] == 1, "rev2 syx: unison, pan");
+            CHECK(A[L_SEQ_TYPE] == ST_POLY && A[L_SEQ_ON] == 0 && A[L_FX_SYNC] == 7, "rev2 syx: poly seq off, fx sync");
             CHECK(p.prog[G_LAYER_MODE] == LM_SPLIT && p.prog[G_SPLIT_POINT] == 64, "rev2 syx: split");
             CHECK(p.layer[1][L_CUTOFF] == 7, "rev2 syx: layer B");
             CHECK(p.seq[0].gated[0][0] == 30 && p.seq[0].gated[0][1] == GSEQ_RESET, "rev2 syx: gated");
@@ -405,6 +424,11 @@ int main()
             Stats a = run(e, 48000);
             CHECK(!a.nan && a.peak < 4.0f && a.rms > 0.001f, "rev2 syx: plays (peak %.2f rms %.4f)", a.peak, a.rms);
         }
+        /* a gated sequence keeps its START/STOP */
+        raw[139] = 0;
+        Program g;
+        rev2ToProgram(raw.data(), g);
+        CHECK(g.layer[0][L_SEQ_TYPE] == ST_GATED && g.layer[0][L_SEQ_ON] == 1, "rev2 syx: gated seq on");
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

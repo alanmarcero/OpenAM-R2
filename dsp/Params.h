@@ -37,7 +37,7 @@ enum ModSrc {
 };
 /* the destinations (appendix B); the gated sequencer's tracks 2 and 4 add SLEW (the track before) */
 enum ModDst {
-    MD_OFF, MD_OSC1_FREQ, MD_OSC2_FREQ, MD_OSC_FREQ, MD_OSC1_LEVEL, MD_OSC_MIX, MD_NOISE, MD_SUB, MD_OSC1_SHAPE,
+    MD_OFF, MD_OSC1_FREQ, MD_OSC2_FREQ, MD_OSC_FREQ, MD_OSC_MIX, MD_NOISE, MD_SUB, MD_OSC1_SHAPE,
     MD_OSC2_SHAPE, MD_OSC_SHAPE, MD_CUTOFF, MD_RESO, MD_AUDIOMOD, MD_VCA, MD_PAN, MD_LFO1_FREQ, MD_LFO2_FREQ,
     MD_LFO3_FREQ, MD_LFO4_FREQ, MD_LFO_FREQ, MD_LFO1_AMT, MD_LFO2_AMT, MD_LFO3_AMT, MD_LFO4_AMT, MD_LFO_AMT,
     MD_FENV_AMT, MD_AENV_AMT, MD_ENV3_AMT, MD_ENV_AMT, MD_FENV_ATT, MD_AENV_ATT, MD_ENV3_ATT, MD_ENV_ATT, MD_FENV_DEC,
@@ -69,7 +69,7 @@ enum LayerParam {
     /* the dedicated sources: mod wheel, pressure, breath, velocity, foot (amount, destination each) */
     L_MW_AMT = L_MOD_END, L_MW_DST, L_AT_AMT, L_AT_DST, L_BR_AMT, L_BR_DST, L_VEL_AMT, L_VEL_DST, L_FT_AMT, L_FT_DST,
     /* EFFECT */
-    L_FX_ON, L_FX_TYPE, L_FX_MIX, L_FX_P1, L_FX_P2, L_FX_CLK,
+    L_FX_ON, L_FX_TYPE, L_FX_MIX, L_FX_P1, L_FX_P2, L_FX_CLK, L_FX_SYNC,
     /* CLOCK, ARP */
     L_BPM, L_DIVIDE, L_ARP_ON, L_ARP_MODE, L_ARP_RANGE, L_ARP_REPEAT, L_ARP_RELATCH,
     /* SEQUENCER */
@@ -92,8 +92,7 @@ enum Kind : uint8_t {
     K_ONOFF,
     K_NOTE,     /* a MIDI note's name (C3, F#4) */
     K_FREQ,     /* an oscillator's pitch (C0 .. C10, the Rev2's) */
-    K_LFOFREQ,  /* 0..150, a clock division when synced */
-    K_FXP1      /* the effect's first parameter (delay time synced: a note) */
+    K_LFOFREQ   /* 0..150, a clock division when synced */
 };
 
 struct ParamDef {
@@ -115,8 +114,8 @@ extern const char *const DLYSYNC_NAME[11];
 extern const char *const OSCSHAPE_NAME[NSHAPE];
 extern const char *const LFOSHAPE_NAME[NLFOSHAPE];
 
-/* the value as the display shows it (layer p, value v, the layer's LFO / delay sync for the synced texts) */
-void paramText(int p, int v, char *out, int n, bool synced = false, int fxType = 0);
+/* the value as the display shows it (layer p, value v; synced: the LFO follows the clock) */
+void paramText(int p, int v, char *out, int n, bool synced = false);
 
 /* the gated sequencer's and the poly sequencer's data: in the program, not host parameters */
 constexpr int GSEQ_STEPS = 16, GSEQ_TRACKS = 4, GSEQ_RESET = 126;

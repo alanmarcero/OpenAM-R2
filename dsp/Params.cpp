@@ -27,15 +27,15 @@ const char *const DIVIDE_NAME[NDIVIDE] = {"Half",   "Quarter",  "8th",      "8 H
 const char *const LFOSYNC_NAME[17] = {"32 Steps", "16 Steps", "8 Steps", "6 Steps", "4 Steps", "3 Steps",
                                       "2 Steps",  "1.5 Steps", "1 Step", "2/3 Step", "1/2 Step", "1/3 Step",
                                       "1/4 Step", "1/6 Step", "1/8 Step", "1/16 Step", ""};
-const char *const DLYSYNC_NAME[11] = {"Whole",    "Half dot", "Half",       "Quarter dot", "Quarter", "Quarter trip",
-                                      "8th dot",  "8th",      "8th trip",   "16th dot",    "16th"};
+const char *const DLYSYNC_NAME[11] = {"16th",    "16th dot", "8th trip", "8th",      "8th dot", "Quarter trip",
+                                      "Quarter", "Quarter dot", "Half",   "Half dot", "Whole"};
 const char *const MODSRC_NAME[NMODSRC] = {"Off",       "Seq 1",     "Seq 2",      "Seq 3",      "Seq 4",
                                           "LFO 1",     "LFO 2",     "LFO 3",      "LFO 4",      "Env LPF",
                                           "Env VCA",   "Env 3",     "Pitchbend",  "Mod Wheel",  "Pressure",
                                           "Breath",    "Foot Pedal", "Expression", "Velocity",   "Note Number",
                                           "Noise",     "DC",        "Audio Out"};
 const char *const MODDST_NAME[NMODDST + 1] = {
-    "Off",          "Osc 1 Freq",   "Osc 2 Freq",   "Osc All Freq", "Osc 1 Level",  "Osc Mix",      "Noise Level",
+    "Off",          "Osc 1 Freq",   "Osc 2 Freq",   "Osc All Freq", "Osc Mix",      "Noise Level",
     "Sub Osc Level", "Osc 1 Shape", "Osc 2 Shape",  "Osc All Shape", "Cutoff",      "Resonance",    "Audio Mod",
     "VCA",          "Pan",          "LFO 1 Freq",   "LFO 2 Freq",   "LFO 3 Freq",   "LFO 4 Freq",   "LFO All Freq",
     "LFO 1 Amount", "LFO 2 Amount", "LFO 3 Amount", "LFO 4 Amount", "LFO All Amt",  "LPF Env Amt",  "Amp Env Amt",
@@ -128,9 +128,10 @@ const ParamDef LAYER[NLAYER] = {
     B("fx_on", "FX On/Off", 0),
     C("fx_type", "FX Select", NFXTYPE, FX_DDL_STEREO, FXTYPE_NAME),
     N("fx_mix", "FX Mix", 0, 127, 40),
-    {"fx_p1", "FX Param 1", 0, 255, 100, K_FXP1, nullptr},
+    N("fx_p1", "FX Param 1", 0, 255, 100),
     N("fx_p2", "FX Param 2", 0, 127, 40),
     B("fx_clk", "FX Clock Sync", 0),
+    C("fx_sync", "FX Sync Time", 11, 3, DLYSYNC_NAME),
     N("bpm", "BPM", 30, 250, 120),
     C("divide", "Clock Divide", NDIVIDE, DV_16, DIVIDE_NAME),
     B("arp_on", "Arp On/Off", 0),
@@ -162,7 +163,7 @@ const ParamDef PROGRAM[NPROGRAM] = {
 
 static const char *const NOTE12[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
-void paramText(int p, int v, char *out, int n, bool synced, int fxType)
+void paramText(int p, int v, char *out, int n, bool synced)
 {
     const ParamDef &d = LAYER[p];
     switch (d.kind) {
@@ -174,12 +175,6 @@ void paramText(int p, int v, char *out, int n, bool synced, int fxType)
     case K_LFOFREQ:
         if (synced)
             std::snprintf(out, (size_t)n, "%s", LFOSYNC_NAME[v * 16 / 151]);
-        else
-            std::snprintf(out, (size_t)n, "%d", v);
-        break;
-    case K_FXP1:
-        if (synced && fxType != FX_OFF && fxType <= FX_BBD)
-            std::snprintf(out, (size_t)n, "%s", DLYSYNC_NAME[v * 11 / 256]);
         else
             std::snprintf(out, (size_t)n, "%d", v);
         break;

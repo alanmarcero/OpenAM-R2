@@ -92,7 +92,7 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     set(L_FX_P1, b[118]);
     set(L_FX_P2, b[119]);
     set(L_FX_CLK, b[120]);
-    set(L_UNI_DETUNE, b[121]);
+    set(L_FX_SYNC, b[121]);
     set(L_KEY_MODE, b[122]);
     set(L_UNISON, b[123]);
     set(L_UNI_MODE, b[124] == 16 ? UNI_CHORD : b[124]);
@@ -103,9 +103,11 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     set(L_ARP_REPEAT, b[134]);
     set(L_ARP_RELATCH, b[135]);
     set(L_ARP_ON, b[136]);
-    set(L_SEQ_ON, 0);                     /* (a program never starts its sequence by itself) */
+    set(L_SEQ_ON, b[139] == ST_GATED ? b[137] : 0);   /* (a poly sequence waits for PLAY) */
     set(L_SEQ_MODE, b[138]);
-    set(L_SEQ_TYPE, b[139] ? ST_GATED : ST_POLY);
+    set(L_SEQ_TYPE, b[139]);
+    set(L_UNI_DETUNE, b[208]);
+    set(L_PAN_MODE, b[209]);
 
     /* the gated sequence: four tracks of 16 (126: the track's end; 127, a rest, has no place here: 0) */
     for (int t = 0; t < GSEQ_TRACKS; t++)

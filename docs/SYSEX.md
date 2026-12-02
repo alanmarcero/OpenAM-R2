@@ -15,6 +15,7 @@ The code is `dsp/DsiPack.h` (packing), `dsp/P08Syx.cpp` (the '08's dumps) and `d
 | Edisyn | Edisyn's editors for both synths: `DSIProphet08.java`, `SequentialProphetRev2.java` |
 | KnobKraft | KnobKraft Orm: `DSI_Prophet_08.py`, `Rev2Patch.cpp`, `Rev2.cpp` and its Rev2 init dump |
 | shimpe | sc-prophet-rev2: `ScProphetRev2.sc`, `NrpnTable.sc` |
+| Patch Base | Patch Base's Rev2 tables: `program.csv`, `fx-sync-times.csv` |
 | forum 2056 | Sequential forum, "Analyzing the REV2 SysEx structure" (2017-2018) |
 | forum 2712 | Sequential forum, "Differences when importing P'08 programs" |
 | Alan's bank | `presets/Alan-M_Prophet_08_Patches_rev4.syx`: 128 '08 program dumps |
@@ -150,7 +151,7 @@ wrote that OS updates put new parameters into unused bytes and never move old on
 | 77-100 | mod slots 1-8: source, amount, destination, each as a run of eight | 0-22; 0-254; 0-52 |
 | 101-110 | mod wheel, pressure, breath, velocity, foot: amount, destination | 0-254; 0-52 |
 | 111-114 | gated sequencer tracks 1-4: destination | 0-52; tracks 2 and 4 0-53 (53 is Seq Slew) |
-| 115-121 | effect type, on, mix, parameter 1, parameter 2, clock sync, sync rate | 0-13; 0-1; 0-127; 0-255; 0-127; 0-1; 0-10 |
+| 115-121 | effect type, on, mix, parameter 1, parameter 2, clock sync, sync rate | 0-13; 0-1; 0-127; 0-255; 0-127; 0-1; 0-10, 0 is a 16th and 10 a whole note |
 | 122-124 | key mode, unison on, unison mode | 0-5; 0-1; 0-15 is 1-16 voices, 16 is chord |
 | 125-129 | not named by any source | chord memory, best estimate |
 | 130-139 | BPM, clock divide, arp mode, arp range, arp repeats, arp relatch, arp on, sequencer start/stop, sequencer trigger, sequencer type | 30-250; 0-12; 0-4; 0-2; 0-3; 0-1; 0-1; 0-1; 0-4; 0 gated, 1 poly |
@@ -184,8 +185,9 @@ Edisyn call it a firmware bug.
   give 1 split, 2 stack. The factory bank settles it: all 8 programs with "Split" in the name hold 2, stacked and
   layered programs hold 1, and the '08's stack program Stretch and split program Banana Split arrive as 1 and 2.
 - Unison detune is byte 208 in all three editors and in the test vectors, which write '08 unison mode 2 as
-  208 = 1. Byte 121 is the effect's sync rate (shimpe alone; its 0-10 fits the guide's 11 synced delay times and the
-  factory data).
+  208 = 1. Byte 121 is the effect's sync rate (shimpe and Patch Base; its 0-10 fits the guide's 11 synced delay times
+  and the factory data). Only Patch Base gives the order, 0 a 16th up to 10 a whole note. Synced factory delays
+  use 3 and 4 most, an 8th and a dotted 8th in that order.
 - Sequencer type (139): the guide's NRPN table and shimpe call NRPN 183 "Gated Seq. on/off"; KnobKraft and Edisyn
   call it the gated or poly type. The type reading fits the data: 139 is 1 in 916 of the 1024 factory layers, most
   with no gated steps, and the test vectors write an '08 program whose gated sequencer is off as 139 = 1.

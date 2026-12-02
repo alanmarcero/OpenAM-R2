@@ -62,9 +62,9 @@ public:
         dsLp[0] = dsLp[1] = 0.0f;
         tail = 0.0f;
     }
-    /* the parameters (each block): on, type, mix 0..127, p1 0..255, p2 0..127, synced (delays), the tempo, the
-     * lowest note's pitch (Hz: RING MOD's tracking; 0 none) */
-    void set(bool on_, int type_, float mix_, float p1_, float p2_, bool synced_, float bpm_, float trackHz_)
+    /* the parameters (each block): on, type, mix 0..127, p1 0..255, p2 0..127, synced (delays), the synced time
+     * (0..10, DLYSYNC_NAME), the tempo, the lowest note's pitch (Hz: RING MOD's tracking; 0 none) */
+    void set(bool on_, int type_, float mix_, float p1_, float p2_, bool synced_, int syncTime_, float bpm_, float trackHz_)
     {
         wantOn = on_;
         wantType = type_;
@@ -72,6 +72,7 @@ public:
         tP1 = clampf(p1_, 0.0f, 255.0f);
         tP2 = clampf(p2_, 0.0f, 127.0f);
         synced = synced_;
+        syncTime = syncTime_ < 0 ? 0 : syncTime_ > 10 ? 10 : syncTime_;
         bpm = bpm_ < 20.0f ? 120.0f : bpm_;
         trackHz = trackHz_;
         if (!init) {
@@ -136,11 +137,11 @@ public:
 private:
     static constexpr float RV_LEN[8] = {1557, 1617, 1491, 1422, 1277, 1356, 1188, 1116};
     static constexpr float RV_AP[4] = {142, 107, 379, 277};
-    static constexpr float DLY_BEATS[11] = {4.0f, 3.0f, 2.0f, 1.5f, 1.0f, 2.0f / 3.0f, 0.75f, 0.5f, 1.0f / 3.0f, 0.375f, 0.25f};
+    static constexpr float DLY_BEATS[11] = {0.25f, 0.375f, 1.0f / 3.0f, 0.5f, 0.75f, 2.0f / 3.0f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
 
     float sr = 44100.0f;
     bool init = false, wantOn = false, on = false, synced = false;
-    int wantType = FX_DDL_STEREO, type = FX_DDL_STEREO;
+    int wantType = FX_DDL_STEREO, type = FX_DDL_STEREO, syncTime = 3;
     float tMix = 0, tP1 = 0, tP2 = 0, sMix = 0, sP1 = 0, sP2 = 0, xf = 0, bpm = 120, trackHz = 0, tail = 0;
     float dlTime[2] = {0.25f, 0.25f};     /* the delay's time, gliding (seconds) */
 
@@ -171,8 +172,7 @@ private:
     float delaySeconds()
     {
         if (synced) {
-            int k = (int)(sP1 * 11.0f / 256.0f);
-            float t = DLY_BEATS[k < 0 ? 0 : k > 10 ? 10 : k] * 60.0f / bpm;
+            float t = DLY_BEATS[syncTime] * 60.0f / bpm;
             while (t > maxTime())
                 t *= 0.5f;
             return t;

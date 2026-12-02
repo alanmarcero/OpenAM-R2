@@ -1292,7 +1292,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
      * no click, at any speed of turning (SM_*) */
     float tgt[NSM];
     float mix = clampf((float)P[L_OSC_MIX] + d[MD_OSC_MIX], 0.0f, 127.0f) / 127.0f;
-    tgt[SM_G1] = 0.5f * minf(1.0f, 2.0f * (1.0f - mix)) * clampf(1.0f + d[MD_OSC1_LEVEL] / 127.0f, 0.0f, 2.0f);
+    tgt[SM_G1] = 0.5f * minf(1.0f, 2.0f * (1.0f - mix));
     tgt[SM_G2] = 0.5f * minf(1.0f, 2.0f * mix);
     /* (measured: at 100 the Rev2's sub is 5.5 dB under the saw's fundamental) */
     tgt[SM_GS] = 0.148f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
@@ -1551,7 +1551,7 @@ void Engine::chunk()
             ly.fxDst[2] = d[MD_FX_P2];
         }
         ly.fx.set(P[L_FX_ON] != 0 && P[L_FX_TYPE] != FX_OFF, P[L_FX_TYPE], (float)P[L_FX_MIX] + ly.fxDst[0], (float)P[L_FX_P1] + ly.fxDst[1] * 2.0f,
-                  (float)P[L_FX_P2] + ly.fxDst[2], P[L_FX_CLK] != 0, ly.bpmNow, trackLo[l] < 1e8f ? hzOf(trackLo[l]) : 0.0f);
+                  (float)P[L_FX_P2] + ly.fxDst[2], P[L_FX_CLK] != 0, P[L_FX_SYNC], ly.bpmNow, trackLo[l] < 1e8f ? hzOf(trackLo[l]) : 0.0f);
         /* the layer's DC let go (8 Hz: a hard-driven filter or the sub never pushes the sum off the middle) */
         for (int i = 0; i < CH; i++) {
             float xl = bufL[l][i], xr = bufR[l][i];

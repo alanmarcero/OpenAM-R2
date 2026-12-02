@@ -696,12 +696,9 @@ juce::String Panel::valueText(int l, int p, int v) const
 {
     char t[40];
     bool synced = false;
-    int fxType = proc.value(l, L_FX_TYPE);
     if (p >= L_LFO1 && p < L_LFO_END && (p - L_LFO1) % LFO_N == LFO_FREQ)
         synced = proc.value(l, p - LFO_FREQ + LFO_CLK) != 0;
-    if (p == L_FX_P1)
-        synced = proc.value(l, L_FX_CLK) != 0;
-    paramText(p, v, t, sizeof t, synced, fxType);
+    paramText(p, v, t, sizeof t, synced);
     return juce::String(t);
 }
 
@@ -1291,7 +1288,16 @@ void Panel::build()
     button(747, 288, toggle(L_FX_CLK), isOn(L_FX_CLK))->param = P(L_FX_CLK);
     knob(815, 225, L_FX_TYPE);
     knob(880, 225, L_FX_MIX);
-    knob(815, 292, L_FX_P1);
+    {
+        /* with CLOCK SYNC on, a delay's PARAM 1 sets its synced time (FX SYNC TIME), as on the Rev2 */
+        auto fxP1 = [this] {
+            int l = layer(), t = proc.value(l, L_FX_TYPE);
+            return proc.value(l, L_FX_CLK) && t >= FX_DELAY_MONO && t <= FX_BBD ? L_FX_SYNC : L_FX_P1;
+        };
+        auto *k = add<Knob>([this, fxP1]() -> juce::RangedAudioParameter * { return proc.lp(layer(), fxP1()); },
+                            [this, fxP1](juce::RangedAudioParameter *) { touch(layer(), fxP1()); });
+        place(k, 815, 292, KD, KD);
+    }
     knob(880, 292, L_FX_P2);
     /* AUXILIARY ENVELOPE */
     {
