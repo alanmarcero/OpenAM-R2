@@ -153,6 +153,37 @@ int main()
                 at = i;
         CHECK(std::abs(at - 24000) < 48, "fx: the synced quarter echoes at %d, not 24000", at);
     }
+    /* a synced LFO: 76 is 1 Step, 94 is 1/2 Step, a step follows CLOCK DIVIDE */
+    {
+        auto period = [](int freq, int divide) {
+            Engine e;
+            e.prepare(48000.0);
+            Program p;
+            programInit(p);
+            p.layer[0][L_LFO1 + LFO_CLK] = 1;
+            p.layer[0][L_LFO1 + LFO_FREQ] = (int16_t)freq;
+            p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SAW;
+            p.layer[0][L_DIVIDE] = (int16_t)divide;
+            e.setProgram(p);
+            e.host(false, 0.0, 120.0, false);
+            float L[CH], R[CH], last = e.lfoValue(0, 0);
+            int wraps = 0, first = 0, at = 0;
+            for (int c = 0; c < 48000 * 4 / CH; c++) {
+                e.render(L, R, CH);
+                float v = e.lfoValue(0, 0);
+                if (v < last - 0.5f) {
+                    first = wraps++ ? first : c;
+                    at = c;
+                }
+                last = v;
+            }
+            return wraps > 1 ? (float)((at - first) * CH) / 48000.0f / (float)(wraps - 1) : 0.0f;
+        };
+        float a = period(76, 6), b = period(76, 1), c = period(94, 6);
+        std::printf("  synced LFO at 120 BPM: 1 Step %.4f s (16ths), %.4f s (quarters), 1/2 Step %.4f s\n", a, b, c);
+        CHECK(std::fabs(a - 0.125f) < 0.001f && std::fabs(b - 0.5f) < 0.001f && std::fabs(c - 0.0625f) < 0.001f,
+              "synced LFO periods %.4f %.4f %.4f s", a, b, c);
+    }
     /* the 4-pole sings at full resonance with nothing in */
     {
         Engine e;

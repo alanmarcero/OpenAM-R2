@@ -23,7 +23,7 @@ const char *const FXTYPE_NAME[NFXTYPE] = {"Off",        "Delay Mono", "DDL Stere
                                           "Reverb",     "Ring Mod",   "Distortion", "HP Filter"};
 const char *const DIVIDE_NAME[NDIVIDE] = {"Half",   "Quarter",  "8th",      "8 Half", "8 Swing",  "8 Trip", "16th",
                                           "16 Half", "16 Swing", "16 Trip", "32nd",   "32 Trip", "64 Trip"};
-/* a synced LFO's cycle (a step is a 16th) */
+/* synced LFO cycles, in steps of CLOCK DIVIDE */
 const char *const LFOSYNC_NAME[17] = {"32 Steps", "16 Steps", "8 Steps", "6 Steps", "4 Steps", "3 Steps",
                                       "2 Steps",  "1.5 Steps", "1 Step", "2/3 Step", "1/2 Step", "1/3 Step",
                                       "1/4 Step", "1/6 Step", "1/8 Step", "1/16 Step", ""};
@@ -174,7 +174,7 @@ void paramText(int p, int v, char *out, int n, bool synced)
     case K_FREQ: std::snprintf(out, (size_t)n, "%s%d", NOTE12[v % 12], v / 12); break;
     case K_LFOFREQ:
         if (synced)
-            std::snprintf(out, (size_t)n, "%s", LFOSYNC_NAME[v * 16 / 151]);
+            std::snprintf(out, (size_t)n, "%s", LFOSYNC_NAME[v / 9 > 15 ? 15 : v / 9]);
         else
             std::snprintf(out, (size_t)n, "%d", v);
         break;

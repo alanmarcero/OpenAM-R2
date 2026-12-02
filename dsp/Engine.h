@@ -199,6 +199,7 @@ private:
     void voiceChunk(Voice &v, float *L, float *R);
     void modulate(Voice &v, Layer &ly, float *src);
     float lfoHz(const Layer &ly, int k, float extra) const;
+    double lfoCycle(const Layer &ly, int k) const;
     float stepsPerBeat(int l) const;
     void envGate(Env &e, const int16_t *P, int base, const Voice &v, int ei);
     void envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, float *k, bool *lin);

@@ -70,7 +70,7 @@ const float PAN_SLOT[MAXV] = {-1.0f, 1.0f, -0.6f, 0.6f, -0.85f, 0.85f, -0.4f, 0.
                               -0.9f, 0.9f, -0.65f, 0.65f, -0.45f, 0.45f, -0.8f, 0.8f};
 const float LFO_SYNC_STEPS[16] = {32, 16, 8, 6, 4, 3, 2, 1.5f, 1, 2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f,
                                   1.0f / 6.0f, 0.125f, 0.0625f};
-const float DIV_SPB[NDIVIDE] = {0.5f, 1, 2, 2, 2, 3, 4, 4, 4, 6, 8, 12, 16};   /* steps a beat */
+const float DIV_SPB[NDIVIDE] = {0.5f, 1, 2, 2, 2, 3, 4, 4, 4, 6, 8, 12, 24};   /* steps a beat */
 const float DIV_SWING[NDIVIDE] = {0, 0, 0, 0.1667f, 0.3333f, 0, 0, 0.1667f, 0.3333f, 0, 0, 0, 0};
 
 enum { K_ARP = 1000, K_UNI = 2000, K_SEQ = 3000 };
@@ -1016,13 +1016,17 @@ void Engine::gatedStep(int l, bool fromKey)
 }
 
 /* --------------------------------------------------------------- modulation --- */
+/* in quarter notes: division FREQ / 9 (as Edisyn reads the Rev2), in steps of CLOCK DIVIDE */
+double Engine::lfoCycle(const Layer &ly, int k) const
+{
+    const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
+    return LFO_SYNC_STEPS[std::min(Q[LFO_FREQ] / 9, 15)] / DIV_SPB[ly.P[L_DIVIDE]];
+}
 float Engine::lfoHz(const Layer &ly, int k, float extra) const
 {
     const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
-    if (Q[LFO_CLK]) {
-        int i = (int)clampf((float)Q[LFO_FREQ] * 16.0f / 151.0f, 0.0f, 15.0f);
-        return ly.bpmNow / 60.0f / (LFO_SYNC_STEPS[i] * 0.25f);
-    }
+    if (Q[LFO_CLK])
+        return ly.bpmNow / 60.0f / (float)lfoCycle(ly, k);
     float v = clampf((float)Q[LFO_FREQ] + extra, 0.0f, 150.0f);
     /* the Rev2's rates, measured (a user's recordings): log-interpolated between the points; above 100 about a
      * semitone a step, below it irregular (0: under 0.05 Hz, the slowest not measured) */
@@ -1500,9 +1504,7 @@ void Engine::chunk()
         for (int k = 0; k < 4; k++) {
             const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
             if (Q[LFO_CLK]) {
-                int i = (int)clampf((float)Q[LFO_FREQ] * 16.0f / 151.0f, 0.0f, 15.0f);
-                double cyc = LFO_SYNC_STEPS[i] * 0.25;
-                double ph = ly.pos / cyc;
+                double ph = ly.pos / lfoCycle(ly, k);
                 float nph = (float)(ph - std::floor(ph));
                 if (nph < ly.lfoPh[k])
                     ly.lfoSh[k] = rndF(ly.lfoSeed);
