@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 #include "Rev2Syx.h"
+#include "DsiPack.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -11,19 +12,6 @@ namespace
 {
 constexpr int RAW = 2046;                /* a program's bytes: layer A at 0, layer B at 1024 */
 constexpr int LAYER_B = 1024;
-
-/* "packed MS bit": each 8 bytes carry 7, the first holding their top bits (bit k: the k-th byte's) */
-std::vector<uint8_t> unpack(const uint8_t *p, size_t n)
-{
-    std::vector<uint8_t> out;
-    out.reserve(n * 7 / 8 + 7);
-    for (size_t i = 0; i < n; i += 8) {
-        uint8_t ms = p[i];
-        for (size_t j = 1; j < 8 && i + j < n; j++)
-            out.push_back((uint8_t)(p[i + j] | (((ms >> (j - 1)) & 1) << 7)));
-    }
-    return out;
-}
 
 int clampTo(int p, int v) { return std::clamp(v, LAYER[p].lo, LAYER[p].hi); }
 
@@ -199,7 +187,7 @@ std::vector<Rev2Import> rev2ReadSyx(const uint8_t *d, size_t size)
             bool dump = m[3] == 0x02;
             size_t at = dump ? 6 : 4;
             if (len > at + 1) {
-                auto raw = unpack(m + at, len - at - 1);
+                auto raw = dsiUnpack(m + at, len - at - 1);
                 if (raw.size() >= (size_t)RAW) {
                     Rev2Import r;
                     rev2ToProgram(raw.data(), r.program);
