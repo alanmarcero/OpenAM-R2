@@ -219,6 +219,8 @@ frequencies 24, fine 50, osc 1 sawtooth, osc 2 off, glides 70, key track on, pit
 program volume 127, envelope amounts 127 (0), VCA amount 127, VCA sustain 127, VCA release 40, LFO frequencies
 134, mod and controller amounts 127 (0), effect mix 64, parameters 100, sync rate 3, BPM 120, clock divide 6,
 arp mode up/down, sequencer type poly, split point 60, byte 233 = 2, byte 255 = 100.
+OpenAM-R2's basic program uses these values. The dump also holds a 7-step poly sequence, from KnobKraft alone;
+OpenAM-R2's basic program starts with no sequence.
 
 The '08 has no published init dump. Its factory program "Basic Program" (bank 0, program 127) is the closest.
 

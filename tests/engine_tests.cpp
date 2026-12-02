@@ -98,6 +98,29 @@ int main()
             CHECK(!a.nan && !b.nan, "fx %s pole %d: NaN", FXTYPE_NAME[fx], pole);
             CHECK(a.peak < 6.0f && b.peak < 6.0f, "fx %s pole %d: peak %.2f / %.2f", FXTYPE_NAME[fx], pole, a.peak, b.peak);
         }
+    /* OSC FREQ 24 plays the key's pitch, and with KEY off FREQ 60 plays 261.6 Hz (a triangle's zero crossings) */
+    {
+        auto hz = [](int freq, int key, int note) {
+            Engine e;
+            e.prepare(48000.0);
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_O1_FREQ] = (int16_t)freq;
+            p.layer[0][L_O1_KEY] = (int16_t)key;
+            e.setProgram(p);
+            e.noteOn(note, 1.0f);
+            std::vector<float> L(48000), R(48000);
+            e.render(L.data(), R.data(), 48000);
+            int n = 0;
+            for (int i = 4801; i < 48000; i++)
+                n += (L[i - 1] < 0.0f) != (L[i] < 0.0f);
+            return (float)n / 2.0f / 0.9f;
+        };
+        float a4 = hz(24, 1, 69), keyOff = hz(60, 0, 40);
+        CHECK(std::fabs(a4 - 440.0f) < 3.0f, "osc freq 24 plays A4 at %.1f Hz", a4);
+        CHECK(std::fabs(keyOff - 261.6f) < 3.0f, "osc freq 60 with key off plays %.1f Hz", keyOff);
+    }
     /* an effect turned on with a new type while silent plays that type */
     {
         Fx fx;
@@ -362,7 +385,7 @@ int main()
         Program p = FACTORY[0];
         p.prog[G_LAYER_MODE] = LM_STACK;
         p.layer[0][L_FX_ON] = p.layer[1][L_FX_ON] = 1;
-        p.layer[0][L_FX_TYPE] = FX_REVERB;
+        p.layer[0][L_FX_TYPE] = p.layer[1][L_FX_TYPE] = FX_REVERB;
         e.setProgram(p);
         for (int n = 0; n < 8; n++)
             e.noteOn(40 + n * 5, 0.9f);
