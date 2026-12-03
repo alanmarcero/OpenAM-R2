@@ -2581,6 +2581,141 @@ static void voiceFacts()
         CHECK(b[0] == 0 && b[1] == 12 && b[2] == -1 && b[3] == -1, "chord bytes 0, 12, 127, 127 load %d %d %d %d", b[0],
               b[1], b[2], b[3]);
     }
+    /* arp modes (Rev2 UG 1.2.4 p.43), from the second step: the first plays the first key at once */
+    {
+        auto walk = [](int mode, int first, int second, int third) {
+            Engine e;
+            stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, mode}});
+            e.noteOn(first, 1.0f);
+            e.noteOn(second, 1.0f);
+            e.noteOn(third, 1.0f);
+            run(e, 48000);
+            return stepNotes(e, 4);
+        };
+        const std::string up = walk(AM_UP, 48, 52, 55), down = walk(AM_DOWN, 48, 52, 55),
+                          assign = walk(AM_ASSIGN, 52, 55, 48);
+        CHECK(up == "52 55 48 52" && down == "55 52 48 55" && assign == "55 48 52 55",
+              "arp modes: Up %s, Down %s, Assign with 52, 55, 48 pressed %s", up.c_str(), down.c_str(), assign.c_str());
+    }
+    /* arp range (Rev2 UG 1.2.4 p.44): range 2 adds the keys one and two octaves up */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}, {L_ARP_RANGE, 2}});
+        e.noteOn(48, 1.0f);
+        const std::string walk = stepNotes(e, 4);
+        CHECK(walk == "48 60 72 48", "arp range 2 with key 48 plays %s, not 48 60 72 48", walk.c_str());
+    }
+    /* octaves in Up (P08 manual 1.3 p.31): the octave copies join the keys in pitch order */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}, {L_ARP_RANGE, 1}});
+        e.noteOn(48, 1.0f);
+        e.noteOn(52, 1.0f);
+        e.noteOn(55, 1.0f);
+        const std::string walk = stepNotes(e, 6);
+        CHECK(walk == "48 52 55 60 64 67", "Up over 2 octaves plays %s, not 48 52 55 60 64 67", walk.c_str());
+    }
+    /* arp repeats (Rev2 UG 1.2.4 p.44): repeats 1 plays each note twice */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}, {L_ARP_REPEAT, 1}});
+        e.noteOn(48, 1.0f);
+        e.noteOn(52, 1.0f);
+        const std::string walk = stepNotes(e, 5);
+        CHECK(walk == "48 48 52 52 48", "arp repeats 1 plays %s, not 48 48 52 52 48", walk.c_str());
+    }
+    /* keys held (Rev2 UG 1.2.4 p.40): a key added joins the walk, and with every key up no note starts */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}});
+        e.noteOn(48, 1.0f);
+        run(e, 24000);
+        e.noteOn(52, 1.0f);
+        run(e, 24000);
+        const std::string walk = stepNotes(e, 3);
+        e.noteOff(48);
+        e.noteOff(52);
+        run(e, 2 * 48000);
+        CHECK(walk == "52 48 52" && e.voicesSounding() == 0, "keys held: %s with 52 added, %d voices after the keys",
+              walk.c_str(), e.voicesSounding());
+    }
+    /* relatch (Rev2 UG 1.2.4 p.40, p.44): with HOLD, a key after the latched keys are up starts a new walk */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}, {L_ARP_RELATCH, 1}});
+        e.hold(true);
+        e.noteOn(48, 1.0f);
+        e.noteOn(52, 1.0f);
+        e.noteOff(48);
+        e.noteOff(52);
+        run(e, 24000);
+        e.noteOn(60, 1.0f);
+        e.noteOff(60);
+        run(e, 24000);
+        const std::string walk = stepNotes(e, 3);
+        CHECK(walk == "60 60 60", "relatch: 48 and 52 latched, then 60 plays %s, not 60 60 60", walk.c_str());
+    }
+    /* HOLD without the arp (Rev2 UG 1.2.4 p.59): a released key sounds on until HOLD goes off */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        e.hold(true);
+        e.noteOn(60, 1.0f);
+        e.noteOff(60);
+        run(e, 4800);
+        const float held = run(e, 4800).rms;
+        e.hold(false);
+        run(e, 4800);
+        const float after = run(e, 4800).rms;
+        CHECK(held > 0.01f && after < 0.0001f, "HOLD: rms %.4f while held, %.5f after HOLD goes off", held, after);
+    }
+    /* arp phase (forum topic 1752): the first note starts at the key, in the next 16-sample chunk */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}});
+        run(e, 1000);
+        e.noteOn(60, 1.0f);
+        CHECK(run(e, 16).peak > 0.0f, "arp phase: silence in the 16 samples after the key");
+    }
+    /* the arp and the gated sequencer (Rev2 UG 1.2.4 p.40, p.45): with the arp on, a Normal sequence does not run */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}});
+        e.noteOn(48, 1.0f);
+        run(e, 2 * 48000);
+        CHECK(e.seqStep(0) == -1, "the arp and a Normal gated sequence: the sequence is at step %d", e.seqStep(0) + 1);
+    }
+    /* '08 arp parameters (P08 manual 1.3 pp.47-49): the '08 stores no repeats and no relatch */
+    {
+        const std::vector<uint8_t> raw(P08_BYTES, 1);
+        Program p;
+        p08ToProgram(raw.data(), p);
+        CHECK(p.layer[0][L_ARP_REPEAT] == 0 && p.layer[0][L_ARP_RELATCH] == 0,
+              "'08 bytes all 1: arp repeats %d, relatch %d, not 0", p.layer[0][L_ARP_REPEAT], p.layer[0][L_ARP_RELATCH]);
+    }
+    /* the '08's sustain pedal in its Arp settings (P08 manual 1.3 p.9): it latches the arp, or sustains without it */
+    {
+        Engine arp;
+        stepSetUp(arp, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}});
+        arp.sustain(true);
+        arp.noteOn(48, 1.0f);
+        arp.noteOn(52, 1.0f);
+        arp.noteOff(48);
+        arp.noteOff(52);
+        const std::string walk = stepNotes(arp, 3);
+        CHECK(walk == "48 52 48", "sustain with the arp: the released keys play %s, not 48 52 48", walk.c_str());
+        Engine plain;
+        stepSetUp(plain, {});
+        plain.sustain(true);
+        plain.noteOn(60, 1.0f);
+        plain.noteOff(60);
+        run(plain, 4800);
+        const float held = run(plain, 4800).rms;
+        plain.sustain(false);
+        run(plain, 4800);
+        const float after = run(plain, 4800).rms;
+        CHECK(held > 0.01f && after < 0.0001f, "sustain: rms %.4f while down, %.5f after", held, after);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
