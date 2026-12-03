@@ -827,8 +827,35 @@ static void filterFacts()
     }
 }
 
+/* layer A's LFO k as a sawtooth, the host at 120 BPM: its rate in Hz, from how far lfoValue moves in the seconds */
+static float lfoRate(Program p, int k, float seconds)
+{
+    p.layer[0][L_LFO1 + k * LFO_N + LFO_SHAPE] = LS_SAW;
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.host(false, 0.0, 120.0, true);
+    float L[CH], R[CH], start = e.lfoValue(0, k), last = start;
+    int wraps = 0, chunks = (int)(seconds * 48000.0f) / CH;
+    for (int c = 0; c < chunks; c++) {
+        e.render(L, R, CH);
+        float v = e.lfoValue(0, k);
+        wraps += v < last;
+        last = v;
+    }
+    return ((float)wraps + last - start) * 48000.0f / (float)(chunks * CH);
+}
+
 static void envelopeFacts()
 {
+    /* free LFO rates: FREQ 0 is the Rev2 manual's 0.022 Hz */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_LFO1 + LFO_FREQ] = 0;
+        float hz = lfoRate(p, 0, 2.0f);
+        CHECK(std::fabs(hz / 0.022f - 1.0f) < 0.01f, "LFO FREQ 0: %.4f Hz, not 0.022", hz);
+    }
     /* the synced LFO divisions, as the '08 manual and the Rev2's OS name them */
     {
         const char *const names[16] = {"32 Steps", "16 Steps", "8 Steps",  "6 Steps",  "4 Steps",  "3 Steps",
