@@ -2012,6 +2012,22 @@ static void effectFacts()
                   FXTYPE_NAME[type], worst);
         }
     }
+    /* RING MOD tracking keeps its carrier once no key is held (the engine then sends no pitch) */
+    {
+        Fx held, kept;
+        std::vector<float> a = noise, b = noise, c = noise, d = noise;
+        for (Fx *fx : {&held, &kept}) {
+            fx->prepare(48000.0f);
+            fx->set(true, FX_RINGMOD, 127.0f, 128.0f, 127.0f, false, 3, 120.0f, hzOf(60.0f));
+        }
+        held.process(a.data(), b.data(), (int)a.size());
+        kept.process(c.data(), d.data(), (int)c.size());
+        held.set(true, FX_RINGMOD, 127.0f, 128.0f, 127.0f, false, 3, 120.0f, 0.0f);
+        a = b = c = d = noise;
+        held.process(a.data(), b.data(), (int)a.size());
+        kept.process(c.data(), d.data(), (int)c.size());
+        CHECK(a == c, "fx: Ring Mod's carrier moves when the last key is let go");
+    }
     /* the three phasers, and RING MOD with tracking off, widen a centred input; RING MOD tracking keeps it centred */
     {
         struct Width {

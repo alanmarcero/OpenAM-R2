@@ -79,7 +79,8 @@ public:
         synced = synced_;
         syncTime = syncTime_ < 0 ? 0 : syncTime_ > 10 ? 10 : syncTime_;
         bpm = bpm_ < 20.0f ? 120.0f : bpm_;
-        trackHz = trackHz_;
+        if (trackHz_ > 0.0f)                    /* estimate: RING MOD holds the last pitch once no key is held */
+            trackHz = trackHz_;
         if (!init) {
             type = wantType;
             on = wantOn;
