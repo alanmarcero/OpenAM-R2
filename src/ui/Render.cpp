@@ -144,10 +144,10 @@ float shadowAt(float x, float y)
 } // namespace
 
 /* Each knob rendered on the face's own pixel grid (rvui::snapped's), with a few samples a pixel each way */
-void knobBody(juce::Graphics &g, juce::Point<float> c, int seed)
+void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size)
 {
     using namespace juce;
-    const float reach = R_SKIRT + 4.2f;   /* (the shadow's reach) */
+    const float reach = (R_SKIRT + 4.2f) * size;   /* (the shadow's reach) */
     if (!g.getClipBounds().toFloat().expanded(1.0f).intersects(Rectangle<float>(2.0f * reach, 2.0f * reach).withCentre(c)))
         return;
     const float dpm = g.getInternalContext().getPhysicalPixelScaleFactor();
@@ -166,8 +166,11 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, int seed)
                 float cover = 0.0f, shadow = 0.0f;
                 for (int j = 0; j < n; j++)
                     for (int i = 0; i < n; i++) {
-                        const float x = ((float)(x0 + px) + ((float)i + 0.5f) / (float)n) / dpm + rvui::X0 - c.x;
-                        const float y = ((float)(y0 + py) + ((float)j + 0.5f) / (float)n) / dpm + rvui::Y0 - c.y;
+                        /* (in the knob's own millimetres) */
+                        const float x = (((float)(x0 + px) + ((float)i + 0.5f) / (float)n) / dpm + rvui::X0 - c.x)
+                                        / size;
+                        const float y = (((float)(y0 + py) + ((float)j + 0.5f) / (float)n) / dpm + rvui::Y0 - c.y)
+                                        / size;
                         const auto s = sample(x, y, phase, sheen, seed);
                         if (!s.solid) {
                             shadow += shadowAt(x, y);
@@ -187,11 +190,11 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, int seed)
     g.drawImageTransformed(img, at);
 }
 
-void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle)
+void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle, float size)
 {
-    const auto t = c.translated(0.0f, -H * TILT);   /* (the top's centre, as seen) */
-    const juce::Point<float> d(std::sin(angle), -std::cos(angle));
+    const auto t = c.translated(0.0f, -H * TILT * size);   /* (the top's centre, as seen) */
+    const juce::Point<float> d(std::sin(angle) * size, -std::cos(angle) * size);
     g.setColour(rvui::col::ink);
-    g.drawLine({t + d * 1.2f, t + d * 4.3f}, 0.6f);
+    g.drawLine({t + d * 1.2f, t + d * 4.3f}, 0.6f * size);
 }
 } // namespace rvart

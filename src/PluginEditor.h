@@ -9,7 +9,10 @@
  * The OLED works as the Rev2's: it shows what was touched last; MISC PARAMS, the modulation's SOURCE and
  * DESTINATION, the ARP's MODE, the sequencer's MODE, DESTINATION and RECORD and GLOBAL open their pages, PARAMETER
  * picks a line and VALUE sets it. With the mouse: the wheel over the display is VALUE, a click picks from a list, and
- * the gated sequencer's steps are drawn with the mouse. */
+ * the gated sequencer's steps are drawn with the mouse.
+ *
+ * Front and Edit switch the page under the top strip. EDIT gives every parameter a control with its value in words
+ * under it, in three views (Osc / Filter / Amp, LFO / Mod / FX, Seq / Arp / Global) of the layer shown. */
 #pragma once
 #include "TipsText.h"
 #include "PluginProcessor.h"
@@ -27,8 +30,14 @@ public:
 
     ReevesProcessor &proc;
     szoom::Sharp sharp;                      /* (the section zoom: the shown section drawn sharp) */
-    static std::vector<szoom::Section> zoomSections();
+    std::vector<szoom::Section> zoomSections() const;   /* (the page's frames) */
     int layer() const { return proc.editLayer.load(); }
+    void setLayer(int l);                    /* the layer shown and edited, also the program's Edit Layer */
+
+    /* the page under the top strip: FRONT (0) or one of EDIT's views (1 to 3) */
+    int view = 0, editView = 1;
+    void showView(int v);
+    std::function<void()> viewChanged;       /* (the editor's: the zoom's sections follow the page) */
 
     /* what the display shows */
     enum Page { P_HOME, P_MISC, P_MOD, P_ARP, P_GSEQ, P_STEPS, P_GLOBAL, P_POLYREC };
@@ -42,12 +51,15 @@ public:
     Page page = P_HOME;
     int item = 0;
     std::vector<Entry> entries() const;
+    Entry layerEntry(int l, int p, const char *label = nullptr) const;
+    Entry globalEntry(const char *id, const char *label) const;   /* the program's and the plugin's parameters */
     void openPage(Page p, int at = 0);
     void parameterTurn(int d);
     void valueTurn(int d);
     void touch(int layerIdx, int p);                 /* a layer's parameter in hand */
     void touchGlobal(juce::RangedAudioParameter *);
     void entryMenu(juce::Rectangle<int> screen);    /* the current line's choices, as a menu */
+    void valueMenu(const Entry &e, juce::Rectangle<int> screen);
     void programMenu(juce::Rectangle<int> screen);
     void stepProgram(int d);                         /* the next or the previous program, wrapping at both ends */
     void writeDialog();
@@ -69,13 +81,16 @@ public:
 private:
     void timerCallback() override;
     void build();
+    void buildEdit();
     void paintBackground(juce::Graphics &);
 
     rvui::Look look;
     std::vector<std::unique_ptr<juce::Component>> parts;
+    std::vector<int> partViews;              /* (each part's views: bit v for view v) */
+    int building = 15;                       /* (the views of the parts being added) */
     std::vector<Live *> live;
-    juce::Image background;
-    float backgroundScale = 0.0f;
+    juce::Image background[4];               /* (each view's, made when first shown) */
+    float backgroundScale[4] = {};
     std::vector<double> taps;
     juce::Component::SafePointer<juce::AlertWindow> dialog;
     template <class T, class... A> T *add(A &&...a);

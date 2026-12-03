@@ -27,6 +27,40 @@ static bool ccMenu(juce::Component &c, const juce::MouseEvent &e, juce::RangedAu
     return true;
 }
 
+/* a line of display text (the OLED's, EDIT's readouts'): its ink's left, centre or right at at.x (align -1, 0, 1), its
+ * cap top at at.y; squeezed across to fit w; a faint glow round it */
+static void line(juce::Graphics &g, const juce::String &t, Face f, float cap, juce::Point<float> at, int align,
+                 juce::Colour c = col::oled, float w = 25.7f)
+{
+    juce::GlyphArrangement ga;
+    ga.addLineOfText(capFont(f, cap), t, 0.0f, 0.0f);
+    juce::Path p;
+    ga.createPath(p);
+    const auto b = p.getBounds();
+    const float squeeze = juce::jmin(1.0f, w / juce::jmax(b.getWidth(), 0.01f));
+    /* (the line's start and its baseline on whole pixels, as the panel's print) */
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const float x = at.x - b.getWidth() * squeeze * 0.5f * (float)(align + 1), y = at.y + cap;
+    const float ox = std::round((x - X0) * sc) / sc + X0, oy = std::round((y - Y0) * sc) / sc + Y0;
+    p.applyTransform(juce::AffineTransform::translation(-b.getX(), 0.0f).scaled(squeeze, 1.0f).translated(ox, oy));
+    g.setColour(c.withMultipliedAlpha(0.14f));
+    g.strokePath(p, juce::PathStrokeType(0.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(c);
+    g.fillPath(p);
+}
+
+/* a sequence as one number (FNV-1a over its bytes): what shows it repaints when it changes */
+static juce::int64 seqHash(const rv::SeqData &sd)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < sizeof sd; i++)
+        h = (h ^ reinterpret_cast<const uint8_t *>(&sd)[i]) * 1099511628211ull;
+    return (juce::int64)h;
+}
+
+/* the views a part shows in: bit v for view v (FRONT 0, EDIT 1 to 3; all four 15) */
+constexpr int ON_FRONT = 1, ON_EDIT = 14;
+
 /* ------------------------------------------------------------------------------- a part --- */
 /* a part of the panel that draws itself over the panel's picture: placed, drawn and hit in the face's millimetres */
 class Part : public juce::Component
@@ -41,6 +75,11 @@ public:
 
 protected:
     virtual void paintMm(juce::Graphics &) = 0;
+    /* where the mouse is, in face mm */
+    juce::Point<float> faceMm(const juce::MouseEvent &e) const
+    {
+        return (e.position + getPosition().toFloat()) / MM + juce::Point<float>(X0, Y0);
+    }
     /* area: what it draws on; where: what takes the mouse (the area if none) */
     void place(juce::Rectangle<float> area, juce::Rectangle<float> where = {})
     {
@@ -59,10 +98,10 @@ class Knob : public Part, public Panel::Live
 {
 public:
     using Target = std::function<juce::RangedAudioParameter *()>;
-    Knob(juce::Point<float> at, Target t, std::function<void(juce::RangedAudioParameter *)> touched)
-        : c(at), target(std::move(t)), onTouch(std::move(touched))
+    Knob(juce::Point<float> at, Target t, std::function<void(juce::RangedAudioParameter *)> touched, float sz = 1.0f)
+        : c(at), size(sz), target(std::move(t)), onTouch(std::move(touched))
     {
-        place(juce::Rectangle<float>(12.4f, 13.4f).withCentre(c.translated(0.0f, -0.5f)));
+        place(juce::Rectangle<float>(12.4f * size, 13.4f * size).withCentre(c.translated(0.0f, -0.5f * size)));
     }
     Knob(juce::Point<float> at, std::function<void(int)> turn) : Knob(at, Target(), {})
     {
@@ -70,14 +109,17 @@ public:
         endless = true;
     }
     const juce::Point<float> c;
+    const float size;                            /* (1 the panel's knob; EDIT's are smaller) */
     std::optional<Scale> scale;
+    int ticks = 11;                              /* (its scale's) */
     juce::String label;
+    float labelDrop = 8.9f;                      /* (its label's cap top under its centre) */
     std::function<void(int)> afterSet;           /* (RATE/TIME: both oscillators' glide) */
 
     void paintMm(juce::Graphics &g) override
     {
         if (scale)
-            rvart::knobPointer(g, c, juce::degreesToRadians(-150.0f + 300.0f * shownPos));
+            rvart::knobPointer(g, c, juce::degreesToRadians(-150.0f + 300.0f * shownPos), size);
     }
     void poll() override
     {
@@ -305,7 +347,7 @@ public:
             return;
         if (!pick)
             return;
-        const auto p = (e.position + getPosition().toFloat()) / MM + juce::Point<float>(X0, Y0);   /* (face mm) */
+        const auto p = faceMm(e);
         size_t best = 0;
         for (size_t i = 1; i < at.size(); i++)
             if (at[i].getDistanceFrom(p) < at[best].getDistanceFrom(p))
@@ -320,6 +362,199 @@ private:
 public:
     /* the tooltip's parameter (SwtdHelp.h): as the host's right-click menu has it */
     swtd::Found tip() { swtd::Found f; f.param = param ? param() : nullptr; return f; }
+};
+
+/* ---------------------------------------------------------------------------- a readout --- */
+/* an EDIT cell's value in words, on black glass under its control: a click lists the values, the wheel steps them */
+class Readout : public Part, public Panel::Live
+{
+public:
+    Readout(Panel &p, juce::Point<float> cell, std::function<Panel::Entry()> e)
+        : window(cell.x - 9.0f, cell.y + 10.5f, 18.0f, 4.4f), panel(p), entry(std::move(e))
+    {
+        place(window);
+    }
+    const juce::Rectangle<float> window;
+    std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the CC menu) */
+    void paintMm(juce::Graphics &g) override
+    {
+        line(g, text, Face::oled, 2.62f, {window.getCentreX(), window.getY() + 0.89f}, 0, col::oled,
+             window.getWidth() - 1.6f);
+    }
+    void poll() override
+    {
+        const auto e = entry();
+        const auto t = e.text(e.get());
+        if (t == text)
+            return;
+        text = t;
+        repaint();
+    }
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        if (!ccMenu(*this, e, param ? param() : nullptr))
+            panel.valueMenu(entry(), getScreenBounds());
+    }
+    void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
+    {
+        const int d = (w.deltaY > 0.0f) - (w.deltaY < 0.0f);
+        const auto e = entry();
+        if (d != 0)
+            e.set(juce::jlimit(e.lo, e.hi, e.get() + d));
+    }
+
+private:
+    Panel &panel;
+    std::function<Panel::Entry()> entry;
+    juce::String text;
+};
+
+/* --------------------------------------------------------------------------- the step grid --- */
+/* EDIT's gated sequencer: the shown layer's four tracks of 16 steps as bars on black glass, drawn with the mouse
+ * (0 to 125) along the track first clicked; a right-click on a step lists RESET (the track ends there) and, on
+ * track 1, REST */
+class StepGrid : public Part, public Panel::Live
+{
+public:
+    StepGrid(Panel &p, juce::Rectangle<float> g) : glass(g), panel(p) { place(glass); }
+    const juce::Rectangle<float> glass;
+    juce::Rectangle<float> cell(int t, int i) const
+    {
+        const float w = glass.getWidth() / (float)GSEQ_STEPS, h = glass.getHeight() / (float)GSEQ_TRACKS;
+        return {glass.getX() + w * (float)i, glass.getY() + h * (float)t, w, h};
+    }
+    void poll() override
+    {
+        const int l = panel.layer();
+        const auto now = juce::String(seqHash(panel.proc.seqCopy(l))) + "|" + juce::String(l) + "|"
+                         + juce::String(panel.proc.seqStepNow[l].load());
+        if (now == shown)
+            return;
+        shown = now;
+        repaint();
+    }
+    void paintMm(juce::Graphics &g) override
+    {
+        const int l = panel.layer(), playing = panel.proc.seqStepNow[l].load() % GSEQ_STEPS;
+        const auto s = panel.proc.seqCopy(l);
+        for (int t = 0; t < GSEQ_TRACKS; t++)
+            for (int i = 0; i < GSEQ_STEPS; i++) {
+                const auto r = cell(t, i).reduced(0.8f, 0.9f);
+                const int v = s.gated[t][i];
+                if (v >= GSEQ_RESET) {
+                    const char *word = v == GSEQ_REST ? "Rest" : "Reset";
+                    line(g, word, Face::oled, 2.62f, {r.getCentreX(), r.getBottom() - 2.62f}, 0, col::oledDim);
+                    continue;
+                }
+                g.setColour(col::oled.withAlpha(i == playing ? 1.0f : 0.6f));
+                g.fillRect(r.withTop(r.getBottom() - juce::jmax(0.3f, r.getHeight() * (float)v / 125.0f)));
+            }
+    }
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        const auto p = faceMm(e);
+        held = juce::jlimit(0, GSEQ_TRACKS - 1, (int)((p.y - glass.getY()) / cell(0, 0).getHeight()));
+        step(p, e.mods.isPopupMenu());
+    }
+    void mouseDrag(const juce::MouseEvent &e) override
+    {
+        if (!e.mods.isPopupMenu())
+            step(faceMm(e), false);
+    }
+
+private:
+    /* the held track's step under p: set from the mouse's height in it, or (list) its menu */
+    void step(juce::Point<float> p, bool list)
+    {
+        const int i = juce::jlimit(0, GSEQ_STEPS - 1, (int)((p.x - glass.getX()) / cell(0, 0).getWidth()));
+        const int l = panel.layer(), t = held;
+        if (!list) {
+            const auto r = cell(t, i).reduced(0.8f, 0.9f);
+            const int v = juce::jlimit(0, 125, (int)std::lround((r.getBottom() - p.y) / r.getHeight() * 125.0f));
+            panel.proc.command(ReevesProcessor::C_GSTEP, l, t, i, v);
+            return;
+        }
+        juce::PopupMenu m;
+        m.addSectionHeader("Track " + juce::String(t + 1) + ", step " + juce::String(i + 1));
+        m.addItem(GSEQ_RESET, "Reset (the track ends here)");
+        if (t == 0)
+            m.addItem(GSEQ_REST, "Rest");
+        juce::Component::SafePointer<StepGrid> self(this);
+        m.showMenuAsync(juce::PopupMenu::Options(), [self, l, t, i](int r) {
+            if (self != nullptr && r > 0)
+                self->panel.proc.command(ReevesProcessor::C_GSTEP, l, t, i, r);
+        });
+    }
+    Panel &panel;
+    juce::String shown;
+    int held = 0;
+};
+
+/* --------------------------------------------------------------------------- the poly roll --- */
+/* EDIT's poly sequence, read only: the shown layer's 64 steps of up to six notes on black glass, low notes down, a
+ * note as bright as its velocity, a tied step holding the step before; past the sequence's length the steps are dim */
+class PolyRoll : public Part, public Panel::Live
+{
+public:
+    PolyRoll(Panel &p, juce::Rectangle<float> g) : glass(g), panel(p) { place(glass); }
+    const juce::Rectangle<float> glass;
+    void poll() override
+    {
+        const int l = panel.layer();
+        auto &proc = panel.proc;
+        const auto now = juce::String(seqHash(proc.seqCopy(l))) + "|" + juce::String(l) + "|"
+                         + juce::String(proc.seqStepNow[l].load()) + "|" + juce::String(proc.recStepNow[l].load())
+                         + "|" + juce::String((int)proc.recording[l].load());
+        if (now == shown)
+            return;
+        shown = now;
+        repaint();
+    }
+    void paintMm(juce::Graphics &g) override
+    {
+        auto &proc = panel.proc;
+        const int l = panel.layer();
+        const auto s = proc.seqCopy(l);
+        /* the notes' span (two octaves at least, round its middle) */
+        int lo = 127, hi = 0;
+        for (const auto &st : s.note)
+            for (const int n : st)
+                if (n >= 2) {
+                    lo = juce::jmin(lo, n - 2);
+                    hi = juce::jmax(hi, n - 2);
+                }
+        const int span = juce::jmax(hi - lo + 1, 25), bottom = lo > hi ? 48 : (lo + hi - span + 1) / 2;
+        const float w = glass.getWidth() / (float)PSEQ_STEPS, h = glass.getHeight() / (float)span;
+        const bool rec = proc.recording[l].load();
+        const int now = rec ? proc.recStepNow[l].load() : proc.seqStepNow[l].load();
+        if (now >= 0) {
+            g.setColour(col::oled.withAlpha(0.16f));
+            g.fillRect(juce::Rectangle<float>(glass.getX() + w * (float)(now % PSEQ_STEPS), glass.getY(), w,
+                                              glass.getHeight()));
+        }
+        uint8_t notes[PSEQ_NOTES] = {}, vels[PSEQ_NOTES] = {};
+        for (int i = 0; i < PSEQ_STEPS; i++) {
+            if (s.note[i][0] != PN_TIE) {
+                std::memcpy(notes, s.note[i], sizeof notes);
+                std::memcpy(vels, s.vel[i], sizeof vels);
+            }
+            const float dim = i < s.length ? 1.0f : 0.3f;
+            for (int k = 0; k < PSEQ_NOTES; k++) {
+                if (notes[k] < 2)
+                    continue;
+                const float y = glass.getBottom() - h * (float)(notes[k] - 2 - bottom + 1);
+                g.setColour(col::oled.withAlpha(dim * (0.35f + 0.65f * (float)vels[k] / 127.0f)));
+                g.fillRect(juce::Rectangle<float>(glass.getX() + w * (float)i + 0.3f, y + 0.15f, w - 0.6f, h - 0.3f));
+            }
+        }
+        if (s.length == 0)
+            line(g, "No poly sequence: RECORD, then play", Face::oled, 2.62f,
+                 {glass.getCentreX(), glass.getCentreY() - 1.31f}, 0, col::oledDim, glass.getWidth());
+    }
+
+private:
+    Panel &panel;
+    juce::String shown;
 };
 
 } // namespace
@@ -459,27 +694,6 @@ public:
     }
 
 private:
-    /* a line of the display's text: its ink's left, centre or right at at.x (align -1, 0, 1), its cap top at at.y;
-     * squeezed across to fit w; a faint glow round it */
-    static void line(juce::Graphics &g, const juce::String &t, Face f, float cap, juce::Point<float> at, int align,
-                     juce::Colour c = col::oled, float w = 25.7f)
-    {
-        juce::GlyphArrangement ga;
-        ga.addLineOfText(capFont(f, cap), t, 0.0f, 0.0f);
-        juce::Path p;
-        ga.createPath(p);
-        const auto b = p.getBounds();
-        const float squeeze = juce::jmin(1.0f, w / juce::jmax(b.getWidth(), 0.01f));
-        /* (the line's start and its baseline on whole pixels, as the panel's print) */
-        const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
-        const float x = at.x - b.getWidth() * squeeze * 0.5f * (float)(align + 1), y = at.y + cap;
-        const float ox = std::round((x - X0) * sc) / sc + X0, oy = std::round((y - Y0) * sc) / sc + Y0;
-        p.applyTransform(juce::AffineTransform::translation(-b.getX(), 0.0f).scaled(squeeze, 1.0f).translated(ox, oy));
-        g.setColour(c.withMultipliedAlpha(0.14f));
-        g.strokePath(p, juce::PathStrokeType(0.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour(c);
-        g.fillPath(p);
-    }
     void drawStep(juce::Point<float> p)
     {
         auto b = stepsArea;
@@ -517,11 +731,7 @@ private:
             what(n, v);
             s << n << v << proc.programName();
         } else if (panel.page == Panel::P_STEPS || panel.page == Panel::P_POLYREC) {
-            auto sd = proc.seqCopy(l);
-            uint64_t hsh = 1469598103934665603ull;    /* (FNV-1a over the sequence's bytes) */
-            for (size_t i = 0; i < sizeof sd; i++)
-                hsh = (hsh ^ reinterpret_cast<const uint8_t *>(&sd)[i]) * 1099511628211ull;
-            s << (juce::int64)hsh << "|" << panel.track << "|" << panel.step << "|"
+            s << seqHash(proc.seqCopy(l)) << "|" << panel.track << "|" << panel.step << "|"
               << proc.seqStepNow[l].load() << "|" << proc.recStepNow[l].load() << "|" << (int)proc.recording[l].load()
               << proc.value(l, L_SEQ_D1 + panel.track);
         } else {
@@ -544,6 +754,7 @@ template <class T, class... A> T *Panel::add(A &&...a)
     auto c = std::make_unique<T>(std::forward<A>(a)...);
     T *raw = c.get();
     addAndMakeVisible(*raw);
+    partViews.push_back(building);
     if (auto *lv = dynamic_cast<Live *>(raw))
         live.push_back(lv);
     parts.push_back(std::move(c));
@@ -555,6 +766,7 @@ Panel::ReevesPanel(ReevesProcessor &p) : proc(p)
     setLookAndFeel(&look);
     setSize(W, H);
     build();
+    showView(0);
     startTimerHz(30);
 }
 Panel::~ReevesPanel()
@@ -590,22 +802,45 @@ void Panel::touchGlobal(juce::RangedAudioParameter *p)
         page = P_HOME;
 }
 
+Panel::Entry Panel::layerEntry(int l, int p, const char *label) const
+{
+    auto *self = const_cast<Panel *>(this);
+    Entry e;
+    e.label = label ? label : LAYER[p].name;
+    e.lo = LAYER[p].lo;
+    e.hi = LAYER[p].hi;
+    e.get = [self, l, p] { return self->proc.value(l, p); };
+    e.set = [self, l, p](int v) { self->proc.setValue(l, p, v); };
+    e.text = [self, l, p](int v) { return self->valueText(l, p, v); };
+    return e;
+}
+
+/* its values from 0: a stepped one's steps, the volume's in 101 */
+Panel::Entry Panel::globalEntry(const char *id, const char *label) const
+{
+    auto *q = proc.apvts.getParameter(id);
+    const int steps = q->getNumSteps();
+    const int n = steps < juce::AudioProcessor::getDefaultNumParameterSteps() ? steps : 101;
+    Entry e;
+    e.label = label;
+    e.hi = n - 1;
+    e.get = [q, n] { return (int)std::lround(q->getValue() * (float)(n - 1)); };
+    e.set = [q, n](int v) {
+        q->beginChangeGesture();
+        q->setValueNotifyingHost((float)v / (float)(n - 1));
+        q->endChangeGesture();
+    };
+    e.text = [q, n](int v) { return q->getText((float)v / (float)(n - 1), 20); };
+    return e;
+}
+
 /* the pages' lines */
 std::vector<Panel::Entry> Panel::entries() const
 {
     std::vector<Entry> es;
     int l = layer();
     auto *self = const_cast<Panel *>(this);
-    auto pe = [&](int p, const char *label = nullptr) {
-        Entry e;
-        e.label = label ? label : LAYER[p].name;
-        e.lo = LAYER[p].lo;
-        e.hi = LAYER[p].hi;
-        e.get = [self, l, p] { return self->proc.value(l, p); };
-        e.set = [self, l, p](int v) { self->proc.setValue(l, p, v); };
-        e.text = [self, l, p](int v) { return self->valueText(l, p, v); };
-        es.push_back(e);
-    };
+    auto pe = [&](int p, const char *label = nullptr) { es.push_back(layerEntry(l, p, label)); };
     switch (page) {
     case P_MISC:
         for (int p : {L_PGM_VOL, L_UNI_MODE, L_UNI_DETUNE, L_KEY_MODE, L_PB_RANGE, L_GLIDE_MODE, L_O1_GLIDE, L_O2_GLIDE,
@@ -653,28 +888,10 @@ std::vector<Panel::Entry> Panel::entries() const
         break;
     }
     case P_GLOBAL: {
-        auto gp = [&](const char *id, const char *label) {
-            auto *q = proc.apvts.getParameter(id);
-            Entry e;
-            e.label = label;
-            auto *ip = dynamic_cast<juce::AudioParameterInt *>(q);
-            e.lo = ip ? ip->getRange().getStart() : 0;
-            e.hi = ip ? ip->getRange().getEnd() : 1;
-            e.get = [q, ip] { return ip ? ip->get() : (q->getValue() > 0.5f ? 1 : 0); };
-            e.set = [q, ip](int v) {
-                q->beginChangeGesture();
-                q->setValueNotifyingHost(ip ? q->convertTo0to1((float)v) : (v ? 1.0f : 0.0f));
-                q->endChangeGesture();
-            };
-            e.text = [q](int v) { return q->getText(q->convertTo0to1((float)v), 20); };
-            if (!ip)
-                e.text = [q](int v) { return q->getText(v ? 1.0f : 0.0f, 20); };
-            es.push_back(e);
-        };
-        gp("voices", "Voices");
-        gp("quality", "Quality (CPU)");
-        gp("host_sync", "Host Sync");
-        gp("transpose", "Transpose");
+        es.push_back(globalEntry("voices", "Voices"));
+        es.push_back(globalEntry("quality", "Quality (CPU)"));
+        es.push_back(globalEntry("host_sync", "Host Sync"));
+        es.push_back(globalEntry("transpose", "Transpose"));
         {
             Entry e;
             e.label = "Window Size";
@@ -785,8 +1002,11 @@ void Panel::entryMenu(juce::Rectangle<int> screen)
     auto es = entries();
     if (es.empty())
         return;
-    int it = juce::jlimit(0, (int)es.size() - 1, item);
-    auto e = es[(size_t)it];
+    valueMenu(es[(size_t)juce::jlimit(0, (int)es.size() - 1, item)], screen);
+}
+
+void Panel::valueMenu(const Entry &e, juce::Rectangle<int> screen)
+{
     juce::PopupMenu m;
     m.addSectionHeader(e.label);
     if (e.hi - e.lo > 60 && !e.text) {
@@ -1055,7 +1275,8 @@ void Panel::build()
             page = P_HOME;
         });
     }
-    /* Write, Compare, Global; Split A|B, Stack A+B, Edit Layer B (their labels closer under them) */
+    /* Write, Compare, Global; Split A|B, Stack A+B, Edit Layer B; the pages, Front and Edit (their labels closer under
+     * them) */
     {
         auto program = [&](float x, float y, const char *label, std::function<void()> press, std::function<bool()> on) {
             button(x, y, true, label, std::move(press), std::move(on))->labelAt.y = 6.2f;
@@ -1074,9 +1295,12 @@ void Panel::build()
                     proc.setProgValue(G_LAYER_MODE, proc.progValue(G_LAYER_MODE) == LM_STACK ? LM_SINGLE : LM_STACK);
                 },
                 [this] { return proc.progValue(G_LAYER_MODE) == LM_STACK; });
-        program(358.05f, 47.9f, "Edit Layer B", [this] { proc.editLayer = proc.editLayer.load() ? 0 : 1; },
+        program(358.05f, 47.9f, "Edit Layer B", [this] { setLayer(1 - layer()); },
                 [this] { return proc.editLayer.load() != 0; });
+        program(449.6f, 47.9f, "Front", [this] { showView(0); }, [this] { return view == 0; });
+        program(474.9f, 47.9f, "Edit", [this] { showView(editView); }, [this] { return view > 0; });
     }
+    building = ON_FRONT;   /* (from here FRONT's own, under the top strip) */
     /* LOW FREQUENCY OSCILLATORS */
     {
         auto lp = [this](int off) {
@@ -1297,6 +1521,216 @@ void Panel::build()
         for (int i = 0; i < 5; i++)
             knob(xs[i + 1], 173.3f, bot[i], Scale::plain, botLabel[i]);
     }
+    buildEdit();
+}
+
+/* ---------------------------------------------------------------------------------- EDIT --- */
+namespace
+{
+/* EDIT's two frame rows (their lines' centres) and its four rows of cells (the knobs' centres), face mm */
+constexpr float EA_TOP = 78.0f, EA_BOTTOM = 130.0f, EB_TOP = 135.2f, EB_BOTTOM = 187.2f;
+const float CELL_Y[4] = {86.8f, 112.6f, 144.0f, 169.8f};
+/* a cell's knob (0.75 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
+constexpr float CELL_KNOB = 0.75f, CELL_LABEL = 6.9f;
+
+/* a frame of EDIT's: in the upper frame row, the lower (rows 0, 1) or both (2); its cells in cols even columns */
+struct EditFrame
+{
+    int view;
+    float x, w;
+    int rows;
+    const char *title;
+    int cols;
+    juce::Rectangle<float> r() const
+    {
+        const float top = rows == 1 ? EB_TOP : EA_TOP, bottom = rows == 0 ? EA_BOTTOM : EB_BOTTOM;
+        return {x, top, w, bottom - top};
+    }
+    float colX(int col) const { return x + ((float)col + 0.5f) * w / (float)cols; }
+};
+enum { F_OSC, F_GLIDE, F_MISC, F_LPF, F_AMP, F_AUX, F_LFO, F_MOD, F_CTRL, F_FX, F_GATED, F_SEQ, F_CLOCK, F_ARP,
+       F_POLY, F_LAYERS, F_GLOBAL };
+const EditFrame EDIT_FRAMES[] = {
+    {1, 6.6f, 281.1f, 0, "OSCILLATORS", 9},
+    {1, 292.7f, 62.47f, 0, "GLIDE", 2},
+    {1, 360.17f, 124.93f, 0, "MISC PARAMS", 4},
+    {1, 6.6f, 175.69f, 1, "LOW-PASS FILTER", 6},
+    {1, 187.29f, 146.41f, 1, "AMPLIFIER", 5},
+    {1, 338.69f, 146.41f, 1, "AUXILIARY ENVELOPE", 5},
+    {2, 6.6f, 165.35f, 2, "LOW FREQUENCY OSCILLATORS", 6},
+    {2, 176.95f, 165.35f, 2, "MODULATION", 6},
+    {2, 347.3f, 137.8f, 0, "CONTROLLERS", 5},
+    {2, 347.3f, 137.8f, 1, "EFFECT", 4},
+    {3, 6.6f, 243.5f, 0, "GATED SEQUENCER", 1},
+    {3, 255.1f, 110.0f, 0, "SEQUENCER", 4},
+    {3, 370.1f, 27.5f, 0, "CLOCK", 1},
+    {3, 402.6f, 82.5f, 0, "ARP", 3},
+    {3, 6.6f, 358.5f, 1, "POLY SEQUENCER", 13},   /* (its record keys in the first two columns) */
+    {3, 370.1f, 27.5f, 1, "LAYERS", 1},
+    {3, 402.6f, 82.5f, 1, "GLOBAL", 3}};
+const juce::Rectangle<float> GATED_GLASS(17.0f, 82.3f, 228.6f, 43.4f), POLY_GLASS(62.0f, 139.5f, 298.6f, 43.4f);
+
+/* the parameters past the layers': a cell's p from NLAYER on */
+const char *const GLOBAL_IDS[] = {"layer_mode", "split_point", "volume", "voices", "transpose", "host_sync", "quality"};
+/* a cell: its parameter (a layer's, or one of GLOBAL_IDS), its frame, column and row (0 to 3), its label */
+struct Cell
+{
+    int p, frame, col, row;
+    const char *label;
+};
+const Cell CELLS[] = {
+    /* Osc / Filter / Amp */
+    {L_O1_FREQ, F_OSC, 0, 0, "FREQUENCY"},    {L_O1_FINE, F_OSC, 1, 0, "FINE TUNE"},
+    {L_O1_SHAPE, F_OSC, 2, 0, "SHAPE"},       {L_O1_SHMOD, F_OSC, 3, 0, "SHAPE MOD"},
+    {L_SUB, F_OSC, 4, 0, "SUB OCTAVE"},       {L_NOISE, F_OSC, 5, 0, "NOISE"},
+    {L_O1_KEY, F_OSC, 6, 0, "KEY TRACK"},     {L_O1_RESET, F_OSC, 7, 0, "NOTE RESET"},
+    {L_SYNC, F_OSC, 8, 0, "SYNC"},            {L_O2_FREQ, F_OSC, 0, 1, "FREQUENCY"},
+    {L_O2_FINE, F_OSC, 1, 1, "FINE TUNE"},    {L_O2_SHAPE, F_OSC, 2, 1, "SHAPE"},
+    {L_O2_SHMOD, F_OSC, 3, 1, "SHAPE MOD"},   {L_OSC_MIX, F_OSC, 4, 1, "OSC MIX"},
+    {L_SLOP, F_OSC, 5, 1, "OSC SLOP"},        {L_O2_KEY, F_OSC, 6, 1, "KEY TRACK"},
+    {L_O2_RESET, F_OSC, 7, 1, "NOTE RESET"},  {L_GLIDE, F_GLIDE, 0, 0, "ON/OFF"},
+    {L_GLIDE_MODE, F_GLIDE, 1, 0, "MODE"},    {L_O1_GLIDE, F_GLIDE, 0, 1, "OSC 1"},
+    {L_O2_GLIDE, F_GLIDE, 1, 1, "OSC 2"},     {L_UNISON, F_MISC, 0, 0, "UNISON"},
+    {L_UNI_MODE, F_MISC, 1, 0, "VOICES"},     {L_UNI_DETUNE, F_MISC, 2, 0, "DETUNE"},
+    {L_KEY_MODE, F_MISC, 3, 0, "KEY MODE"},   {L_PGM_VOL, F_MISC, 0, 1, "PGM VOLUME"},
+    {L_PB_RANGE, F_MISC, 1, 1, "BEND RANGE"}, {L_PAN_MODE, F_MISC, 2, 1, "PAN MODE"},
+    {L_CUTOFF, F_LPF, 0, 2, "CUTOFF"},        {L_RESO, F_LPF, 1, 2, "RESONANCE"},
+    {L_FENV_AMT, F_LPF, 2, 2, "ENV AMOUNT"},  {L_FVEL, F_LPF, 3, 2, "VELOCITY"},
+    {L_KEYAMT, F_LPF, 4, 2, "KEY AMOUNT"},    {L_AUDIOMOD, F_LPF, 5, 2, "AUDIO MOD"},
+    {L_POLE4, F_LPF, 0, 3, "4 POLE"},         {L_FDEL, F_LPF, 1, 3, "DELAY"},
+    {L_FATT, F_LPF, 2, 3, "ATTACK"},          {L_FDEC, F_LPF, 3, 3, "DECAY"},
+    {L_FSUS, F_LPF, 4, 3, "SUSTAIN"},         {L_FREL, F_LPF, 5, 3, "RELEASE"},
+    {L_PAN_SPREAD, F_AMP, 0, 2, "PAN SPREAD"}, {L_AENV_AMT, F_AMP, 1, 2, "ENV AMOUNT"},
+    {L_AVEL, F_AMP, 2, 2, "VELOCITY"},        {L_VCA_LEVEL, F_AMP, 3, 2, "VCA LEVEL"},
+    {L_ADEL, F_AMP, 0, 3, "DELAY"},           {L_AATT, F_AMP, 1, 3, "ATTACK"},
+    {L_ADEC, F_AMP, 2, 3, "DECAY"},           {L_ASUS, F_AMP, 3, 3, "SUSTAIN"},
+    {L_AREL, F_AMP, 4, 3, "RELEASE"},         {L_E3_DEST, F_AUX, 0, 2, "DESTINATION"},
+    {L_E3_AMT, F_AUX, 1, 2, "ENV AMOUNT"},    {L_E3_VEL, F_AUX, 2, 2, "VELOCITY"},
+    {L_E3_REPEAT, F_AUX, 3, 2, "REPEAT"},     {L_E3DEL, F_AUX, 0, 3, "DELAY"},
+    {L_E3ATT, F_AUX, 1, 3, "ATTACK"},         {L_E3DEC, F_AUX, 2, 3, "DECAY"},
+    {L_E3SUS, F_AUX, 3, 3, "SUSTAIN"},        {L_E3REL, F_AUX, 4, 3, "RELEASE"},
+    /* LFO / Mod / FX (the LFOs, the mod slots and the controllers come from buildEdit's loops) */
+    {L_FX_ON, F_FX, 0, 2, "ON/OFF"},          {L_FX_TYPE, F_FX, 1, 2, "SELECT"},
+    {L_FX_MIX, F_FX, 2, 2, "MIX"},            {L_FX_CLK, F_FX, 3, 2, "CLK SYNC"},
+    {L_FX_P1, F_FX, 0, 3, "PARAM 1"},         {L_FX_P2, F_FX, 1, 3, "PARAM 2"},
+    {L_FX_SYNC, F_FX, 2, 3, "SYNC TIME"},
+    /* Seq / Arp / Global */
+    {L_SEQ_ON, F_SEQ, 0, 0, "PLAY"},          {L_SEQ_TYPE, F_SEQ, 1, 0, "TYPE"},
+    {L_SEQ_MODE, F_SEQ, 2, 0, "MODE"},        {L_SEQ_D1, F_SEQ, 0, 1, "TRACK 1"},
+    {L_SEQ_D2, F_SEQ, 1, 1, "TRACK 2"},       {L_SEQ_D3, F_SEQ, 2, 1, "TRACK 3"},
+    {L_SEQ_D4, F_SEQ, 3, 1, "TRACK 4"},       {L_BPM, F_CLOCK, 0, 0, "BPM"},
+    {L_DIVIDE, F_CLOCK, 0, 1, "DIVIDE"},      {L_ARP_ON, F_ARP, 0, 0, "ON/OFF"},
+    {L_ARP_MODE, F_ARP, 1, 0, "MODE"},        {L_ARP_RANGE, F_ARP, 2, 0, "RANGE"},
+    {L_ARP_REPEAT, F_ARP, 0, 1, "REPEATS"},   {L_ARP_RELATCH, F_ARP, 1, 1, "RELATCH"},
+    {NLAYER, F_LAYERS, 0, 2, "A/B MODE"},     {NLAYER + 1, F_LAYERS, 0, 3, "SPLIT POINT"},
+    {NLAYER + 2, F_GLOBAL, 0, 2, "VOLUME"},   {NLAYER + 3, F_GLOBAL, 1, 2, "VOICES"},
+    {NLAYER + 4, F_GLOBAL, 2, 2, "TRANSPOSE"}, {NLAYER + 5, F_GLOBAL, 0, 3, "HOST SYNC"},
+    {NLAYER + 6, F_GLOBAL, 1, 3, "QUALITY"}};
+} // namespace
+
+/* EDIT's parts: the header on every view, each parameter's cell, the sequencers' grids and the record keys */
+void Panel::buildEdit()
+{
+    using Pt = juce::Point<float>;
+    /* the header: the layer shown at the left, the views at the right; their names beside them */
+    building = ON_EDIT;
+    auto key = [this](float x, const char *name, std::function<void()> press, std::function<bool()> on) {
+        auto *b = add<Btn>(Pt(x, 69.0f), false, std::move(press), std::move(on));
+        b->label = name;
+        b->labelAt = {5.0f, -1.325f};
+        b->labelAlign = -1;
+    };
+    key(10.7f, "Layer A", [this] { setLayer(0); }, [this] { return layer() == 0; });
+    key(40.7f, "Layer B", [this] { setLayer(1); }, [this] { return layer() == 1; });
+    const float viewX[3] = {366.55f, 410.7f, 450.75f};
+    const char *const viewName[3] = {"Osc / Filter / Amp", "LFO / Mod / FX", "Seq / Arp / Global"};
+    for (int v = 1; v <= 3; v++)
+        key(viewX[v - 1], viewName[v - 1], [this, v] { showView(v); }, [this, v] { return view == v; });
+
+    /* a cell: on/off (or one of two) a button, a long list an encoder, else a pot with a tick a value (11 at most);
+     * its value in words under it */
+    auto cell = [this](int p, int frame, int col, int row, const char *label) {
+        const auto &f = EDIT_FRAMES[frame];
+        building = 1 << f.view;
+        const Pt c(f.colX(col), CELL_Y[row]);
+        std::function<juce::RangedAudioParameter *()> target;
+        std::function<Entry()> entry;
+        std::function<void()> touched;
+        int n = 101;
+        bool bipolar = false, list = false;
+        if (p < NLAYER) {
+            target = [this, p] { return proc.lp(layer(), p); };
+            entry = [this, p] { return layerEntry(layer(), p); };
+            touched = [this, p] { touch(layer(), p); };
+            n = LAYER[p].hi - LAYER[p].lo + 1;
+            bipolar = LAYER[p].kind == K_SIGNED;
+            list = (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE;
+        } else {
+            const char *id = GLOBAL_IDS[p - NLAYER];
+            auto *q = proc.apvts.getParameter(id);
+            target = [q] { return q; };
+            entry = [this, id] { return globalEntry(id, ""); };
+            touched = [this, q] { touchGlobal(q); };
+            const auto e = entry();
+            n = e.hi + 1;
+            bipolar = q->getNormalisableRange().start < 0.0f;
+        }
+        if (n == 2) {
+            auto *b = add<Btn>(
+                c, false,
+                [entry, touched] {
+                    const auto e = entry();
+                    e.set(e.get() == e.lo ? e.hi : e.lo);
+                    touched();
+                },
+                [entry] {
+                    const auto e = entry();
+                    return e.get() != e.lo;
+                });
+            b->label = label;
+            b->labelAt.y = CELL_LABEL;
+            b->param = target;
+        } else {
+            auto *k = add<Knob>(c, target, [touched](juce::RangedAudioParameter *) { touched(); }, CELL_KNOB);
+            k->label = label;
+            k->labelDrop = CELL_LABEL;
+            if (!list)
+                k->scale = bipolar ? Scale::bipolar : Scale::plain;
+            k->ticks = juce::jmin(n, 11);
+        }
+        add<Readout>(*this, c, entry)->param = target;
+    };
+    for (const auto &c : CELLS)
+        cell(c.p, c.frame, c.col, c.row, c.label);
+    const char *const lfoLabel[LFO_N] = {"FREQUENCY", "SHAPE", "AMOUNT", "DESTINATION", "CLK SYNC", "KEY SYNC"};
+    for (int k = 0; k < 4 * LFO_N; k++)   /* (an LFO a row) */
+        cell(L_LFO1 + k, F_LFO, k % LFO_N, k / LFO_N, lfoLabel[k % LFO_N]);
+    const char *const modLabel[MOD_N] = {"SOURCE", "DESTINATION", "AMOUNT"};
+    for (int k = 0; k < 8 * MOD_N; k++)   /* (two slots a row) */
+        cell(L_MOD1 + k, F_MOD, k % (2 * MOD_N), k / (2 * MOD_N), modLabel[k % MOD_N]);
+    const char *const source[5] = {"MOD WHEEL", "PRESSURE", "BREATH", "VELOCITY", "FOOT"};
+    for (int k = 0; k < 10; k++)   /* (an amount over a destination each) */
+        cell(L_MW_AMT + k, F_CTRL, k / 2, k % 2, k % 2 ? "DESTINATION" : source[k / 2]);
+
+    /* the sequencers: the gated grid, the poly sequence with the Rev2's record keys (they act while RECORD is on) */
+    building = 1 << 3;
+    add<StepGrid>(*this, GATED_GLASS);
+    add<PolyRoll>(*this, POLY_GLASS);
+    const auto &pf = EDIT_FRAMES[F_POLY];
+    auto rec = [&](int col, int row, const char *name, std::function<void()> press, std::function<bool()> on) {
+        auto *b = add<Btn>(Pt(pf.colX(col), CELL_Y[row]), false, std::move(press), std::move(on));
+        b->label = name;
+        b->labelAt.y = CELL_LABEL;
+    };
+    rec(0, 2, "RECORD",
+        [this] {
+            proc.command(ReevesProcessor::C_RECORD, layer(), 0, 0, proc.recording[layer()].load() ? 0 : 1);
+            openPage(P_POLYREC);
+        },
+        [this] { return proc.recording[layer()].load(); });
+    rec(1, 2, "BACK", [this] { proc.command(ReevesProcessor::C_BACK, layer()); }, [] { return false; });
+    rec(0, 3, "REST", [this] { proc.command(ReevesProcessor::C_REST, layer()); }, [] { return false; });
+    rec(1, 3, "TIE", [this] { proc.command(ReevesProcessor::C_TIE, layer()); }, [] { return false; });
 }
 
 /* ------------------------------------------------------------------------------ painting --- */
@@ -1339,17 +1773,54 @@ const Print PRINT[] = {
     {"show", Role::small, 179.4f, 28.4f},        {"rest", Role::small, 246.1f, 75.03f},
     {"tie", Role::small, 246.1f, 102.63f},       {"Poly Seq", Role::small, 209.6f, 107.16f},
     {"Only", Role::small, 209.6f, 111.22f}};
+constexpr float TOP_STRIP = 62.0f;   /* (the pages differ under it) */
+
+/* a window of black glass flush in the face, in a thin black gap */
+void drawGlass(juce::Graphics &g, juce::Rectangle<float> r)
+{
+    g.setColour(col::gap);
+    g.fillRect(snapped(g, r.expanded(0.3f)));
+    g.setColour(col::glass);
+    g.fillRect(snapped(g, r));
+}
+
+/* EDIT's art: the view's frames, the numbers of its rows (the oscillators, the LFOs, the mod slots, the tracks) */
+void drawEdit(juce::Graphics &g, int view)
+{
+    for (const auto &f : EDIT_FRAMES)
+        if (f.view == view)
+            drawFrame(g, f.r(), f.title);
+    /* (a number's capitals centred on its row, 10.5 mm before the row's first knob) */
+    auto number = [&g](int n, float x, float y) { drawPrint(g, juce::String(n), Role::numeral, {x, y - 1.325f}); };
+    for (int r = 0; r < 4; r++) {
+        if (view == 1 && r < 2)
+            number(r + 1, EDIT_FRAMES[F_OSC].colX(0) - 10.5f, CELL_Y[r]);
+        if (view == 2) {
+            number(r + 1, EDIT_FRAMES[F_LFO].colX(0) - 10.5f, CELL_Y[r]);
+            number(2 * r + 1, EDIT_FRAMES[F_MOD].colX(0) - 10.5f, CELL_Y[r]);
+            number(2 * r + 2, EDIT_FRAMES[F_MOD].colX(3) - 10.5f, CELL_Y[r]);
+        }
+        if (view == 3)
+            number(r + 1, 11.8f, GATED_GLASS.getY() + GATED_GLASS.getHeight() * ((float)r + 0.5f) / 4.0f);
+    }
+}
 } // namespace
 
-/* the section zoom's sections: each frame, and its title (a click there zooms) */
-std::vector<szoom::Section> Panel::zoomSections()
+/* the section zoom's sections: the page's frames, each with its title (a click there zooms) */
+std::vector<szoom::Section> Panel::zoomSections() const
 {
     std::vector<szoom::Section> v;
-    for (auto &f : FRAMES) {
-        const auto gap = titleGap(f.r, f.title);
-        const juce::Rectangle<float> tab(gap.getStart(), f.r.getY() - 2.5f, gap.getLength() + 4.5f, 5.0f);
-        v.push_back({toPanel(f.r.expanded(0.45f)), toPanel(tab)});
-    }
+    auto section = [&v](juce::Rectangle<float> r, const char *title) {
+        const auto gap = titleGap(r, title);
+        const juce::Rectangle<float> tab(gap.getStart(), r.getY() - 2.5f, gap.getLength() + 4.5f, 5.0f);
+        v.push_back({toPanel(r.expanded(0.45f)), toPanel(tab)});
+    };
+    if (view == 0)
+        for (auto &f : FRAMES)
+            section(f.r, f.title);
+    for (auto &f : EDIT_FRAMES)
+        if (f.view == view)
+            section(f.r(), f.title);
     return v;
 }
 
@@ -1358,20 +1829,22 @@ void Panel::paintBackground(juce::Graphics &g)
     using namespace juce;
     g.addTransform(AffineTransform::translation(-X0, -Y0).scaled(MM));
     drawFace(g);
-    /* the print: the name where the logo sits, the frames, MODULATION between its rules (its capitals centred on
-     * them), the sequencer's box round Poly with its arrow down to PLAY and PLAY's box */
+    /* the print: the name where the logo sits, FRONT's frames, MODULATION between its rules (its capitals centred on
+     * them), FRONT's box round Poly with its arrow down to PLAY and PLAY's box; EDIT's frames */
     drawPrint(g, "OpenAM-R2", Role::wordmark, {374.4f, 24.8f}, -1);
     for (auto &f : FRAMES)
-        drawFrame(g, f.r, f.title);
+        if (view == 0)
+            drawFrame(g, f.r, f.title);
     for (auto &p : PRINT)
-        drawPrint(g, p.text, p.role, {p.x, p.top});
+        if (view == 0 || p.top < TOP_STRIP)
+            drawPrint(g, p.text, p.role, {p.x, p.top});
     {
         const auto gap = titleGap({38.5f, 14.5f, 56.5f, 0.0f}, "MODULATION");
         drawRule(g, {38.5f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
         drawRule(g, {gap.getEnd(), 14.5f}, {95.0f, 14.5f}, 0.9f);
         drawPrint(g, "MODULATION", Role::title, {66.75f, 13.0f});
     }
-    {
+    if (view == 0) {
         drawBox(g, {216.7f, 82.9f, 14.8f, 5.5f}, 1.0f, 0.6f);
         drawBox(g, {218.4f, 118.1f, 11.0f, 5.2f}, 1.0f, 0.6f);
         const float x = drawRule(g, {224.0f, 88.4f}, {224.0f, 103.8f}, 0.6f).getCentreX();
@@ -1379,6 +1852,7 @@ void Panel::paintBackground(juce::Graphics &g)
         head.addTriangle(x - 0.75f, 103.8f, x + 0.75f, 103.8f, x, 105.9f);
         g.fillPath(head);
     }
+    drawEdit(g, view);
     /* the display's window: an opening in the face, the black glass flush in it, a faint reflection across the glass */
     g.setColour(col::gap);
     g.fillRect(snapped(g, {230.0f, 22.0f, 31.5f, 29.3f}));
@@ -1392,12 +1866,15 @@ void Panel::paintBackground(juce::Graphics &g)
     sheen.addColour(0.55, Colours::white.withAlpha(0.0f));
     g.setGradientFill(sheen);
     g.fillRect(glass);
-    /* the controls' labels and scales, the buttons, the LEDs unlit with their names */
+    /* the page's controls: the labels and scales, the buttons, the LEDs unlit with their names, the readouts' and the
+     * grids' glass (with a faint line every four steps and between the tracks, every eight poly steps) */
     for (auto *c : getChildren()) {
+        if (!c->isVisible())
+            continue;
         if (auto *k = dynamic_cast<Knob *>(c)) {
-            drawPrint(g, k->label, Role::label, k->c.translated(0.0f, 8.9f));
+            drawPrint(g, k->label, Role::label, k->c.translated(0.0f, k->labelDrop));
             if (k->scale)
-                drawScale(g, k->c, *k->scale);
+                drawScale(g, k->c, *k->scale, k->size, k->ticks);
         }
         if (auto *b = dynamic_cast<Btn *>(c)) {
             const auto role = b->label == b->label.toUpperCase() ? Role::label : Role::mixed;
@@ -1411,12 +1888,30 @@ void Panel::paintBackground(juce::Graphics &g)
                 if (i < l->names.size())   /* (3.15 mm to its right, its capitals centred on it) */
                     drawPrint(g, l->names[i], Role::led, l->at[i].translated(3.15f, -1.31f), -1);
             }
+        if (auto *r = dynamic_cast<Readout *>(c))
+            drawGlass(g, r->window);
+        if (auto *sg = dynamic_cast<StepGrid *>(c)) {
+            drawGlass(g, sg->glass);
+            g.setColour(col::oled.withAlpha(0.12f));
+            for (int i = 4; i < GSEQ_STEPS; i += 4)
+                g.fillRect(snapped(g, {sg->cell(0, i).getX() - 0.1f, sg->glass.getY(), 0.2f, sg->glass.getHeight()}));
+            for (int t = 1; t < GSEQ_TRACKS; t++)
+                g.fillRect(snapped(g, {sg->glass.getX(), sg->cell(t, 0).getY() - 0.1f, sg->glass.getWidth(), 0.2f}));
+        }
+        if (auto *pr = dynamic_cast<PolyRoll *>(c)) {
+            drawGlass(g, pr->glass);
+            g.setColour(col::oled.withAlpha(0.12f));
+            for (int i = 8; i < PSEQ_STEPS; i += 8) {
+                const float x = pr->glass.getX() + pr->glass.getWidth() * (float)i / (float)PSEQ_STEPS;
+                g.fillRect(snapped(g, {x - 0.1f, pr->glass.getY(), 0.2f, pr->glass.getHeight()}));
+            }
+        }
     }
     /* the knobs last: their shadows fall on the face and its print */
     int seed = 1;
     for (auto *c : getChildren())
-        if (auto *k = dynamic_cast<Knob *>(c))
-            rvart::knobBody(g, k->c, seed++);
+        if (auto *k = dynamic_cast<Knob *>(c); k != nullptr && k->isVisible())
+            rvart::knobBody(g, k->c, seed++, k->size);
 }
 
 void Panel::paint(juce::Graphics &g)
@@ -1424,22 +1919,45 @@ void Panel::paint(juce::Graphics &g)
     float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
     /* (under the section zoom: the whole panel at the size without the zoom, the shown section sharp on top) */
     float full = sharp.full(sc);
-    if (sharp.remake(background, backgroundScale, full)) {
-        backgroundScale = full;
-        background = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * full)), juce::jmax(1, (int)std::ceil(H * full)), true);
-        juce::Graphics bg(background);
+    auto &image = background[view];
+    float &made = backgroundScale[view];
+    if (sharp.remake(image, made, full)) {
+        made = full;
+        image = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * full)),
+                            juce::jmax(1, (int)std::ceil(H * full)), true);
+        juce::Graphics bg(image);
         bg.addTransform(juce::AffineTransform::scale(full));
         paintBackground(bg);
     }
     /* (one pixel of the picture to a pixel of the screen: never stretched to fit) */
-    g.drawImageTransformed(background, juce::AffineTransform::scale(1.0f / backgroundScale));
-    sharp.draw(g, sc, backgroundScale, [this](juce::Graphics &zg, float) { paintBackground(zg); });
+    g.drawImageTransformed(image, juce::AffineTransform::scale(1.0f / made));
+    sharp.draw(g, sc, made, [this](juce::Graphics &zg, float) { paintBackground(zg); });
 }
 
 void Panel::timerCallback()
 {
     for (auto *l : live)
-        l->poll();
+        if (dynamic_cast<juce::Component *>(l)->isVisible())   /* (the other pages' parts wait) */
+            l->poll();
+}
+
+void Panel::showView(int v)
+{
+    view = v;
+    if (v > 0)
+        editView = v;
+    for (size_t i = 0; i < parts.size(); i++)
+        parts[i]->setVisible(((partViews[i] >> v) & 1) != 0);
+    timerCallback();
+    if (viewChanged)
+        viewChanged();
+    repaint();
+}
+
+void Panel::setLayer(int l)
+{
+    proc.editLayer = l;
+    proc.setProgValue(G_EDIT_B, l);
 }
 
 /* ============================================================================== the editor === */
@@ -1447,7 +1965,8 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
 {
     addAndMakeVisible(panel);
     panel.setBounds(0, 0, ReevesPanel::W, ReevesPanel::H);
-    zoom.setSections(ReevesPanel::zoomSections());   /* (the section zoom: a click on a section's name) */
+    zoom.setSections(panel.zoomSections());   /* (the section zoom: a click on a section's name) */
+    panel.viewChanged = [this] { zoom.setSections(panel.zoomSections()); };
     const double W = ReevesPanel::W, H = ReevesPanel::H;
     /* the window: never larger than the screen it opens on (a MacBook Air too); the first time at 0.75 (it fits a
      * 1440 x 900 screen), after that at its last size */

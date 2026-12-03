@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 /* Host checks (ok or FAIL each), then a PNG of the editor without a window, all in an empty home of its own.
- *   OpenAMR2Shot out.png [scale] [program] [layer B: 0/1] [display page] [line] */
+ *   OpenAMR2Shot out.png [scale] [program] [layer B: 0/1] [display page] [line] [edit | edit2 | edit3]
+ * the numbers in that order; a word anywhere after out.png. edit: EDIT's first view (edit2, edit3: its others) */
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "BinaryData.h"
@@ -52,8 +53,17 @@ int main(int argc, char **argv)
         return inOwnHome(argv);
     juce::ScopedJuceInitialiser_GUI gui;
     juce::String out = argc > 1 ? argv[1] : "shot.png";
-    float scale = argc > 2 ? (float)std::atof(argv[2]) : 1.0f;
-    int prog = argc > 3 ? std::atoi(argv[3]) : 0;
+    juce::StringArray words;
+    std::vector<double> num;
+    for (int i = 2; i < argc; i++) {
+        const juce::String a(argv[i]);
+        if (a.containsOnly("0123456789.-"))
+            num.push_back(a.getDoubleValue());
+        else
+            words.add(a);
+    }
+    const float scale = num.size() > 0 ? (float)num[0] : 1.0f;
+    const int prog = num.size() > 1 ? (int)num[1] : 0;
     ReevesProcessor proc;
     /* OPENAMR2_IMPORT=<file>: IMPORT takes the file first */
     auto imp = juce::SystemStats::getEnvironmentVariable("OPENAMR2_IMPORT", {});
@@ -355,14 +365,19 @@ int main(int argc, char **argv)
     }
     std::printf("host checks: %d failed\n", fails);
 
-    if (argc > 4)
-        proc.editLayer = std::atoi(argv[4]);
+    if (num.size() > 2)                          /* (after the host checks, which leave layer A) */
+        proc.editLayer = (int)num[2];
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     ed->setSize(ReevesPanel::W, ReevesPanel::H);
-    if (argc > 5)
-        for (auto *c : ed->getChildren())        /* (the zoom's and the tips' parts come first) */
-            if (auto *panel = dynamic_cast<ReevesPanel *>(c))
-                panel->openPage((ReevesPanel::Page)std::atoi(argv[5]), argc > 6 ? std::atoi(argv[6]) : 0);
+    for (auto *c : ed->getChildren())            /* (the zoom's and the tips' parts come first) */
+        if (auto *panel = dynamic_cast<ReevesPanel *>(c)) {
+            if (num.size() > 3)
+                panel->openPage((ReevesPanel::Page)(int)num[3], num.size() > 4 ? (int)num[4] : 0);
+            const char *edit[] = {"edit", "edit2", "edit3"};
+            for (int v = 1; v <= 3; v++)
+                if (words.contains(edit[v - 1]))
+                    panel->showView(v);
+        }
     for (auto *c : ed->getChildren())             /* (the live parts: their state, as the timer would) */
         for (auto *k : c->getChildren())
             if (auto *lv = dynamic_cast<ReevesPanel::Live *>(k))

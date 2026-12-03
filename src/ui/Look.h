@@ -64,9 +64,10 @@ void drawFrame(juce::Graphics &, juce::Rectangle<float> r, const juce::String &t
 /* the gap a frame's top line leaves for its title */
 juce::Range<float> titleGap(juce::Rectangle<float> r, const juce::String &title);
 
-/* a pot's printed scale: 11 ticks; bipolar: 0, - and +; oscMix: 1 and 2 beside it */
+/* a pot's printed scale: 11 ticks (or ticks, one a value); bipolar: 0, - and +; oscMix: 1 and 2 beside it; size: the
+ * knob's (1 the panel's) */
 enum class Scale { plain, bipolar, oscMix };
-void drawScale(juce::Graphics &, juce::Point<float> c, Scale);
+void drawScale(juce::Graphics &, juce::Point<float> c, Scale, float size = 1.0f, int ticks = 11);
 
 /* a button at c: its black bezel and grey cap (with the panel); lit, held or under the mouse (live) */
 void drawButton(juce::Graphics &, juce::Point<float> c, bool wide);

@@ -181,13 +181,16 @@ void drawFrame(juce::Graphics &g, juce::Rectangle<float> r, const juce::String &
     drawPrint(g, title, Role::title, {r.getCentreX(), r.getY() - STYLE[(int)Role::title].cap * 0.5f});
 }
 
-void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s)
+void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s, float size, int ticks)
 {
-    auto at = [c](float deg, float r) { return c.getPointOnCircumference(r, juce::degreesToRadians(deg)); };
+    auto at = [c, size](float deg, float r) {
+        return c.getPointOnCircumference(r * size, juce::degreesToRadians(deg));
+    };
+    const float step = 300.0f / (float)(ticks - 1);
     g.setColour(col::ink);
-    for (int i = 0; i <= 10; i++)
-        if (s != Scale::bipolar || i != 5)
-            g.drawLine({at(-150.0f + 30.0f * (float)i, 5.5f), at(-150.0f + 30.0f * (float)i, 8.9f)}, 0.7f);
+    for (int i = 0; i < ticks; i++)
+        if (s != Scale::bipolar || 2 * i != ticks - 1)
+            g.drawLine({at(-150.0f + step * (float)i, 5.5f), at(-150.0f + step * (float)i, 8.9f)}, 0.7f * size);
     const float half = STYLE[(int)Role::numeral].cap * 0.5f;
     if (s == Scale::oscMix) {
         drawPrint(g, "1", Role::numeral, at(-126.0f, 10.9f).translated(0.0f, -half));
@@ -196,12 +199,13 @@ void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s)
     if (s != Scale::bipolar)
         return;
     /* the 0 in the top tick's place, a - and a + past the scale's ends, drawn as bars */
-    drawPrint(g, "0", Role::numeral, at(0.0f, 7.6f).translated(0.0f, -half));
+    const float zero = 6.275f * size + half;   /* (the 0's centre: its foot just clear of the skirt at any size) */
+    drawPrint(g, "0", Role::numeral, c.translated(0.0f, -zero - half));
     g.setColour(col::ink);
     const auto minus = at(-130.5f, 10.2f), plus = at(130.5f, 10.1f);
-    g.fillRect(snapped(g, juce::Rectangle<float>(1.9f, 0.6f).withCentre(minus)));
-    g.fillRect(snapped(g, juce::Rectangle<float>(2.0f, 0.6f).withCentre(plus)));
-    g.fillRect(snapped(g, juce::Rectangle<float>(0.6f, 2.0f).withCentre(plus)));
+    g.fillRect(snapped(g, juce::Rectangle<float>(1.9f * size, 0.6f * size).withCentre(minus)));
+    g.fillRect(snapped(g, juce::Rectangle<float>(2.0f * size, 0.6f * size).withCentre(plus)));
+    g.fillRect(snapped(g, juce::Rectangle<float>(0.6f * size, 2.0f * size).withCentre(plus)));
 }
 
 /* ------------------------------------------------------------------------------ the buttons --- */
