@@ -1583,7 +1583,7 @@ static void modulationFacts()
     {
         Program p = tri;
         int16_t *Q = p.layer[0] + L_LFO1;
-        Q[LFO_FREQ] = 0;                         /* (the square holds 1 for 10 s) */
+        Q[LFO_FREQ] = 0;                         /* (the slowest rate: the square holds 1 through the test) */
         Q[LFO_SHAPE] = LS_SQUARE;
         Q[LFO_AMT] = 0;
         Q[LFO_DEST] = MD_OSC1_FREQ;
