@@ -1097,7 +1097,7 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
         float amt = clampf((float)(Q[MOD_AMT] - 127) + old[MD_MOD1_AMT + k], -127.0f, 127.0f);
         d[Q[MOD_DST]] += src[Q[MOD_SRC]] * amt;
     }
-    /* the dedicated ones */
+    /* the dedicated ones; estimate: each counts as a slot does, half a semitone a unit on pitch */
     d[P[L_MW_DST]] += src[MS_MODWHEEL] * (float)(P[L_MW_AMT] - 127);
     d[P[L_AT_DST]] += src[MS_PRESSURE] * (float)(P[L_AT_AMT] - 127);
     d[P[L_BR_DST]] += src[MS_BREATH] * (float)(P[L_BR_AMT] - 127);
