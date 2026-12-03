@@ -173,7 +173,7 @@ private:
     float bendV = 0, mwV = 0, prV = 0, brV = 0, ftV = 0, exV = 0;
     float ctl[6] = {};                           /* the same, gliding (chunk) */
     float dcR = 0.999f;
-    bool susOn = false, holdOn = false;
+    bool susOn = false, holdOn = false;   /* estimate: HOLD is not program data */
     bool hostPlaying = false, hostSync = true;
     double hostPpq = 0.0, hostBpm = 120.0;
     float bufL[2][CH] = {}, bufR[2][CH] = {};

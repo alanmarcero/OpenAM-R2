@@ -60,7 +60,7 @@ const float *blepTables()
 
 namespace
 {
-/* each unison voice's place in the detune (cents per step of DETUNE) */
+/* estimate: each unison voice's place in the detune (cents per step of DETUNE) */
 const float U_DET[MAXV] = {0.0f, -1.0f, 1.0f, -0.5f, 0.5f, -0.75f, 0.75f, -0.25f,
                            0.25f, -0.88f, 0.88f, -0.38f, 0.38f, -0.62f, 0.62f, -0.12f,
                            0.12f, -0.94f, 0.94f, -0.31f, 0.31f, -0.69f, 0.69f, -0.06f};
@@ -71,6 +71,7 @@ const float PAN_SLOT[MAXV] = {-1.0f, 1.0f, -0.6f, 0.6f, -0.85f, 0.85f, -0.4f, 0.
 const float LFO_SYNC_STEPS[16] = {32, 16, 8, 6, 4, 3, 2, 1.5f, 1, 2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f,
                                   1.0f / 6.0f, 0.125f, 0.0625f};
 const float DIV_SPB[NDIVIDE] = {0.5f, 1, 2, 2, 2, 3, 4, 4, 4, 6, 8, 12, 24};   /* steps a beat */
+/* estimate: swing; the first step of a pair takes 58.3 % of it at half swing, 66.7 % at full */
 const float DIV_SWING[NDIVIDE] = {0, 0, 0, 0.1667f, 0.3333f, 0, 0, 0.1667f, 0.3333f, 0, 0, 0, 0};
 /* the gated sequencer's count wraps here: every track length (1..16) divides it, so each track loops on its own */
 constexpr int GSEQ_LOOP = 720720;
@@ -172,7 +173,7 @@ void Engine::setProgram(const Program &p)
     for (int l = 0; l < 2; l++)
         if (L_[l].playing)
             seqPlay(l, false);                  /* (a new program: the poly sequencer stops; PLAY starts it) */
-    prog = p;
+    prog = p;   /* estimate: held keys, HOLD and a latched arp carry over */
     for (int l = 0; l < 2; l++) {
         L_[l].P = prog.layer[l];
         L_[l].fx.flush();                       /* estimate: a new program empties the effect (the research) */
@@ -220,7 +221,7 @@ bool Engine::layerActive(int l) const { return l == 0 || prog.prog[G_LAYER_MODE]
 void Engine::noteOn(int note, float vel)
 {
     int m = prog.prog[G_LAYER_MODE];
-    if (m == LM_SPLIT)
+    if (m == LM_SPLIT)   /* estimate: in STACK both arps take every key; in SPLIT each takes its side */
         layerKey(note < prog.prog[G_SPLIT_POINT] ? 0 : 1, note, vel, true);
     else {
         layerKey(0, note, vel, true);
@@ -267,19 +268,19 @@ void Engine::layerKey(int l, int note, float vel, bool down)
                 }
             ly.recHeld++;
         }
-        if (P[L_ARP_ON] && !(ly.playing)) {
-            if (P[L_ARP_RELATCH] && holdOn && !wasHeld)
+        if (P[L_ARP_ON] && !(ly.playing)) {   /* estimate: while PLAY runs, keys skip the arp */
+            if (P[L_ARP_RELATCH] && holdOn && !wasHeld)   /* estimate: the walk and the clock go on */
                 ly.arpLatched = false;      /* a new chord: the old one goes */
-            if (ly.arpLatched && !wasHeld && !holdOn)
+            if (ly.arpLatched && !wasHeld && !holdOn)   /* estimate: a new chord ends the pedal's latch */
                 ly.arpLatched = false;
             arpRebuild(l);
-            if (ly.arpI < 0 && !(hostSync && hostPlaying)) {   /* the first note: at once, the clock from here */
+            if (ly.arpI < 0 && !(hostSync && hostPlaying)) {   /* first note at once; estimate: the clock starts here */
                 ly.pos = 0.0;
                 ly.stepIdx = 0;
                 ly.stepHigh = true;
                 arpStep(l);
             }
-            return;
+            return;   /* estimate: the '08's gated sequencer gets no keys either */
         }
         bool gated = P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED;
         if (gated) {
@@ -300,7 +301,7 @@ void Engine::layerKey(int l, int note, float vel, bool down)
         }
         if (gated && P[L_SEQ_MODE] != GS_KEYSTEP && !ly.gRunning) {
             ly.gRunning = true;
-            if (!(hostSync && hostPlaying)) {
+            if (!(hostSync && hostPlaying)) {   /* estimate: the clock restarts, in No Reset too */
                 ly.pos = 0.0;
                 ly.stepIdx = 0;
                 ly.stepHigh = true;
@@ -317,12 +318,12 @@ void Engine::layerKey(int l, int note, float vel, bool down)
         ly.nKeys--;
         if (ly.rec && ly.recHeld > 0 && --ly.recHeld == 0) {
             SeqData &s = prog.seq[l];
-            ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;
+            ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;   /* estimate: after step 64, step 1 */
             s.length = (uint8_t)std::max<int>(s.length, ly.recStep == 0 ? PSEQ_STEPS : ly.recStep);
             ly.recFresh = true;
         }
         if (P[L_ARP_ON] && !ly.playing) {
-            if (holdOn || susOn) {
+            if (holdOn || susOn) {   /* estimate: the pedal latches the arp, as Arp Hold Mom */
                 ly.arpLatched = true;
                 return;
             }
@@ -330,7 +331,7 @@ void Engine::layerKey(int l, int note, float vel, bool down)
             return;
         }
         if (P[L_UNISON])
-            unisonUpdate(l, false);
+            unisonUpdate(l, false);   /* estimate: back to a key still held */
         else
             stopNote(l, note);
         if (ly.nKeys == 0)
@@ -340,13 +341,13 @@ void Engine::layerKey(int l, int note, float vel, bool down)
 
 void Engine::playNote(int l, int key, int note, float vel)
 {
-    /* the arp's and the sequencer's notes with UNISON on: each a stack of its own */
+    /* estimate: the arp's and the sequencer's notes with UNISON on, each a stack of its own */
     const int16_t *P = L_[l].P;
     int n = 1;
     float det = 0.0f;
     if (P[L_UNISON] && key >= K_ARP) {
         n = std::max(1, std::min<int>(P[L_UNI_MODE] == UNI_CHORD ? 1 : P[L_UNI_MODE] + 1, cap(l)));
-        det = (float)P[L_UNI_DETUNE] * 3.0f;
+        det = (float)P[L_UNI_DETUNE] * 3.0f;   /* estimate: 3 cents a step */
     }
     for (int j = 0; j < n; j++) {
         int i = findVoice(l);
@@ -367,6 +368,7 @@ void Engine::stopNote(int l, int key)
             continue;
         }
         if (v.key == key && v.gate) {
+            /* estimate: HOLD and the pedal sustain the poly sequencer's notes */
             if ((susOn || holdOn) && key != K_ARP)   /* (HOLD and the pedal latch the arp; its notes still end) */
                 v.sus = true;
             else
@@ -378,7 +380,8 @@ void Engine::stopNote(int l, int key)
 
 int Engine::findVoice(int l)
 {
-    /* within the layer's share: a free one (the longest silent), else the oldest let go, else the oldest */
+    /* estimate: within the layer's share (fixed halves, as on the '08), a free one (the longest silent), else the
+     * oldest let go, else the oldest */
     int c = cap(l), base = (prog.prog[G_LAYER_MODE] == LM_SINGLE) ? 0 : l * (nVoices / 2);
     int best = -1;
     uint32_t bestAge = 0xFFFFFFFFu;
@@ -534,7 +537,7 @@ void Engine::unisonUpdate(int l, bool strike)
         ly.anyHeld = false;
         return;
     }
-    /* the note with priority */
+    /* the note with priority (estimate: Last is the latest key still held) */
     int km = P[L_KEY_MODE], pick = ly.nKeys - 1;
     for (int i = 0; i < ly.nKeys; i++) {
         if ((km == KM_LOW || km == KM_LOW_R) && ly.keys[i] < ly.keys[pick])
@@ -547,19 +550,19 @@ void Engine::unisonUpdate(int l, bool strike)
     /* the voices: N stacked (or the chord's notes) */
     int c = cap(l), base = prog.prog[G_LAYER_MODE] == LM_SINGLE ? 0 : l * (nVoices / 2);
     int offs[MAXV], n = 0;
-    if (P[L_UNI_MODE] == UNI_CHORD) {
+    if (P[L_UNI_MODE] == UNI_CHORD) {   /* estimate: a voice a chord note */
         for (int i = 0; i < 16 && n < c; i++)
             if (prog.chord[l][i] >= 0)
                 offs[n++] = prog.chord[l][i];
         if (n == 0)
             offs[n++] = 0;
     } else {
-        n = std::min<int>(P[L_UNI_MODE] + 1, c);
+        n = std::min<int>(P[L_UNI_MODE] + 1, c);   /* estimate: no more than the layer's share */
         for (int i = 0; i < n; i++)
             offs[i] = 0;
     }
-    float det = (float)P[L_UNI_DETUNE] * 3.0f;     /* cents a step */
-    bool chord = P[L_UNI_MODE] == UNI_CHORD;
+    float det = (float)P[L_UNI_DETUNE] * 3.0f;     /* estimate: 3 cents a step */
+    bool chord = P[L_UNI_MODE] == UNI_CHORD;   /* estimate: a chord without detune */
     /* voices already on the unison: move them (legato) or strike again */
     /* estimate: with no strike (a key let go, or a legato key in the plain modes) the envelopes keep running */
     int k = 0;
@@ -588,7 +591,7 @@ void Engine::unisonUpdate(int l, bool strike)
         }
     }
     if (k == 0) {
-        /* strike: free the layer's unison voices and start n */
+        /* strike: free the layer's unison voices and start n (estimate: the share's first n, at their pan places) */
         for (int i = base; i < base + c; i++)
             if (V[i].layer == l && V[i].key == K_UNI && i - base >= n) {
                 V[i].key = -1;
@@ -717,7 +720,7 @@ void Engine::seqRecord(int l, bool on)
 {
     Layer &ly = L_[l];
     ly.rec = on;
-    if (on) {
+    if (on) {   /* estimate: RECORD clears the sequence and starts at step 1 */
         ly.recStep = 0;
         ly.recHeld = 0;
         ly.recFresh = true;
@@ -734,7 +737,7 @@ void Engine::seqRest(int l)
         return;
     for (int k = 0; k < PSEQ_NOTES; k++)
         prog.seq[l].note[ly.recStep][k] = PN_REST;
-    ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;
+    ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;   /* estimate: after step 64, step 1 */
     prog.seq[l].length = (uint8_t)std::max<int>(prog.seq[l].length, ly.recStep == 0 ? PSEQ_STEPS : ly.recStep);
     ly.recFresh = true;
 }
@@ -745,7 +748,7 @@ void Engine::seqTie(int l)
         return;
     for (int k = 0; k < PSEQ_NOTES; k++)
         prog.seq[l].note[ly.recStep][k] = k == 0 ? PN_TIE : PN_REST;
-    ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;
+    ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;   /* estimate: after step 64, step 1 */
     prog.seq[l].length = (uint8_t)std::max<int>(prog.seq[l].length, ly.recStep == 0 ? PSEQ_STEPS : ly.recStep);
     ly.recFresh = true;
 }
@@ -776,7 +779,7 @@ void Engine::unisonChord(int l)
     for (int i = 0; i < n; i++)
         sorted[i] = ly.keys[i];
     std::sort(sorted, sorted + n);
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < 16; i++)   /* estimate: 16 notes; a Rev2 program holds 4 */
         prog.chord[l][i] = i < n ? (int8_t)(sorted[i] - lo) : (int8_t)-1;
 }
 
@@ -817,7 +820,7 @@ void Engine::clockChunk(int l)
     double start = (double)eff + ((eff & 1) ? sw : 0.0), len = (eff & 1) ? 1.0 - sw : 1.0 + sw;
     if (eff < ly.stepIdx - 1 || eff > ly.stepIdx + 64)   /* (the host jumped: from here) */
         ly.stepIdx = eff - 1;
-    bool arp = P[L_ARP_ON] && !ly.playing && ly.arpN > 0;
+    bool arp = P[L_ARP_ON] && !ly.playing && ly.arpN > 0;   /* estimate: PLAY silences the arp */
     bool poly = ly.playing;
     bool gated = P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED && ly.gRunning && P[L_SEQ_MODE] != GS_KEYSTEP;
     if (eff != ly.stepIdx) {
@@ -833,11 +836,11 @@ void Engine::clockChunk(int l)
         ly.stepHigh = false;
         /* the gate's second half: the arp's note let go, the poly step's (unless the next is a tie), the
          * gated sequencer's envelopes */
-        if (ly.arpPlaying >= 0) {
+        if (ly.arpPlaying >= 0) {   /* estimate: an arp note lasts half a step */
             stopNote(l, K_ARP);
             ly.arpPlaying = -1;
         }
-        if (poly && ly.pStep >= 0) {
+        if (poly && ly.pStep >= 0) {   /* estimate: a poly step's notes last half a step, or through a tie */
             const SeqData &sd = prog.seq[l];
             int nx = sd.length ? (ly.pStep + 1) % sd.length : 0;
             if (sd.note[nx][0] != PN_TIE)
@@ -869,7 +872,7 @@ void Engine::arpRebuild(int l)
         for (int i = 0; i < ly.nKeys; i++) {
             bool in = false;
             for (int j = 0; j < ly.arpN; j++)
-                if (ly.arpNotes[j] == ly.keys[i]) {
+                if (ly.arpNotes[j] == ly.keys[i]) {   /* estimate: it keeps its first place */
                     in = true;
                     ly.arpVel[j] = ly.keyVel[i];        /* (latched again: the latest hit's velocity) */
                 }
@@ -919,7 +922,7 @@ void Engine::arpStep(int l)
                 std::swap(order[j], order[j - 1]);
                 std::swap(ov[j], ov[j - 1]);
             }
-    int oct = P[L_ARP_RANGE] + 1, rep = P[L_ARP_REPEAT] + 1;
+    int oct = P[L_ARP_RANGE] + 1, rep = P[L_ARP_REPEAT] + 1;   /* estimate: Repeats n plays a note n + 1 times */
     int total = n * oct;
     if (ly.arpRep + 1 < rep && ly.arpI >= 0) {
         ly.arpRep++;
@@ -927,7 +930,7 @@ void Engine::arpStep(int l)
         ly.arpRep = 0;
         switch (mode) {
         case AM_DOWN: ly.arpI = ly.arpI <= 0 ? total - 1 : ly.arpI - 1; break;
-        case AM_UPDOWN:
+        case AM_UPDOWN:   /* estimate: each end once */
             if (total == 1)
                 ly.arpI = 0;
             else {
@@ -946,14 +949,14 @@ void Engine::arpStep(int l)
                 }
             }
             break;
-        case AM_RANDOM: ly.arpI = (int)(rndU(noiseSeed) % (uint32_t)total); break;
+        case AM_RANDOM: ly.arpI = (int)(rndU(noiseSeed) % (uint32_t)total); break;   /* estimate: a note can repeat */
         default: ly.arpI = ly.arpI + 1 >= total ? 0 : ly.arpI + 1;
         }
     }
     if (ly.arpI >= total)
         ly.arpI = 0;
     int idx = mode == AM_DOWN ? ly.arpI : ly.arpI;
-    int o = idx / n, k = idx % n;
+    int o = idx / n, k = idx % n;   /* estimate: one pass an octave, so a wide chord leaves pitch order */
     if (mode == AM_DOWN) {                       /* (down: from the top octave) */
         o = idx / n;
         k = idx % n;
@@ -963,13 +966,13 @@ void Engine::arpStep(int l)
         k = idx / oct;
     }
     int note = order[k] + 12 * o;
-    if (note > 127)
+    if (note > 127)   /* estimate: down by octaves */
         note -= 12 * ((note - 116) / 12 + 1);
     ly.arpPlaying = note;
     ly.anyHeld = false;
     if (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED && P[L_SEQ_MODE] == GS_KEYSTEP)
         gatedStep(l, true);                      /* (key step: an arp note is a key) */
-    playNote(l, K_ARP, note, ov[k]);
+    playNote(l, K_ARP, note, ov[k]);   /* estimate: at its key's velocity */
 }
 
 void Engine::polyStep(int l)
@@ -980,7 +983,7 @@ void Engine::polyStep(int l)
         return;
     ly.pStep = (ly.pStep + 1) % s.length;
     const uint8_t *st = s.note[ly.pStep];
-    if (st[0] == PN_TIE)
+    if (st[0] == PN_TIE)   /* estimate: only slot 1's tie holds; one in slots 2-6 is a rest */
         return;                                 /* the notes before go on */
     for (int k = 0; k < PSEQ_NOTES; k++)
         if (ly.sounding[k]) {
@@ -989,7 +992,7 @@ void Engine::polyStep(int l)
         }
     for (int k = 0; k < PSEQ_NOTES; k++)
         if (st[k] >= 2) {
-            playNote(l, K_SEQ + k, st[k] - 2, s.vel[ly.pStep][k] / 127.0f);
+            playNote(l, K_SEQ + k, st[k] - 2, s.vel[ly.pStep][k] / 127.0f);   /* estimate: the stored velocity */
             ly.sounding[k] = st[k];
         }
 }
@@ -1014,7 +1017,7 @@ void Engine::gatedStep(int l, bool fromKey)
         if (len == 0)
             continue;
         int sp = st % len;
-        if (s.gated[t][sp] == GSEQ_REST) {   /* (track 1 holds its value: estimate) */
+        if (s.gated[t][sp] == GSEQ_REST) {   /* estimate: track 1 holds its value */
             rest = true;
             continue;
         }
@@ -1114,7 +1117,7 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     d[P[L_BR_DST]] += src[MS_BREATH] * (float)(P[L_BR_AMT] - 127);
     d[P[L_VEL_DST]] += src[MS_VELOCITY] * (float)(P[L_VEL_AMT] - 127);
     d[P[L_FT_DST]] += src[MS_FOOT] * (float)(P[L_FT_AMT] - 127);
-    /* the gated sequencer's tracks, straight to their destinations */
+    /* the gated sequencer's tracks, straight to their destinations (estimate: one value a layer, in their units) */
     if (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED)
         for (int t = 0; t < 4; t++) {
             int dd = P[L_SEQ_D1 + t];
@@ -1184,7 +1187,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* the sources */
     float src[NMODSRC];
     src[MS_OFF] = 0.0f;
-    for (int t = 0; t < 4; t++)
+    for (int t = 0; t < 4; t++)   /* estimate: a track as a source is its value / 125 */
         src[MS_SEQ1 + t] = (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED) ? ly.gVal[t] / 125.0f : 0.0f;
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
@@ -1248,6 +1251,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float k1 = P[L_O1_KEY] ? v.p1 : 24.0f, k2 = P[L_O2_KEY] ? v.p2 : 24.0f;
     float n1 = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (v.dr1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
     v.n1 = n1;
+    /* estimate: UNISON detune moves oscillator 2 0.7 x as far as oscillator 1, the other way */
     float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
     /* estimate: MIDI note 0 to 120 (8.2 Hz to 8.4 kHz), and under 0.45 of the sample rate */
     float inc1 = minf(hzOf(clampf(n1, 0.0f, 120.0f)) * isr, 0.45f);
@@ -1534,7 +1538,7 @@ void Engine::chunk()
             }
             ly.lfoShow[k] = lfoShape(Q[LFO_SHAPE], ly.lfoPh[k], ly.lfoSh[k]);
         }
-        /* the gated sequencer's slew */
+        /* the gated sequencer's slew (estimate: a time constant of 2 ms x 2^(value / 12.5)) */
         for (int t = 0; t < 4; t++) {
             if (ly.gSlew[t] > 0.0f) {
                 float T = 0.002f * std::exp2(ly.gSlew[t] * (10.0f / 125.0f));
