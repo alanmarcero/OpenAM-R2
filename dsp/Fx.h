@@ -173,7 +173,7 @@ private:
     {
         if (synced) {
             float t = DLY_BEATS[syncTime] * 60.0f / bpm;
-            while (t > maxTime())
+            while (t > 1.0f)
                 t *= 0.5f;
             return t;
         }
@@ -185,7 +185,6 @@ private:
             return 0.1876f + 1.3003f * x;
         return 0.00287f + 1.45013f * x;
     }
-    float maxTime() const { return type == FX_DDL_STEREO ? 0.7274f : type == FX_BBD ? 1.4879f : 1.453f; }
 
     void run(float x0, float x1, float &yl, float &yr)
     {

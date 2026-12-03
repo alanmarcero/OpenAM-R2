@@ -177,22 +177,28 @@ int main()
             wet += std::fabs(L[i]) + std::fabs(R[i]);
         CHECK(wet > 0.01f, "fx: a new type while off stays silent (%.4f)", wet);
     }
-    /* a synced delay takes its time from FX SYNC TIME: 6 is a quarter, 0.5 s at 120 BPM */
+    /* a synced delay takes its time from FX SYNC TIME: 6 is a quarter, 0.5 s at 120 BPM
+     * 8, a half at 60 BPM, plays as 1 s, not 2 (the manual's example) */
     {
-        Fx fx;
-        fx.prepare(48000.0f);
-        fx.set(true, FX_DELAY_MONO, 127.0f, 0.0f, 0.0f, true, 6, 120.0f, 0.0f);
-        std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
-        fx.process(L.data(), R.data(), 48000);   /* (the time glides from its start) */
-        std::fill(L.begin(), L.end(), 0.0f);
-        std::fill(R.begin(), R.end(), 0.0f);
-        L[0] = R[0] = 1.0f;
-        fx.process(L.data(), R.data(), 48000);
-        int at = 0;
-        for (int i = 1; i < 48000; i++)
-            if (std::fabs(L[i]) > std::fabs(L[at]))
-                at = i;
-        CHECK(std::abs(at - 24000) < 48, "fx: the synced quarter echoes at %d, not 24000", at);
+        auto echoAt = [](int type, int syncTime, float bpm) {
+            Fx fx;
+            fx.prepare(48000.0f);
+            fx.set(true, type, 127.0f, 0.0f, 0.0f, true, syncTime, bpm, 0.0f);
+            std::vector<float> L(60000, 0.0f), R(60000, 0.0f);
+            fx.process(L.data(), R.data(), 60000);   /* (the time glides from its start) */
+            std::fill(L.begin(), L.end(), 0.0f);
+            std::fill(R.begin(), R.end(), 0.0f);
+            L[0] = R[0] = 1.0f;
+            fx.process(L.data(), R.data(), 60000);
+            int at = 0;
+            for (int i = 1; i < 60000; i++)
+                if (std::fabs(L[i]) > std::fabs(L[at]))
+                    at = i;
+            return at;
+        };
+        int quarter = echoAt(FX_DELAY_MONO, 6, 120.0f), half = echoAt(FX_DDL_STEREO, 8, 60.0f);
+        CHECK(std::abs(quarter - 24000) < 48, "fx: the synced quarter echoes at %d, not 24000", quarter);
+        CHECK(std::abs(half - 48000) < 48, "fx: the synced half at 60 BPM echoes at %d, not 48000", half);
     }
     /* a synced LFO: 76 is 1 Step, 94 is 1/2 Step, a step follows CLOCK DIVIDE */
     {
