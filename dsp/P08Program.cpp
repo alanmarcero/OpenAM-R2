@@ -138,8 +138,6 @@ void decodeLayer(const uint8_t *b, int16_t *L, int layerMode)
     clampLayer(L);
 }
 
-int gatedStep(int v) { return v == 127 ? 0 : std::min(v, (int)GSEQ_RESET); }   // (a rest reads as 0, as in Rev2Syx.cpp)
-
 void addLoss(std::vector<std::string> &losses, int l, int p, int here, int there)
 {
     char a[32], b[32], line[128];
@@ -193,7 +191,7 @@ void encodeLayer(const Program &p, int l, const uint8_t *orig, uint8_t *raw, std
             addLoss(losses, l, q, L[q], LAYER[q].def);
     for (int i = 0; i < GSEQ_TRACKS * GSEQ_STEPS; i++) {
         int v = p.seq[l].gated[i / GSEQ_STEPS][i % GSEQ_STEPS];
-        raw[GATED + i] = (uint8_t)(orig && gatedStep(orig[GATED + i]) == v ? orig[GATED + i] : v);
+        raw[GATED + i] = (uint8_t)(orig && gatedValue(i / GSEQ_STEPS, orig[GATED + i]) == v ? orig[GATED + i] : v);
     }
     if (p.seq[l].length > 0)
         losses.push_back(std::string(l ? "B" : "A") + " Poly sequence: the '08 has none");
@@ -220,7 +218,7 @@ void p08ToProgram(const uint8_t *raw, Program &p)
         const uint8_t *b = raw + l * LAYER_B;
         decodeLayer(b, p.layer[l], p.prog[G_LAYER_MODE]);
         for (int i = 0; i < GSEQ_TRACKS * GSEQ_STEPS; i++)
-            p.seq[l].gated[i / GSEQ_STEPS][i % GSEQ_STEPS] = (uint8_t)gatedStep(b[GATED + i]);
+            p.seq[l].gated[i / GSEQ_STEPS][i % GSEQ_STEPS] = gatedValue(i / GSEQ_STEPS, b[GATED + i]);
     }
     p.prog[G_SPLIT_POINT] = progValue(G_SPLIT_POINT, raw[SPLIT]);
     nameOf(raw, p.name);

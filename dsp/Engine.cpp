@@ -746,7 +746,7 @@ void Engine::setGatedStep(int l, int t, int s, int v)
 {
     if (l < 0 || l > 1 || t < 0 || t > 3 || s < 0 || s >= GSEQ_STEPS)
         return;
-    prog.seq[l].gated[t][s] = (uint8_t)clampf((float)v, 0.0f, (float)GSEQ_RESET);
+    prog.seq[l].gated[t][s] = gatedValue(t, v);
 }
 void Engine::unisonChord(int l)
 {
@@ -979,16 +979,21 @@ void Engine::gatedStep(int l, bool fromKey)
     /* each track its own length: up to its RESET */
     ly.gStep = (ly.gStep + 1) % GSEQ_STEPS;
     int st = ly.gStep;
+    bool rest = false;
     for (int t = 0; t < 4; t++) {
         int len = GSEQ_STEPS;
         for (int i = 0; i < GSEQ_STEPS; i++)
-            if (s.gated[t][i] >= GSEQ_RESET) {
+            if (s.gated[t][i] == GSEQ_RESET) {
                 len = i;
                 break;
             }
         if (len == 0)
             continue;
         int sp = st % len;
+        if (s.gated[t][sp] == GSEQ_REST) {   /* (track 1 holds its value: estimate) */
+            rest = true;
+            continue;
+        }
         float val = (float)s.gated[t][sp];
         ly.gTarget[t] = val;
     }
@@ -999,9 +1004,9 @@ void Engine::gatedStep(int l, bool fromKey)
     for (int t = 0; t < 4; t++)
         if (ly.gSlew[t] <= 0.0f)
             ly.gVal[t] = ly.gTarget[t];
-    /* NORMAL and NO RESET: each step strikes the envelopes of the keys held */
+    /* NORMAL and NO RESET: each step strikes the envelopes of the keys held, except on a rest */
     int mode = P[L_SEQ_MODE];
-    if (mode == GS_NORMAL || mode == GS_NORESET || mode == GS_KEYSTEP)
+    if (!rest && (mode == GS_NORMAL || mode == GS_NORESET || mode == GS_KEYSTEP))
         for (auto &v : V)
             if (v.layer == l && v.gate) {
                 v.stepGate = true;

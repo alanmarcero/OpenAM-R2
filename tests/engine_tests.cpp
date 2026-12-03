@@ -666,6 +666,26 @@ int main()
         e.noteOff(48);
         run(e, 44100);
     }
+    /* a REST (127 on track 1) skips its step's gate */
+    {
+        Engine e;
+        e.prepare(48000.0);
+        Program p;
+        programInit(p);
+        p.layer[0][L_SEQ_ON] = 1;
+        p.layer[0][L_SEQ_TYPE] = ST_GATED;
+        p.layer[0][L_AREL] = 0;
+        p.seq[0].gated[0][1] = GSEQ_REST;
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        float rms[3];
+        for (float &r : rms) {   /* (16ths at 120 BPM: 6000 samples, gated for the first half) */
+            r = run(e, 3000).rms;
+            run(e, 3000);
+        }
+        CHECK(rms[1] < 0.01f * rms[0] && rms[2] > 0.5f * rms[0], "gated rest: steps at rms %.4f, %.4f, %.4f", rms[0],
+              rms[1], rms[2]);
+    }
     {
         Engine e;
         e.prepare(44100.0);

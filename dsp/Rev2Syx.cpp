@@ -109,12 +109,10 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     set(L_UNI_DETUNE, b[208]);
     set(L_PAN_MODE, b[209]);
 
-    /* the gated sequence: four tracks of 16 (126: the track's end; 127, a rest, has no place here: 0) */
+    /* the gated sequence: four tracks of 16 */
     for (int t = 0; t < GSEQ_TRACKS; t++)
-        for (int i = 0; i < GSEQ_STEPS; i++) {
-            int v = b[140 + 16 * t + i];
-            s.gated[t][i] = (uint8_t)(v == 127 ? 0 : std::min(v, (int)GSEQ_RESET));
-        }
+        for (int i = 0; i < GSEQ_STEPS; i++)
+            s.gated[t][i] = gatedValue(t, b[140 + 16 * t + i]);
     /* the poly sequence: six note rows of 64 steps, each followed by its velocities (128 + velocity: a note;
      * 129: a tie; 128 or 0: nothing) */
     int last = -1;

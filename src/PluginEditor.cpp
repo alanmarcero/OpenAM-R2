@@ -394,7 +394,8 @@ public:
             }
             g.setFont(mono(13.5f));
             int v = s.gated[t][panel.step];
-            g.drawText("Step " + String(panel.step + 1) + ":  " + (v >= GSEQ_RESET ? String("Reset") : String(v)), in, Justification::centredLeft, false);
+            String what = v == GSEQ_REST ? String("Rest") : v == GSEQ_RESET ? String("Reset") : String(v);
+            g.drawText("Step " + String(panel.step + 1) + ":  " + what, in, Justification::centredLeft, false);
             return;
         }
         if (page == Panel::P_POLYREC) {

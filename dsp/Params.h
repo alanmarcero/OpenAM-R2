@@ -118,11 +118,16 @@ extern const char *const LFOSHAPE_NAME[NLFOSHAPE];
 void paramText(int p, int v, char *out, int n, bool synced = false);
 
 /* the gated sequencer's and the poly sequencer's data: in the program, not host parameters */
-constexpr int GSEQ_STEPS = 16, GSEQ_TRACKS = 4, GSEQ_RESET = 126;
+constexpr int GSEQ_STEPS = 16, GSEQ_TRACKS = 4, GSEQ_RESET = 126, GSEQ_REST = 127;
+/* REST is for track 1 only (the '08 manual) */
+inline uint8_t gatedValue(int track, int v)
+{
+    return (uint8_t)(v == GSEQ_REST ? (track == 0 ? GSEQ_REST : 0) : v < 0 ? 0 : v > GSEQ_RESET ? GSEQ_RESET : v);
+}
 constexpr int PSEQ_STEPS = 64, PSEQ_NOTES = 6;
 constexpr uint8_t PN_REST = 0, PN_TIE = 1;          /* a poly step's note slot: 0 rest, 1 tie, else note + 2 */
 struct SeqData {
-    uint8_t gated[GSEQ_TRACKS][GSEQ_STEPS];          /* 0..125, GSEQ_RESET marks the end */
+    uint8_t gated[GSEQ_TRACKS][GSEQ_STEPS];          /* 0..125, GSEQ_RESET marks the end, GSEQ_REST a rest */
     uint8_t note[PSEQ_STEPS][PSEQ_NOTES];            /* PN_REST, PN_TIE, or MIDI note + 2 */
     uint8_t vel[PSEQ_STEPS][PSEQ_NOTES];
     uint8_t length;                                  /* the poly sequence's steps (0: none recorded) */
