@@ -264,21 +264,15 @@ private:
                 yl = rd(md[0], mdN, mdW, base + sw * (tri - 0.5f));
                 yr = rd(md[1], mdN, mdW, base + sw * (0.5f - tri));
             } else {
-                bool tz = type == FX_FLANGER1;
-                float fb = tz ? 0.86f : 0.6f;
-                float base = (tz ? 0.0002f : 0.0006f) * sr, sw = (0.0002f + 0.0065f * depth) * sr;
+                bool f1 = type == FX_FLANGER1;
+                float fb = f1 ? 0.86f : 0.0f;                   /* (flanger 2: no feedback, as both guides say) */
+                float base = (f1 ? 0.0002f : 0.0006f) * sr, sw = (0.0002f + 0.0065f * depth) * sr;
                 float a = rd(md[0], mdN, mdW, base + sw * ml), b = rd(md[1], mdN, mdW, base + sw * mr);
                 fbS[0] = softT(a * fb);
                 fbS[1] = softT(b * fb);
-                if (tz) {                                       /* through zero: against the dry, slightly late */
-                    a = 0.6f * (a - rd(md[0], mdN, mdW, base + sw * 0.5f));
-                    b = 0.6f * (b - rd(md[1], mdN, mdW, base + sw * 0.5f));
-                } else {
-                    a *= 0.8f;
-                    b *= 0.8f;
-                }
-                yl = a;
-                yr = b;
+                /* both through zero: against the dry, slightly late */
+                yl = 0.6f * (a - rd(md[0], mdN, mdW, base + sw * 0.5f));
+                yr = 0.6f * (b - rd(md[1], mdN, mdW, base + sw * 0.5f));
             }
             mdW = (mdW + 1) & (mdN - 1);
             break;

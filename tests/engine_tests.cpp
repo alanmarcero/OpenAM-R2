@@ -1847,22 +1847,28 @@ static void effectFacts()
         CHECK(notches == 3 && peakHigh > peakLow + 3.0f,
               "fx: Phaser Low has %d notches and peaks at %.1f dB, High at %.1f", notches, peakLow, peakHigh);
     }
-    /* FLANGER 1 goes through zero: noise at P1 0 and P2 127 dips over 30 dB as the sweep passes its middle */
+    /* both flangers go through zero: noise at P1 0 and P2 127 dips over 30 dB as the sweep passes its middle; Flanger 2
+     * has no feedback, so an impulse leaves nothing after 20 ms */
     {
         std::vector<float> in;
         for (int k = 0; k < 30; k++)
             in.insert(in.end(), noise.begin(), noise.end());
-        const std::vector<float> y = throughFx(in, FX_FLANGER1, 127.0f, 0.0f, 127.0f);
-        double all = 0.0, least = 1e9;
-        for (size_t w = 48000; w + 64 <= y.size(); w += 64) {
-            double e = 0.0;
-            for (size_t i = w; i < w + 64; i++)
-                e += (double)y[i] * y[i];
-            all += e;
-            least = std::min(least, e);
+        for (int type : {FX_FLANGER1, FX_FLANGER2}) {
+            const std::vector<float> y = throughFx(in, type, 127.0f, 0.0f, 127.0f);
+            std::vector<double> e(y.size() / 64);   /* (64-sample windows; the first second left out) */
+            for (size_t i = 0; i < y.size(); i++)
+                e[i / 64] += (double)y[i] * y[i];
+            double all = 0.0;
+            for (size_t w = 750; w < e.size(); w++)
+                all += e[w];
+            const double least = *std::min_element(e.begin() + 750, e.end());
+            const float dip = 10.0f * (float)std::log10(all / (double)(e.size() - 750) / least);
+            CHECK(dip > 30.0f, "fx: %s dips %.1f dB under its average", FXTYPE_NAME[type], dip);
         }
-        const float dip = 10.0f * (float)std::log10(all / (double)((y.size() - 48000) / 64) / least);
-        CHECK(dip > 30.0f, "fx: Flanger 1 dips %.1f dB under its average", dip);
+        std::vector<float> click(4800, 0.0f);
+        click[0] = 1.0f;
+        const std::vector<float> y = throughFx(click, FX_FLANGER2, 127.0f, 0.0f, 127.0f);
+        CHECK(std::all_of(y.begin() + 960, y.end(), [](float x) { return x == 0.0f; }), "fx: Flanger 2 feeds back");
     }
     /* REVERB: P1 sets the time; the tail lasts longer at 128 than at 0, and at 255 than at 128 */
     {
