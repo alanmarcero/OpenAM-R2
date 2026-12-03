@@ -365,7 +365,7 @@ void Engine::stopNote(int l, int key)
             continue;
         }
         if (v.key == key && v.gate) {
-            if (susOn || holdOn)
+            if ((susOn || holdOn) && key != K_ARP)   /* (HOLD and the pedal latch the arp; its notes still end) */
                 v.sus = true;
             else
                 releaseVoice(v);

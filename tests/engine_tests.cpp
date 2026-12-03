@@ -2456,6 +2456,22 @@ static void voiceFacts()
         const std::string walk = arpWalk(e, 6);
         CHECK(walk == "48 60 52 64 55 67", "Assign over 2 octaves plays %s, not 48 60 52 64 55 67", walk.c_str());
     }
+    /* HOLD with the arp (Rev2 UG 1.2.4 p.40, p.59): released keys keep arpeggiating and a new key joins */
+    {
+        Engine e;
+        arpSetUp(e, AM_UP, 0);
+        e.hold(true);
+        e.noteOn(48, 1.0f);
+        e.noteOn(52, 1.0f);
+        e.noteOff(48);
+        e.noteOff(52);
+        const std::string held = arpWalk(e, 4);
+        e.noteOn(55, 1.0f);
+        const std::string joined = arpWalk(e, 3);
+        CHECK(held == "48 52 48 52" && joined == "55 48 52" && e.voicesSounding() < 3,
+              "HOLD with the arp: %s, then %s with 55, %d voices sounding", held.c_str(), joined.c_str(),
+              e.voicesSounding());
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
