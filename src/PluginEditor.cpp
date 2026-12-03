@@ -1583,12 +1583,6 @@ struct EditFrame
     int rows;
     const char *title;
     int cols;
-    juce::Rectangle<float> r() const
-    {
-        const float top = rows == 1 ? EB_TOP : EA_TOP, bottom = rows == 0 ? EA_BOTTOM : EB_BOTTOM;
-        return {x, top, w, bottom - top};
-    }
-    float colX(int col) const { return x + ((float)col + 0.5f) * w / (float)cols; }
 };
 enum { F_OSC, F_GLIDE, F_MISC, F_LPF, F_AMP, F_AUX, F_LFO, F_MOD, F_CTRL, F_FX, F_GATED, F_SEQ, F_CLOCK, F_ARP,
        F_POLY, F_LAYERS, F_GLOBAL };
@@ -1694,7 +1688,7 @@ void Panel::buildEdit()
     auto cell = [this](int p, int frame, int col, int row, const char *label) {
         const auto &f = EDIT_FRAMES[frame];
         building = 1 << f.view;
-        const Pt c(f.colX(col), CELL_Y[row]);
+        const Pt c(f.x + ((float)col + 0.5f) * f.w / (float)f.cols, CELL_Y[row]);
         /* its parameter: a layer's, or (p from NLAYER) one of GLOBAL_IDS */
         struct Param
         {
@@ -1769,7 +1763,8 @@ void Panel::buildEdit()
     add<PolyRoll>(*this, POLY_GLASS);
     const auto &pf = EDIT_FRAMES[F_POLY];
     auto rec = [&](int col, int row, const char *name, std::function<void()> press, std::function<bool()> on) {
-        auto *b = add<Btn>(Pt(pf.colX(col), CELL_Y[row]), false, std::move(press), std::move(on));
+        const Pt c(pf.x + ((float)col + 0.5f) * pf.w / (float)pf.cols, CELL_Y[row]);
+        auto *b = add<Btn>(c, false, std::move(press), std::move(on));
         b->label = name;
         b->labelAt.y = CELL_LABEL;
     };
@@ -1834,46 +1829,7 @@ void drawGlass(juce::Graphics &g, juce::Rectangle<float> r)
     g.setColour(col::glass);
     g.fillRect(snapped(g, r));
 }
-
-/* EDIT's art: the view's frames, the numbers of its rows (the oscillators, the LFOs, the mod slots, the tracks) */
-void drawEdit(juce::Graphics &g, int view)
-{
-    for (const auto &f : EDIT_FRAMES)
-        if (f.view == view)
-            drawFrame(g, f.r(), f.title);
-    /* (a number's capitals centred on its row, 10.5 mm before the row's first knob) */
-    auto number = [&g](int n, float x, float y) { drawPrint(g, juce::String(n), Role::numeral, {x, y - 1.325f}); };
-    for (int r = 0; r < 4; r++) {
-        if (view == 1 && r < 2)
-            number(r + 1, EDIT_FRAMES[F_OSC].colX(0) - 10.5f, CELL_Y[r]);
-        if (view == 2) {
-            number(r + 1, EDIT_FRAMES[F_LFO].colX(0) - 10.5f, CELL_Y[r]);
-            number(2 * r + 1, EDIT_FRAMES[F_MOD].colX(0) - 10.5f, CELL_Y[r]);
-            number(2 * r + 2, EDIT_FRAMES[F_MOD].colX(3) - 10.5f, CELL_Y[r]);
-        }
-        if (view == 3)
-            number(r + 1, 11.8f, GATED_GLASS.getY() + GATED_GLASS.getHeight() * ((float)r + 0.5f) / 4.0f);
-    }
-}
 } // namespace
-
-/* the section zoom's sections: the page's frames, each with its title (a click there zooms) */
-std::vector<szoom::Section> Panel::zoomSections() const
-{
-    std::vector<szoom::Section> v;
-    auto section = [&v](juce::Rectangle<float> r, const char *title) {
-        const auto gap = titleGap(r, title);
-        const juce::Rectangle<float> tab(gap.getStart(), r.getY() - 2.5f, gap.getLength() + 4.5f, 5.0f);
-        v.push_back({toPanel(r.expanded(0.45f)), toPanel(tab)});
-    };
-    if (view == 0)
-        for (auto &f : FRAMES)
-            section(f.r, f.title);
-    for (auto &f : EDIT_FRAMES)
-        if (f.view == view)
-            section(f.r(), f.title);
-    return v;
-}
 
 void Panel::paintBackground(juce::Graphics &g)
 {
@@ -1903,7 +1859,29 @@ void Panel::paintBackground(juce::Graphics &g)
         head.addTriangle(x - 0.75f, 103.8f, x + 0.75f, 103.8f, x, 105.9f);
         g.fillPath(head);
     }
-    drawEdit(g, view);
+    /* EDIT's art: the view's frames, the numbers of its rows (the oscillators, the LFOs, the mod slots, the tracks) */
+    for (const auto &f : EDIT_FRAMES) {
+        if (f.view != view)
+            continue;
+        const float top = f.rows == 1 ? EB_TOP : EA_TOP;
+        const float bottom = f.rows == 0 ? EA_BOTTOM : EB_BOTTOM;
+        drawFrame(g, {f.x, top, f.w, bottom - top}, f.title);
+    }
+    /* (a number's capitals centred on its row, 10.5 mm before the row's first knob) */
+    const auto &osc = EDIT_FRAMES[F_OSC], &lfo = EDIT_FRAMES[F_LFO], &mod = EDIT_FRAMES[F_MOD];
+    for (int r = 0; r < 4; r++) {
+        const float y = CELL_Y[r] - 1.325f;
+        if (view == 1 && r < 2)
+            drawPrint(g, juce::String(r + 1), Role::numeral, {osc.x + 0.5f * osc.w / (float)osc.cols - 10.5f, y});
+        if (view == 2) {
+            drawPrint(g, juce::String(r + 1), Role::numeral, {lfo.x + 0.5f * lfo.w / (float)lfo.cols - 10.5f, y});
+            drawPrint(g, juce::String(2 * r + 1), Role::numeral, {mod.x + 0.5f * mod.w / (float)mod.cols - 10.5f, y});
+            drawPrint(g, juce::String(2 * r + 2), Role::numeral, {mod.x + 3.5f * mod.w / (float)mod.cols - 10.5f, y});
+        }
+        if (view == 3)
+            drawPrint(g, juce::String(r + 1), Role::numeral,
+                      {11.8f, GATED_GLASS.getY() + GATED_GLASS.getHeight() * ((float)r + 0.5f) / 4.0f - 1.325f});
+    }
     /* the display's window: an opening in the face, the black glass flush in it, a faint reflection across the glass */
     g.setColour(col::gap);
     g.fillRect(snapped(g, {230.0f, 22.0f, 31.5f, 29.3f}));
@@ -2020,8 +1998,27 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
 {
     addAndMakeVisible(panel);
     panel.setBounds(0, 0, ReevesPanel::W, ReevesPanel::H);
-    zoom.setSections(panel.zoomSections());   /* (the section zoom: a click on a section's name) */
-    panel.viewChanged = [this] { zoom.setSections(panel.zoomSections()); };
+    /* the section zoom's sections: the page's frames, each with its title (a click there zooms) */
+    panel.viewChanged = [this] {
+        std::vector<Frame> frames;
+        if (panel.view == 0)
+            frames.assign(std::begin(FRAMES), std::end(FRAMES));
+        for (const auto &f : EDIT_FRAMES) {
+            if (f.view != panel.view)
+                continue;
+            const float top = f.rows == 1 ? EB_TOP : EA_TOP;
+            const float bottom = f.rows == 0 ? EA_BOTTOM : EB_BOTTOM;
+            frames.push_back({{f.x, top, f.w, bottom - top}, f.title});
+        }
+        std::vector<szoom::Section> sections;
+        for (const auto &f : frames) {
+            const auto gap = titleGap(f.r, f.title);
+            const juce::Rectangle<float> tab(gap.getStart(), f.r.getY() - 2.5f, gap.getLength() + 4.5f, 5.0f);
+            sections.push_back({toPanel(f.r.expanded(0.45f)), toPanel(tab)});
+        }
+        zoom.setSections(sections);
+    };
+    panel.viewChanged();
     const double W = ReevesPanel::W, H = ReevesPanel::H;
     /* the window: never larger than the screen it opens on (a MacBook Air too); the first time at 0.75 (it fits a
      * 1440 x 900 screen), after that at its last size */

@@ -30,7 +30,6 @@ public:
 
     ReevesProcessor &proc;
     szoom::Sharp sharp;                      /* (the section zoom: the shown section drawn sharp) */
-    std::vector<szoom::Section> zoomSections() const;   /* (the page's frames) */
     int layer() const { return proc.editLayer.load(); }
     void setLayer(int l);                    /* the layer shown and edited, also the program's Edit Layer */
 
