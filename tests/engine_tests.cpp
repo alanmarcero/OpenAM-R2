@@ -2388,7 +2388,29 @@ static void effectFacts()
     }
 }
 
-static void voiceFacts() {}
+static void voiceFacts()
+{
+    /* '08 arp mode (P08 manual 1.3 p.31): byte 97 holds the octaves too, 5-9 over 2 and 10-14 over 3 */
+    {
+        uint8_t raw[P08_BYTES] = {};
+        Program random, upDown2, assign3;
+        raw[97] = 4;
+        p08ToProgram(raw, random);
+        raw[97] = 7;
+        p08ToProgram(raw, upDown2);
+        raw[97] = 13;
+        p08ToProgram(raw, assign3);
+        CHECK(random.layer[0][L_ARP_MODE] == AM_RANDOM && random.layer[0][L_ARP_RANGE] == 0,
+              "'08 arp mode 4: mode %d, range %d, not Random over 1 octave", random.layer[0][L_ARP_MODE],
+              random.layer[0][L_ARP_RANGE]);
+        CHECK(upDown2.layer[0][L_ARP_MODE] == AM_UPDOWN && upDown2.layer[0][L_ARP_RANGE] == 1,
+              "'08 arp mode 7: mode %d, range %d, not Up Down over 2 octaves", upDown2.layer[0][L_ARP_MODE],
+              upDown2.layer[0][L_ARP_RANGE]);
+        CHECK(assign3.layer[0][L_ARP_MODE] == AM_ASSIGN && assign3.layer[0][L_ARP_RANGE] == 2,
+              "'08 arp mode 13: mode %d, range %d, not Assign over 3 octaves", assign3.layer[0][L_ARP_MODE],
+              assign3.layer[0][L_ARP_RANGE]);
+    }
+}
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
 int main(int argc, char **argv)

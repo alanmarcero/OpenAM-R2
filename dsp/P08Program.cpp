@@ -108,7 +108,14 @@ std::vector<Field> makeFields(int all)
         static const int K[6] = {KM_LOW, KM_LOW_R, KM_HIGH, KM_HIGH_R, KM_LAST, KM_LAST_R};
         return K[b > 5 ? 0 : b];
     });
-    one(97, 3, L_ARP_MODE, [](int b) { return b == 3 ? AM_ASSIGN : b > 3 ? AM_UP : b; });
+    // arp mode: Up, Down, Up Down, Assign, Random; 5-9 over 2 octaves, 10-14 over 3
+    f.push_back({97, 14, {L_ARP_MODE, L_ARP_RANGE},
+                 [](int b, int16_t *L) {
+                     static const int M[5] = {AM_UP, AM_DOWN, AM_UPDOWN, AM_ASSIGN, AM_RANDOM};
+                     L[L_ARP_MODE] = (int16_t)M[b % 5];
+                     L[L_ARP_RANGE] = (int16_t)(b / 5);
+                 },
+                 [](const int16_t *L) { return L[L_ARP_MODE] * 10 + L[L_ARP_RANGE]; }});
     // the gated sequencer on or off (estimate for on: start/stop 1, type gated)
     f.push_back({101, 1, {L_SEQ_ON, L_SEQ_TYPE},
                  [](int b, int16_t *L) {
