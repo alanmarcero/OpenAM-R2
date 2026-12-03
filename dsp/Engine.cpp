@@ -1251,7 +1251,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 120.0f);   /* a semitone a unit */
     /* estimate: KEY AMOUNT scales oscillator 1's gliding note from MIDI note 0 */
     float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f;
-    float envOct = famt * (0.96f / 12.0f);   /* estimate: 0.96 semitone a step (REEVES: measured, no source) */
+    float envOct = famt * (0.96f / 12.0f);   /* estimate: 0.96 semitone a step, from REEVES with no source */
     float reso = clampf(v.kRes + d[MD_RESO], 0.0f, 127.0f) / 127.0f;
     bool pole4 = P[L_POLE4] != 0;
     /* the amplifier */
