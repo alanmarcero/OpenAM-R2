@@ -1721,8 +1721,8 @@ static void effectFacts()
         CHECK(std::abs(right - 6957) < 48 && std::abs(left - 2 * 6957) < 48 && L == R,
               "fx: DDL Stereo's left impulse repeats on the right at %d and on the left at %d samples", right, left);
     }
-    /* echo times once the time settles: the measured free times (BBD Delay's within its wobble), and the synced note
-     * values at 120 BPM, halved while over a second */
+    /* echo times once the time settles: the free times from Dafonk's recordings, via REEVES (BBD Delay's within its
+     * wobble), and the synced note values at 120 BPM, halved while over a second */
     {
         struct Echo {
             int type, p1, syncTime;   /* (sync time -1: free) */
@@ -1838,8 +1838,8 @@ static void effectFacts()
               "fx: Note Number to FX Param 1: notes 36 then 96 echo at %.1f and %.1f ms, 96 alone at %.1f", low, high,
               alone);
     }
-    /* the echoes' tone, measured: a low-pass about 3 dB down at 7.5 kHz (Delay Mono), 5.6 kHz (DDL Stereo) and
-     * 5.9 kHz (BBD Delay), against 200 Hz */
+    /* the echoes' tone, from Dafonk's recordings via REEVES: a low-pass about 3 dB down at 7.5 kHz (Delay Mono),
+     * 5.6 kHz (DDL Stereo) and 5.9 kHz (BBD Delay), against 200 Hz */
     {
         struct Tone {
             int type;
@@ -1851,7 +1851,8 @@ static void effectFacts()
                   FXTYPE_NAME[t.type], t.hz, db[0] - db[1]);
         }
     }
-    /* CHORUS, measured: 0.045, 0.52, 1.84, 3.16 and 3.66 Hz at P1 0, 25, 50, 75 and 100 % (within 2 %) */
+    /* CHORUS, from Dafonk's recordings via REEVES: 0.045, 0.52, 1.84, 3.16 and 3.66 Hz at P1 0, 25, 50, 75 and 100 %
+     * (within 2 %) */
     {
         struct Rate {
             int p1;
@@ -1874,8 +1875,8 @@ static void effectFacts()
                   r.hz);
         }
     }
-    /* CHORUS, measured: a triangle, the sides 180 degrees apart, and a depth of 8.8 ms peak to peak at P2 127, half
-     * that at 64 (P1 0: a cycle in 22 s) */
+    /* CHORUS, from Dafonk's recordings via REEVES: a triangle, the sides 180 degrees apart, and a depth of 8.8 ms peak
+     * to peak at P2 127, half that at 64 (P1 0: a cycle in 22 s) */
     {
         const std::vector<float> left = chorusDelays(0.0f, 127.0f, 24, false);
         const std::vector<float> right = chorusDelays(0.0f, 127.0f, 24, true);

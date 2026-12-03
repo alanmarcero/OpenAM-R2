@@ -186,7 +186,7 @@ private:
                 t *= 0.5f;
             return t;
         }
-        /* the Rev2's times, measured: straight lines over TIME (0..255) */
+        /* estimate: the Rev2's times, from Dafonk's recordings: straight lines over TIME (0..255) */
         float x = sP1 / 255.0f;
         if (type == FX_DDL_STEREO)
             return 0.00287f + 0.72453f * x;
@@ -217,7 +217,8 @@ private:
                 d *= 1.0f + 0.0025f * std::sin(bbdWob);
             }
             d = clampf(d, 2.0f, (float)dlN - 4.0f);
-            /* the echoes' tone, measured: a low-pass at about 7.5 kHz (mono), 5.6 kHz (DDL), 5.9 kHz (BBD) */
+            /* estimate: the echoes' tone, from Dafonk's recordings: a low-pass at about 7.5 kHz (mono), 5.6 kHz
+             * (DDL), 5.9 kHz (BBD) */
             /* estimate: in the loop, so each repeat is darker */
             const float eck = 1.0f - std::exp(-2.0f * PI * (type == FX_DELAY_MONO ? 7500.0f : type == FX_DDL_STEREO ? 5600.0f : 5900.0f) * isr);
             if (type != FX_DDL_STEREO) {                           /* estimate: both centred (guyaguy, LPF83) */
@@ -247,8 +248,8 @@ private:
         case FX_FLANGER1:
         case FX_FLANGER2: {
             float rate;
-            if (type == FX_CHORUS) {                                /* (measured: 0.045 / 0.52 / 1.84 / 3.16 / 3.66 Hz at
-                                                                       0 / 25 / 50 / 75 / 100 %) */
+            if (type == FX_CHORUS) {
+                /* estimate: Dafonk's recordings, 0.045 / 0.52 / 1.84 / 3.16 / 3.66 Hz at 0 / 25 / 50 / 75 / 100 % */
                 static const float HZ[5] = {0.045f, 0.52f, 1.84f, 3.16f, 3.66f};
                 float x = clampf(sP1 / 255.0f, 0.0f, 1.0f) * 4.0f;
                 int i = x >= 3.0f ? 3 : (int)x;
@@ -264,8 +265,8 @@ private:
             md[0][(size_t)mdW] = x0 + (type != FX_CHORUS ? fbS[0] : 0.0f);   /* estimate: no chorus feedback */
             md[1][(size_t)mdW] = x1 + (type != FX_CHORUS ? fbS[1] : 0.0f);
             if (type == FX_CHORUS) {
-                /* the Rev2's chorus, measured: a triangle, left and right 180 degrees apart, the depth a straight line
-                 * (8.8 ms peak to peak at full) */
+                /* estimate: the Rev2's chorus, from Dafonk's recordings: a triangle, left and right 180 degrees
+                 * apart, the depth a straight line (8.8 ms peak to peak at full) */
                 float tri = lfoPh < 0.5f ? 2.0f * lfoPh : 2.0f - 2.0f * lfoPh;
                 float base = 0.008f * sr, sw = 0.0088f * depth * sr;   /* estimate: the base delay */
                 yl = rd(md[0], mdN, mdW, base + sw * (tri - 0.5f));
