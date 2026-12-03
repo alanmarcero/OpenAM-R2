@@ -3039,8 +3039,8 @@ static void voiceFacts()
         e.seqRecord(0, true);
         e.noteOn(50, 1.0f);
         e.noteOff(50);
-        CHECK(e.seqData(0).note[0][0] - 2 == 48 && e.seqData(0).length == 1,
-              "RECORD and key 50 while the sequence plays: step 1 holds %d and the length is %d, not 48 and 1",
+        CHECK(e.seqData(0).note[0][0] - 2 == 48 && e.seqData(0).length == PSEQ_STEPS,
+              "RECORD and key 50 while the sequence plays: step 1 holds %d and the length is %d, not 48 and 64",
               e.seqData(0).note[0][0] - 2, e.seqData(0).length);
     }
     /* RECORD held and a key while PLAY runs (Rev2 UG 1.2.4 p.48): from the next step, the sequence moves by the key's
@@ -3389,10 +3389,10 @@ static void voiceFacts()
             for (int n : {48, 64, 55})
                 e.noteOff(n);
             e.seqRecord(0, false);
+            run(e, 4800);                       /* (the keys' release ends) */
             e.seqPlay(0, true);
-            notes += (notes.empty() ? "" : " ") + stepNotes(e, 1);
-            run(e, 4800);
             voices = std::max(voices, e.voicesSounding());
+            notes += (notes.empty() ? "" : " ") + stepNotes(e, 1);
         }
         CHECK(notes == "48 64 55" && voices == 4,
               "a step of 48, 64, 55 in 4-voice UNISON: Low, High and Last play %s on %d voices, not 48 64 55 on 4",
@@ -3958,7 +3958,9 @@ int main(int argc, char **argv)
         e.noteOff(67);
         e.seqRecord(0, false);
         const SeqData &s = e.seqData(0);
-        CHECK(s.length == 3, "recorded length %d", s.length);
+        CHECK(s.length == 4 && s.note[3][0] - 2 == 57,
+              "3 steps recorded over 4: the length is %d and step 4 holds %d, not 4 and 57 (p.47: RECORD keeps them)",
+              s.length, s.note[3][0] - 2);
         CHECK(s.note[0][0] == 62 && s.note[0][1] == 66 && s.note[2][0] == 69, "recorded notes");
     }
     {

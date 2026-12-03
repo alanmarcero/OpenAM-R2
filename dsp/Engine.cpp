@@ -747,14 +747,11 @@ void Engine::seqRecord(int l, bool on)
     if (on && ly.playing)   /* (while PLAY runs, RECORD held with a key transposes) */
         return;
     ly.rec = on;
-    if (on) {   /* estimate: RECORD clears the sequence and starts at step 1 */
+    /* p.47-48: RECORD keeps the steps. estimate: from step 1 it rewrites each step it reaches; the length only grows */
+    if (on) {
         ly.recStep = 0;
         ly.recHeld = 0;
         ly.recFresh = true;
-        prog.seq[l].length = 0;
-        for (auto &st : prog.seq[l].note)
-            for (auto &n : st)
-                n = PN_REST;
     }
 }
 void Engine::seqTranspose(int note)
