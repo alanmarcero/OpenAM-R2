@@ -840,6 +840,13 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     }
     bpmNow.store(engine.bpmNow(0), std::memory_order_relaxed);
     holdNow.store(engine.holding(), std::memory_order_relaxed);
+    /* what the engine changed itself: PLAY and the arp (PLAY's stop turns it off), for the host's parameters */
+    for (int l = 0; l < 2; l++)
+        for (const int i : {L_SEQ_ON, L_ARP_ON})
+            if (engine.program().layer[l][i] != sentL[l][i]) {
+                sentL[l][i] = engine.program().layer[l][i];
+                follow[(size_t)(l * NLAYER + i)].store(sentL[l][i]);
+            }
     /* what the engine changed itself: the sequences, the chords */
     {
         const Program &ep = engine.program();

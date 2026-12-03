@@ -697,7 +697,7 @@ void Engine::panic()
     }
     for (int l = 0; l < 2; l++) {
         L_[l].fx.clear();
-        L_[l].playing = false;
+        seqPlay(l, false);
     }
 }
 
@@ -736,6 +736,7 @@ void Engine::seqPlay(int l, bool on)
     } else {
         polyNotesOff(l);
         ly.pStep = -1;
+        prog.layer[l][L_ARP_ON] = 0;   /* (p.46: the arp stops too, until a recall) estimate: in this layer only */
     }
 }
 void Engine::seqRecord(int l, bool on)

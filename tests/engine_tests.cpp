@@ -3110,6 +3110,31 @@ static void voiceFacts()
               "2, 0, 0 (none) and 1",
               voices, e.voicesSounding(), e.seqStep(1) + 1, e.program().layer[0][L_SEQ_ON]);
     }
+    /* PLAY off turns the arp off too (Rev2 UG 1.2.4 p.46); a program change that ends PLAY keeps the new program's */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}});
+        Program gated = e.program();
+        gated.layer[0][L_SEQ_TYPE] = ST_GATED;
+        e.seqPlay(0, true);
+        e.seqPlay(0, false);
+        const int off = e.program().layer[0][L_ARP_ON];
+        e.seqPlay(0, true);
+        e.setProgram(gated);
+        CHECK(off == 0 && e.program().layer[0][L_ARP_ON] == 1,
+              "Arp On %d after PLAY off, and %d after a program change to a gated layer with the arp on, not 0 and 1",
+              off, e.program().layer[0][L_ARP_ON]);
+    }
+    /* All Sound Off stops PLAY as PLAY does: Seq On and the arp go off */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}});
+        e.seqPlay(0, true);
+        e.panic();
+        CHECK(e.seqStep(0) == -1 && e.program().layer[0][L_SEQ_ON] == 0 && e.program().layer[0][L_ARP_ON] == 0,
+              "after a panic with PLAY on: step %d, Seq On %d and Arp On %d, not 0 (none), 0 and 0", e.seqStep(0) + 1,
+              e.program().layer[0][L_SEQ_ON], e.program().layer[0][L_ARP_ON]);
+    }
     /* SPLIT (Rev2 UG 1.2.4 p.9, p.66): keys below the split point play layer A, the others layer B */
     {
         Program p;

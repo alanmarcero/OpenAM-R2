@@ -447,6 +447,30 @@ int main(int argc, char **argv)
         proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 0);
         send({});
     }
+    {
+        /* PLAY off turns the arp off too (Rev2 UG 1.2.4 p.46), in the host as well; a recall turns it back on */
+        proc.loadBasicProgram();
+        proc.setValue(0, rv::L_ARP_ON, 1);
+        const int arp = proc.writeProgram("PLAYARP", 0).program;
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 1);
+        send({});
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 0);
+        send({});
+        const bool panelOff = host(0, rv::L_SEQ_ON) == 0 && host(0, rv::L_ARP_ON) == 0;
+        proc.setCurrentProgram(arp);
+        send({});
+        check(panelOff && host(0, rv::L_ARP_ON) == 1,
+              "PLAY off from the panel turns the arp off; a recall turns it on");
+        proc.setValue(0, rv::L_SEQ_ON, 1);
+        send({});
+        proc.setValue(0, rv::L_SEQ_ON, 0);
+        send({});
+        const bool hostOff = host(0, rv::L_ARP_ON) == 0;
+        proc.setCurrentProgram(arp);
+        send({});
+        check(hostOff && host(0, rv::L_ARP_ON) == 1,
+              "PLAY off from the host's seq_on turns the arp off; a recall turns it on");
+    }
     std::printf("host checks: %d failed\n", fails);
 
     if (num.size() > 2)                          /* (after the host checks, which leave layer A) */
