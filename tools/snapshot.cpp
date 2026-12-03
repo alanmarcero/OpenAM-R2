@@ -1,8 +1,14 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
-/* Host checks (ok or FAIL each), then a PNG of the editor without a window, all in an empty home of its own.
- *   OpenAMR2Shot out.png [scale] [program] [layer B: 0/1] [display page] [line] [edit | edit2 | edit3]
- * the numbers in that order; a word anywhere after out.png. edit: EDIT's first view (edit2, edit3: its others) */
+/* Host checks, then the editor's checks (ok or FAIL each), then a PNG of the editor without a window, all in an empty
+ * home of its own.
+ *   OpenAMR2Shot out.png [scale] [program] [layer B: 0/1] [display page] [line] [lit] [edit | edit2 | edit3]
+ * the numbers in that order; a word anywhere after out.png. lit: the lights the photos show, with ARP ON/OFF, PLAY,
+ * 4 POLE, the LFO and beat LEDs full and a touched control on the display (else those LEDs dark). edit: EDIT's
+ * first view (edit2, edit3: its others).
+ * The editor's checks: PREV and NEXT go round and repeat held; every knob, encoder and key on both pages, for both
+ * layers, changes what it sets; every parameter has a control; the step grid writes the sequence; the longest names
+ * stay inside the display's glass. The tool exits 1 if a check fails. */
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "BinaryData.h"
@@ -45,6 +51,178 @@ static int inOwnHome(char **argv)
 static bool sameParams(const rv::Program &a, const rv::Program &b)
 {
     return std::memcmp(a.layer, b.layer, sizeof a.layer) == 0 && std::memcmp(a.prog, b.prog, sizeof a.prog) == 0;
+}
+
+/* ---------------------------------------------------------------------------- the editor's checks --- */
+/* a left-button mouse event at c's centre, dy pixels above it */
+static juce::MouseEvent mouseAt(juce::Component &c, float dy, bool dragged)
+{
+    const auto mid = c.getLocalBounds().getCentre().toFloat();
+    const auto t = juce::Time::getCurrentTime();
+    return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), mid.translated(0.0f, -dy),
+                            juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            &c, &c, t, mid, t, 1, dragged);
+}
+
+/* a click on c, or (drag) a drag 60 px up, then 60 px down if moved() says the first moved nothing */
+static void press(juce::Component &c, bool drag, const std::function<bool()> &moved)
+{
+    c.mouseDown(mouseAt(c, 0.0f, false));
+    if (drag) {
+        c.mouseDrag(mouseAt(c, 60.0f, true));
+        if (!moved())
+            c.mouseDrag(mouseAt(c, -60.0f, true));
+    }
+    c.mouseUp(mouseAt(c, 0.0f, false));
+}
+
+/* what a control can change: each parameter (a millionth apart counts), the program, the panel's choices, the
+ * display's page and line */
+static std::vector<long> state(ReevesProcessor &proc, const ReevesPanel &panel)
+{
+    std::vector<long> s;
+    for (auto *q : proc.getParameters())
+        s.push_back(std::lround(q->getValue() * 1.0e6f));
+    for (const int v : {proc.getCurrentProgram(), panel.lfoSel, panel.modSlot, panel.track, panel.step,
+                        (int)panel.page, panel.item})
+        s.push_back(v);
+    return s;
+}
+
+/* PREV from the first program goes round to the last, NEXT back to the first; NEXT held repeats */
+static void checkPrevNext(ReevesProcessor &proc, ReevesPanel &panel)
+{
+    auto *prev = panel.findChildWithID("PREV");
+    auto *next = panel.findChildWithID("NEXT");
+    proc.setCurrentProgram(0);
+    press(*prev, false, {});
+    check(proc.getCurrentProgram() == proc.programCount() - 1, "PREV from the first program goes round to the last");
+    press(*next, false, {});
+    check(proc.getCurrentProgram() == 0, "NEXT from the last program goes round to the first");
+    next->mouseDown(mouseAt(*next, 0.0f, false));
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(1000);
+    next->mouseUp(mouseAt(*next, 0.0f, false));
+    check(proc.getCurrentProgram() >= 4, "NEXT held a second steps on by itself");
+}
+
+/* every knob and encoder dragged, every key clicked, on each page for both layers (the page's layer buttons switch
+ * them): each must change what it sets. The knobs, the keys and the layer buttons must reach every parameter, and
+ * the step grid must write the layer's sequence. */
+static void checkControls(ReevesProcessor &proc, ReevesPanel &panel, const std::function<void()> &block)
+{
+    const auto nParams = (size_t)proc.getParameters().size();
+    std::vector<bool> reached(nParams);
+    /* a press on c: whether it changed anything; reach: the parameters it changed count as reached */
+    auto drive = [&](juce::Component &c, bool drag, bool reach) {
+        const auto before = state(proc, panel);
+        press(c, drag, [&] { return state(proc, panel) != before; });
+        const auto after = state(proc, panel);
+        for (size_t i = 0; reach && i < nParams; i++)
+            if (after[i] != before[i])
+                reached[i] = true;
+        return after != before;
+    };
+    const juce::StringArray kinds{"knob", "encoder", "key"};
+    const char *const pageName[4] = {"FRONT", "EDIT Osc / Filter / Amp", "EDIT LFO / Mod / FX",
+                                     "EDIT Seq / Arp / Global"};
+    int all = 0, moved = 0;
+    for (int v = 0; v < 4; v++) {
+        panel.showView(v);
+        for (int l = 0; l < 2; l++) {
+            juce::String layerButton = "Edit Layer B";
+            if (v > 0)
+                layerButton = l ? "Layer B" : "Layer A";
+            if (panel.layer() != l)
+                drive(*panel.findChildWithID(layerButton), false, true);
+            int n[3] = {}, m[3] = {};
+            for (auto *c : panel.getChildren()) {
+                const int kind = kinds.indexOf(c->getComponentID());
+                if (kind < 0 || !c->isVisible())
+                    continue;
+                n[kind]++;
+                m[kind] += drive(*c, kind < 2, kind != 1) ? 1 : 0;
+                if (panel.layer() != l)             /* (PROGRAM and BANK recall a program, which edits layer A) */
+                    drive(*panel.findChildWithID(layerButton), false, true);
+            }
+            std::printf("  %s, layer %c: %d of %d knobs, %d of %d encoders, %d of %d keys changed what they set\n",
+                        pageName[v], "AB"[l], m[0], n[0], m[1], n[1], m[2], n[2]);
+            all += n[0] + n[1] + n[2];
+            moved += m[0] + m[1] + m[2];
+            auto *grid = panel.findChildWithID("steps");
+            if (grid == nullptr || !grid->isVisible())
+                continue;
+            const auto seq = proc.seqCopy(l);
+            auto written = [&] {
+                block();
+                const auto now = proc.seqCopy(l);
+                return std::memcmp(&now, &seq, sizeof now) != 0;
+            };
+            press(*grid, true, written);
+            check(written(), l ? "the step grid writes layer B's gated sequence"
+                               : "the step grid writes layer A's gated sequence");
+        }
+    }
+    check(all > 0 && moved == all, "every knob, encoder and key changes what it sets, on both pages for both layers");
+    size_t missing = 0;
+    for (size_t i = 0; i < nParams; i++)
+        if (!reached[i]) {
+            std::printf("  no control moves %s\n", proc.getParameters()[(int)i]->getName(40).toRawUTF8());
+            missing++;
+        }
+    std::printf("  %d of %d parameters have a control that moves them\n", (int)(nParams - missing), (int)nParams);
+    check(missing == 0 && nParams == 2 * rv::NLAYER + rv::NPROGRAM + 5,
+          "every parameter (both layers', the program's three, the plugin's five) has a control");
+}
+
+/* the longest factory name and as many W's as a name holds, on the display at 1, 0.75, 0.5 and 0.4: no ink in the
+ * glass's outer columns (a line too wide would run into them) */
+static void checkNameFits(ReevesProcessor &proc, ReevesPanel &panel)
+{
+    juce::String longest;
+    for (int i = 0; i < NFACTORY; i++) {
+        const auto name = proc.getProgramName(i).fromFirstOccurrenceOf(" ", false, false);
+        if (name.length() > longest.length())
+            longest = name;
+    }
+    const auto kept = proc.programName();
+    auto *oled = panel.oledView;
+    bool inside = true;
+    for (const auto &name : {longest, juce::String::repeatedString("W", rv::NAME_LEN - 1)})
+        for (const float s : {1.0f, 0.75f, 0.5f, 0.4f}) {
+            proc.setProgramName(name);
+            dynamic_cast<ReevesPanel::Live *>(oled)->poll();
+            const auto img = oled->createComponentSnapshot(oled->getLocalBounds(), true, s);
+            for (int y = 0; y < img.getHeight(); y++)
+                for (const int x : {0, img.getWidth() - 1})
+                    inside = inside && img.getPixelAt(x, y).getFloatAlpha() < 0.25f;
+        }
+    proc.setProgramName(kept);
+    std::printf("  on the display: \"%s\" (%d characters) and %d W's\n", longest.toRawUTF8(), longest.length(),
+                rv::NAME_LEN - 1);
+    check(inside, "the longest names stay inside the display's glass at 1, 0.75, 0.5 and 0.4");
+}
+
+/* the lights the photos show ([W]'s: GLIDE, UNISON, HOLD, Compare, Stack A+B, LFO 1 and its CLK SYNC, EFFECT ON/OFF
+ * and CLK SYNC; LFO Triangle, Poly, OSC 1 Pulse, OSC 2 Sawtooth; the four LFOs' LEDs, which need an amount), with
+ * ARP ON/OFF, PLAY and 4 POLE, and CUTOFF in hand on the display (main sets the LFO and beat LEDs full) */
+static void lightUp(ReevesProcessor &proc, ReevesPanel &panel, const std::function<void()> &block)
+{
+    const int l = panel.layer();
+    proc.command(ReevesProcessor::C_HOLD, 0, 0, 0, 1);
+    block();
+    proc.setCompare(true);
+    const std::pair<int, int> on[] = {{rv::L_GLIDE, 1}, {rv::L_UNISON, 1}, {rv::L_LFO1 + rv::LFO_CLK, 1},
+                                      {rv::L_LFO1 + rv::LFO_SHAPE, rv::LS_TRI}, {rv::L_FX_ON, 1}, {rv::L_FX_CLK, 1},
+                                      {rv::L_SEQ_TYPE, rv::ST_POLY}, {rv::L_O1_SHAPE, rv::SH_PULSE},
+                                      {rv::L_O2_SHAPE, rv::SH_SAW}, {rv::L_ARP_ON, 1}, {rv::L_SEQ_ON, 1},
+                                      {rv::L_POLE4, 1}};
+    for (const auto &[p, v] : on)
+        proc.setValue(l, p, v);
+    for (int k = 0; k < 4; k++)
+        proc.setValue(l, rv::L_LFO1 + k * rv::LFO_N + rv::LFO_AMT, 64);
+    proc.setProgValue(rv::G_LAYER_MODE, rv::LM_STACK);
+    panel.lfoSel = 0;
+    panel.touch(l, rv::L_CUTOFF);
 }
 
 int main(int argc, char **argv)
@@ -369,19 +547,49 @@ int main(int argc, char **argv)
         proc.editLayer = (int)num[2];
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     ed->setSize(ReevesPanel::W, ReevesPanel::H);
+    ReevesPanel *panel = nullptr;
     for (auto *c : ed->getChildren())            /* (the zoom's and the tips' parts come first) */
-        if (auto *panel = dynamic_cast<ReevesPanel *>(c)) {
-            if (num.size() > 3)
-                panel->openPage((ReevesPanel::Page)(int)num[3], num.size() > 4 ? (int)num[4] : 0);
-            const char *edit[] = {"edit", "edit2", "edit3"};
-            for (int v = 1; v <= 3; v++)
-                if (words.contains(edit[v - 1]))
-                    panel->showView(v);
-        }
-    for (auto *c : ed->getChildren())             /* (the live parts: their state, as the timer would) */
-        for (auto *k : c->getChildren())
-            if (auto *lv = dynamic_cast<ReevesPanel::Live *>(k))
-                lv->poll();
+        if (auto *p = dynamic_cast<ReevesPanel *>(c))
+            panel = p;
+    auto runBlock = [&] { block({}); };
+    {
+        const auto params = proc.getParameters();
+        std::vector<float> kept;
+        for (auto *q : params)
+            kept.push_back(q->getValue());
+        const int keptLayer = proc.editLayer;
+        checkPrevNext(proc, *panel);
+        proc.setCurrentProgram(prog);
+        checkControls(proc, *panel, runBlock);
+        checkNameFits(proc, *panel);
+        std::printf("host and editor checks: %d failed\n", fails);
+        /* (the checks undone: the parameters, the program, the layer, the display's line) */
+        for (int i = 0; i < params.size(); i++)
+            params[i]->setValueNotifyingHost(kept[(size_t)i]);
+        proc.setCurrentProgram(prog);
+        proc.editLayer = keptLayer;
+        panel->shownParam = -1;
+        panel->shownGlobal = nullptr;
+        panel->openPage(ReevesPanel::P_HOME);
+    }
+    if (num.size() > 3)
+        panel->openPage((ReevesPanel::Page)(int)num[3], num.size() > 4 ? (int)num[4] : 0);
+    const char *edit[] = {"edit", "edit2", "edit3"};
+    panel->showView(0);
+    for (int v = 1; v <= 3; v++)
+        if (words.contains(edit[v - 1]))
+            panel->showView(v);
+    const bool lit = words.contains("lit");
+    if (lit)
+        lightUp(proc, *panel, runBlock);
+    for (int l = 0; l < 2; l++) {                /* (the moving lights still: full when lit, else dark) */
+        for (auto &v : proc.lfoNow[l])
+            v = lit ? 1.0f : 0.0f;
+        proc.beatLed[l] = lit;
+    }
+    for (auto *k : panel->getChildren())         /* (the live parts: their state, as the timer would) */
+        if (auto *lv = dynamic_cast<ReevesPanel::Live *>(k))
+            lv->poll();
     auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
     juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile(out);
     f.deleteFile();

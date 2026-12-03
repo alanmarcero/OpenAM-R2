@@ -102,11 +102,13 @@ public:
         : c(at), size(sz), target(std::move(t)), onTouch(std::move(touched))
     {
         place(juce::Rectangle<float>(12.4f * size, 13.4f * size).withCentre(c.translated(0.0f, -0.5f * size)));
+        setComponentID("knob");                 /* (the snapshot tool's checks find the controls by these) */
     }
     Knob(juce::Point<float> at, std::function<void(int)> turn) : Knob(at, Target(), {})
     {
         onTurn = std::move(turn);
         endless = true;
+        setComponentID("encoder");
     }
     const juce::Point<float> c;
     const float size;                            /* (1 the panel's knob; EDIT's are smaller) */
@@ -416,7 +418,11 @@ private:
 class StepGrid : public Part, public Panel::Live
 {
 public:
-    StepGrid(Panel &p, juce::Rectangle<float> g) : glass(g), panel(p) { place(glass); }
+    StepGrid(Panel &p, juce::Rectangle<float> g) : glass(g), panel(p)
+    {
+        place(glass);
+        setComponentID("steps");
+    }
     const juce::Rectangle<float> glass;
     juce::Rectangle<float> cell(int t, int i) const
     {
@@ -766,6 +772,10 @@ Panel::ReevesPanel(ReevesProcessor &p) : proc(p)
     setLookAndFeel(&look);
     setSize(W, H);
     build();
+    /* (the snapshot tool finds a button by its parameter's "key", else by its printed name) */
+    for (auto &c : parts)
+        if (auto *b = dynamic_cast<Btn *>(c.get()))
+            b->setComponentID(b->param ? "key" : b->label);
     showView(0);
     startTimerHz(30);
 }
