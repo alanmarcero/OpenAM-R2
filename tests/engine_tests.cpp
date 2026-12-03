@@ -1264,7 +1264,7 @@ static void envelopeFacts()
         p.layer[0][L_ASUS] = 0;
         p.layer[0][L_LFO1 + LFO_SHAPE] = LS_RANDOM;
         p.layer[0][L_LFO1 + LFO_FREQ] = 100;
-        p.layer[0][L_LFO1 + LFO_AMT] = 127;
+        p.layer[0][L_LFO1 + LFO_AMT] = 64;
         p.layer[0][L_LFO1 + LFO_DEST] = MD_AENV_DEC;
         Engine e;
         e.prepare(48000.0);
