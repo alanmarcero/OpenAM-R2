@@ -706,6 +706,18 @@ static void filterFacts()
         CHECK(std::fabs(semis) > 2.0f, "AUDIO MOD 127 at OSC MIX 127: Filter Test moves %+.2f semitones", semis);
     }
 
+    /* at full VCA LEVEL, amp ENV AMOUNT has no effect (Rev2 guide p.66) */
+    {
+        Program open;
+        programInit(open);
+        open.layer[0][L_VCA_LEVEL] = 127;
+        Program none = open;
+        none.layer[0][L_AENV_AMT] = 0;
+        const float ratio = heldRms(open, 60) / heldRms(none, 60);
+        CHECK(std::fabs(ratio - 1.0f) < 0.01f, "VCA LEVEL 127: amp ENV AMOUNT 127 plays %.3f times as loud as 0",
+              ratio);
+    }
+
     /* PAN SPREAD 0 puts every voice in the centre (Rev2 guide p.28) */
     {
         Program centre;
@@ -718,6 +730,36 @@ static void filterFacts()
         std::vector<float> L(4800), R(4800);
         e.render(L.data(), R.data(), 4800);
         CHECK(L == R && *std::max_element(L.begin(), L.end()) > 0.01f, "PAN SPREAD 0: a chord's left and right differ");
+    }
+
+    /* Pan Mod Mode Fixed pans the whole layer (Rev2 guide p.65): the mod wheel to Pan at +127 plays hard right, at
+     * -127 hard left */
+    {
+        auto leftShare = [](int amount) {
+            Program fixed;
+            programInit(fixed);
+            fixed.layer[0][L_PAN_MODE] = 1;   /* Fixed */
+            fixed.layer[0][L_MW_DST] = MD_PAN;
+            fixed.layer[0][L_MW_AMT] = (int16_t)(127 + amount);
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(fixed);
+            e.modWheel(1.0f);
+            chord(e, true);
+            run(e, 4800);
+            std::vector<float> L(4800), R(4800);
+            e.render(L.data(), R.data(), 4800);
+            float l = 0.0f, r = 0.0f;
+            for (int i = 0; i < 4800; i++) {
+                l += L[i] * L[i];
+                r += R[i] * R[i];
+            }
+            return l / (l + r);
+        };
+        const float hardRight = leftShare(127), hardLeft = leftShare(-127);
+        CHECK(hardRight < 1e-4f && hardLeft > 1.0f - 1e-4f,
+              "Fixed: the wheel to Pan at +127 and -127 leaves %.5f and %.5f of the power on the left", hardRight,
+              hardLeft);
     }
 }
 
