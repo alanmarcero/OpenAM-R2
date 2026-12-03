@@ -1239,12 +1239,13 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
     /* the filter: cutoff in its units (0..164 over ten octaves from 20 Hz) */
     float famt = velAmt((float)(P[L_FENV_AMT] - 127) + d[MD_FENV_AMT] + d[MD_ENV_AMT], P[L_FVEL], v.vel);
+    const float cut20 = 24.43f + 15.487f;   /* the CUTOFF at 20 Hz, KEY AMOUNT 0 */
     /* knobs ease over about 20 ms: a controller or automation steps them, and a jumping filter crackles */
     {
         float ka = v.smOk ? 1.0f - std::exp(-(float)CH / (0.02f * sr)) : 1.0f;
         /* filter note = CUTOFF - 24 + key x KEY AMOUNT / 64 (Filter Test), less 0.43 since this ladder sings sharp;
          * 164 units span ten octaves from 20 Hz */
-        v.kCut += (((float)P[L_CUTOFF] - 24.43f - 15.487f) * (164.0f / 120.0f) - v.kCut) * ka;
+        v.kCut += (((float)P[L_CUTOFF] - cut20) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
     float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 120.0f);   /* a semitone a unit */
@@ -1377,7 +1378,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         x += (cur[SM_GN] + 2e-5f) * rndF(v.seed);   /* estimate: the circuit's hiss, which starts a filter singing */
         /* the low-pass, oversampled */
         float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v + cur[SM_AM] * o1;
-        float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, 10.5f)), wmax);
+        /* CUTOFF 164 is fully open (Rev2 guide p.24); estimate: the bottom, 7.07 Hz */
+        float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, (164.0f - cut20) / 12.0f)), wmax);
         float res = cur[SM_RES], y;
         if (pole4) {
             /* (the cutoff as a one-pole's coefficient; tuned a little up as the explicit stages lag) */
