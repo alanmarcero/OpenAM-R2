@@ -1130,7 +1130,7 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
         e.st = ES_DEC;
     float sus = (float)Q[3] / 127.0f;
     /* estimate: REPEAT loops when decay comes within 0.004 of SUSTAIN, from the level there */
-    if (ei == 2 && P[L_E3_REPEAT] && e.st == ES_DEC && std::fabs(e.v - sus) < 0.004f + 0.02f * (1.0f - sus) * 0.0f) {
+    if (ei == 2 && P[L_E3_REPEAT] && e.st == ES_DEC && std::fabs(e.v - sus) < 0.004f) {
         e.dly = delaySec((float)Q[0]);           /* REPEAT: delay, attack and decay again */
         e.st = e.dly > 0.0f ? ES_DELAY : ES_ATT;
     }
