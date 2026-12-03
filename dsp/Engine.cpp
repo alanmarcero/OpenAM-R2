@@ -1442,8 +1442,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         Lo[s] += out * gl;
         Ro[s] += out * gr;
     }
-    /* finished: its amp envelope at its end, its key let go */
-    if (v.e[1].st == ES_REL && v.e[1].v < 3.2e-4f && !v.pend) {
+    /* finished: its amp envelope at its end, its key let go; with VCA LEVEL above 0 it drones on (Rev2 guide p.66) */
+    if (v.e[1].st == ES_REL && v.e[1].v < 3.2e-4f && !v.pend && P[L_VCA_LEVEL] == 0) {
         for (auto &e : v.e) {
             e.v = 0.0f;
             e.st = ES_IDLE;

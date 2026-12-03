@@ -739,6 +739,33 @@ static void filterFacts()
               ratio);
     }
 
+    /* VCA LEVEL makes drones (Rev2 guide p.66, '08 manual p.15): 8 voices keep sounding after their release ends, and
+     * a new note still takes one */
+    {
+        Program drone;
+        programInit(drone);
+        drone.layer[0][L_VCA_LEVEL] = 64;
+        Engine e;
+        e.prepare(48000.0);
+        e.setVoices(8);
+        e.setProgram(drone);
+        for (int n = 0; n < 8; n++)
+            e.noteOn(48 + n, 1.0f);
+        run(e, 4800);
+        for (int n = 0; n < 8; n++)
+            e.noteOff(48 + n);
+        run(e, 48000 * 3);
+        const float rms = run(e, 4800).rms;
+        const int droning = e.voicesSounding();
+        e.noteOn(72, 1.0f);
+        run(e, 4800);
+        int taken = 0;
+        for (int v = 0; v < 8; v++)
+            taken += e.voiceLevel(v) > 0.5f;
+        CHECK(rms > 0.01f && droning == 8 && taken == 1,
+              "VCA LEVEL 64, 3 s after 8 releases: rms %.4f, %d voices, %d taken by a new note", rms, droning, taken);
+    }
+
     /* PAN SPREAD 0 puts every voice in the centre (Rev2 guide p.28) */
     {
         Program centre;
