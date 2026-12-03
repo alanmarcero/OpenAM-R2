@@ -75,7 +75,7 @@ int main(int argc, char **argv)
         return buf.getMagnitude(0, 512);
     };
     auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(200); };
-    auto programChange = [&](std::initializer_list<juce::MidiMessage> list) {
+    auto send = [&](std::initializer_list<juce::MidiMessage> list) {
         juce::MidiBuffer m;
         for (const auto &msg : list)
             m.addEvent(msg, 0);
@@ -110,7 +110,7 @@ int main(int argc, char **argv)
         proc.setCurrentProgram(5);
         const rv::Program want = proc.currentProgram();
         proc.setCurrentProgram(0);
-        programChange({juce::MidiMessage::programChange(1, 5)});
+        send({juce::MidiMessage::programChange(1, 5)});
         check(proc.getCurrentProgram() == 5 && sameParams(proc.currentProgram(), want)
                   && proc.getProgramName(5).startsWith("2-006 "),
               "program change 5 selects 2-006; the host's program and parameters follow");
@@ -118,20 +118,26 @@ int main(int argc, char **argv)
     {
         const int u = proc.writeProgram("HOSTCHECK");
         proc.setCurrentProgram(0);
-        programChange({juce::MidiMessage::controllerEvent(1, 0, 0), juce::MidiMessage::controllerEvent(1, 32, u / 128),
+        send({juce::MidiMessage::controllerEvent(1, 0, 0), juce::MidiMessage::controllerEvent(1, 32, u / 128),
                        juce::MidiMessage::programChange(1, u % 128)});
         check(u >= NFACTORY && proc.getCurrentProgram() == u && proc.programName() == "HOSTCHECK",
               "bank select (CC 0 and 32) and a program change select a user program");
-        programChange({juce::MidiMessage::controllerEvent(1, 32, 9), juce::MidiMessage::programChange(1, 0)});
+        send({juce::MidiMessage::controllerEvent(1, 32, 9), juce::MidiMessage::programChange(1, 0)});
         check(proc.getCurrentProgram() == u, "a program change past the last program changes nothing");
-        programChange({juce::MidiMessage::controllerEvent(1, 32, 0), juce::MidiMessage::programChange(1, prog)});
+        send({juce::MidiMessage::controllerEvent(1, 32, 0), juce::MidiMessage::programChange(1, prog)});
     }
+    const juce::MemoryBlock bank(BinaryData::AlanM_Prophet_08_Patches_rev4_syx,
+                                 (size_t)BinaryData::AlanM_Prophet_08_Patches_rev4_syxSize);
+    const auto dumps = rv::p08ReadSyx((const uint8_t *)bank.getData(), bank.getSize());
+    auto programOf = [&dumps](int i) {
+        rv::Program p;
+        rv::p08ToProgram(dumps[(size_t)i].raw.data(), p);
+        return p;
+    };
     {
         /* a zipped bank with a text file, and a MIDI file of two dumps */
         const auto src = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("import");
         src.createDirectory();
-        const juce::MemoryBlock bank(BinaryData::AlanM_Prophet_08_Patches_rev4_syx,
-                                     (size_t)BinaryData::AlanM_Prophet_08_Patches_rev4_syxSize);
         const juce::MemoryBlock text("notes", 5);
         juce::ZipFile::Builder zip;
         zip.addEntry(new juce::MemoryInputStream(bank, false), 9, "Alan bank/Alan bank.syx", juce::Time());
@@ -141,7 +147,6 @@ int main(int argc, char **argv)
             juce::FileOutputStream os(zipFile);
             zip.writeToStream(os, nullptr);
         }
-        const auto dumps = rv::p08ReadSyx((const uint8_t *)bank.getData(), bank.getSize());
         juce::MidiMessageSequence seq;
         for (int i : {5, 6}) {
             const auto bytes = rv::p08WriteSyx(dumps[(size_t)i]);
@@ -161,14 +166,28 @@ int main(int argc, char **argv)
         check(r.added == 2 && r.other == 1 && folder.getChildFile("Alan bank/Alan bank.syx").existsAsFile()
                   && folder.getChildFile("Two.mid").existsAsFile(),
               "IMPORT copies a zipped '08 bank and a MIDI file into the folder; the zip's text file stays out");
-        rv::Program first, sixth;
-        rv::p08ToProgram(dumps[0].raw.data(), first);
-        rv::p08ToProgram(dumps[5].raw.data(), sixth);
         const auto &u = proc.userPrograms;
         const size_t k = (size_t)(before - NFACTORY);
-        check(proc.programCount() == before + 130 && u[k].group == "Alan bank" && sameParams(u[k].program, first)
-                  && u[k + 128].group == "Two" && sameParams(u[k + 128].program, sixth),
+        check(proc.programCount() == before + 130 && u[k].group == "Alan bank" && sameParams(u[k].program, programOf(0))
+                  && u[k + 128].group == "Two" && sameParams(u[k + 128].program, programOf(5)),
               "the folder lists the bank's 128 programs and the MIDI file's two after the user's own");
+    }
+    {
+        auto sysex = [](const std::vector<uint8_t> &b) { return juce::MidiMessage(b.data(), (int)b.size()); };
+        const int before = proc.programCount();
+        rv::P08Dump edit = dumps[10];
+        edit.number = -1;
+        send({sysex({0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7}), sysex(rv::p08WriteSyx(edit))});
+        const int at = proc.getCurrentProgram();
+        check(proc.programCount() == before + 1 && at >= NFACTORY && sameParams(proc.currentProgram(), programOf(10))
+                  && proc.userPrograms[(size_t)(at - NFACTORY)].file.getFileName().startsWith("Received "),
+              "an edit buffer dump on the MIDI input is saved and plays at once; an inquiry is not saved");
+        send({sysex(rv::p08WriteSyx(dumps[20])), sysex(rv::p08WriteSyx(dumps[21])), sysex(rv::p08WriteSyx(dumps[22]))});
+        const size_t k = (size_t)(proc.getCurrentProgram() - NFACTORY);
+        check(proc.programCount() == before + 4 && sameParams(proc.currentProgram(), programOf(20))
+                  && proc.userPrograms[k].group.startsWith("Received ")
+                  && sameParams(proc.userPrograms[k + 2].program, programOf(22)),
+              "three program dumps in a row are saved as one bank file; the first plays at once");
     }
     auto ccs = [&](std::initializer_list<std::pair<int, int>> list) {
         juce::MidiBuffer m;

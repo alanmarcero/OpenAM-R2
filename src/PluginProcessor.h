@@ -89,6 +89,7 @@ public:
     struct UserProgram {
         rv::Program program;
         juce::String group;
+        juce::File file;
     };
     std::vector<UserProgram> userPrograms;
     static juce::File programFolder();
@@ -141,6 +142,17 @@ private:
     std::array<std::atomic<int>, 2 * rv::NLAYER + rv::NPROGRAM> follow;
     std::atomic<float> ccVolume{-1.0f};
     int nrpnMsb = 0, nrpn = -1, dataMsb = 0;   /* the NRPN being received (-1: none) */
+    /* MIDI-input SysEx, up to a Rev2 program dump */
+    struct Sysex {
+        int len = 0;
+        std::array<uint8_t, 2346> data;
+    };
+    static constexpr int NSYSEX = 64;
+    juce::AbstractFifo sysexFifo{NSYSEX};
+    std::array<Sysex, NSYSEX> sysexSlots;
+    static constexpr double RECEIVE_GAP_MS = 2000.0;   /* estimate: a longer pause ends a bank's run of dumps */
+    double lastDumpMs = -RECEIVE_GAP_MS;
+    juce::File receiving;                       /* the run's file */
     rv::Program editKept;                       /* COMPARE's: the edit, while the stored one plays */
 
     struct Command {
@@ -150,6 +162,8 @@ private:
     std::array<Command, 256> cmds;
 
     void handleMidi(const juce::MidiMessage &m);
+    void queueSysex(const juce::MidiMessage &m);
+    bool saveSysex(const uint8_t *d, size_t n, juce::File &play);
     void keysUp();
     void applyProgram(const rv::Program &p, bool toHost);
     void setEngineProgram(const rv::Program &p);

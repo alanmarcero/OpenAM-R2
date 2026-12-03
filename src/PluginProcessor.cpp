@@ -349,7 +349,7 @@ void ReevesProcessor::loadUserPrograms()
         if (group.isEmpty() && programs.size() > 1)
             group = f.getFileNameWithoutExtension();
         for (const auto &p : programs)
-            list.push_back({p, group});
+            list.push_back({p, group, f});
     }
     /* banks last */
     std::stable_partition(list.begin(), list.end(), [](const UserProgram &u) { return u.group.isEmpty(); });
@@ -482,6 +482,62 @@ void ReevesProcessor::timerCallback()
         apvts.getParameter("volume")->setValueNotifyingHost(vol);
         ccVolume.compare_exchange_strong(vol, -1.0f);
     }
+    juce::File play;
+    bool saved = false;
+    while (sysexFifo.getNumReady() > 0) {
+        const auto scope = sysexFifo.read(1);
+        const Sysex &s = sysexSlots[(size_t)scope.startIndex1];
+        saved = saveSysex(s.data.data(), (size_t)s.len, play) || saved;
+    }
+    if (saved) {
+        rescanUser();
+        for (size_t i = 0; i < userPrograms.size(); i++)
+            if (userPrograms[i].file == play) {
+                setCurrentProgram(NFACTORY + (int)i);
+                break;
+            }
+    }
+}
+
+void ReevesProcessor::queueSysex(const juce::MidiMessage &m)
+{
+    const int len = m.getRawDataSize();
+    if (len > (int)sizeof(Sysex::data))
+        return;
+    const auto scope = sysexFifo.write(1);
+    if (scope.blockSize1 == 0)
+        return;
+    Sysex &s = sysexSlots[(size_t)scope.startIndex1];
+    std::memcpy(s.data.data(), m.getRawData(), (size_t)len);
+    s.len = len;
+}
+
+/* into the program folder; a bank's run of dumps shares a file. play: a new file */
+bool ReevesProcessor::saveSysex(const uint8_t *d, size_t n, juce::File &play)
+{
+    const auto p08 = p08ReadSyx(d, n);
+    const auto rev2 = rev2ReadSyx(d, n);
+    if (p08.empty() && rev2.empty())
+        return false;
+    const bool editBuffer = p08.empty() ? rev2[0].number < 0 : p08[0].number < 0;
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    const bool first = editBuffer || now - lastDumpMs > RECEIVE_GAP_MS;
+    auto file = receiving;
+    if (first) {
+        const auto folder = programFolder();
+        folder.createDirectory();
+        const auto name = "Received " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H%M%S");
+        file = folder.getNonexistentChildFile(name, ".syx", true);
+    }
+    if (!file.appendData(d, n))
+        return false;
+    if (!editBuffer) {
+        receiving = file;
+        lastDumpMs = now;
+    }
+    if (first)
+        play = file;
+    return true;
 }
 
 /* NRPN data entry: CC 99 and 98 pick the number, CC 6 holds the value's MSB until CC 38 sends the value, and CC 96
@@ -578,6 +634,8 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         engine.sustain(m.isSustainPedalOn());
     else if (m.isProgramChange())
         programChange(m.getProgramChangeNumber());
+    else if (m.isSysEx())
+        queueSysex(m);
     else if (m.isController()) {
         const int cc = m.getControllerNumber(), raw = m.getControllerValue();
         const float v = (float)raw / 127.0f;
