@@ -2481,6 +2481,18 @@ static void voiceFacts()
         CHECK(e.seqStep(0) == before + 3, "arp in Key Step: 3 notes move the gated sequence from step %d to %d",
               before, e.seqStep(0));
     }
+    /* a reset per track (P08 manual 1.3 p.26): track 1 loops over its 3 steps, clock step 17 plays its step 2 */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}, {L_SEQ_D1, MD_OSC1_FREQ}});
+        e.setGatedStep(0, 0, 1, 24);
+        e.setGatedStep(0, 0, 2, 48);
+        e.setGatedStep(0, 0, 3, GSEQ_RESET);
+        e.noteOn(48, 1.0f);
+        run(e, 16 * 48000);
+        const std::string step17 = stepNotes(e, 1);
+        CHECK(step17 == "60", "a reset at track 1's step 4: clock step 17 plays %s, not 60 (step 2)", step17.c_str());
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */

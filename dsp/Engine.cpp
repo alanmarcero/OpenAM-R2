@@ -72,6 +72,8 @@ const float LFO_SYNC_STEPS[16] = {32, 16, 8, 6, 4, 3, 2, 1.5f, 1, 2.0f / 3.0f, 0
                                   1.0f / 6.0f, 0.125f, 0.0625f};
 const float DIV_SPB[NDIVIDE] = {0.5f, 1, 2, 2, 2, 3, 4, 4, 4, 6, 8, 12, 24};   /* steps a beat */
 const float DIV_SWING[NDIVIDE] = {0, 0, 0, 0.1667f, 0.3333f, 0, 0, 0.1667f, 0.3333f, 0, 0, 0, 0};
+/* the gated sequencer's count wraps here: every track length (1..16) divides it, so each track loops on its own */
+constexpr int GSEQ_LOOP = 720720;
 
 enum { K_ARP = 1000, K_UNI = 2000, K_SEQ = 3000 };
 /* 24 BASIC PROGRAM voices stay under the safety at the default volume */
@@ -785,7 +787,7 @@ int Engine::seqStep(int l) const
     const Layer &ly = L_[l];
     if (ly.P[L_SEQ_TYPE] == ST_POLY)
         return ly.playing ? ly.pStep : (ly.rec ? ly.recStep : -1);
-    return ly.gRunning || ly.P[L_SEQ_MODE] == GS_KEYSTEP ? ly.gStep : -1;
+    return ly.gRunning || ly.P[L_SEQ_MODE] == GS_KEYSTEP ? ly.gStep % GSEQ_STEPS : -1;
 }
 bool Engine::clockBeat(int l) const
 {
@@ -996,7 +998,7 @@ void Engine::gatedStep(int l, bool fromKey)
     const SeqData &s = prog.seq[l];
     (void)fromKey;
     /* each track its own length: up to its RESET */
-    ly.gStep = (ly.gStep + 1) % GSEQ_STEPS;
+    ly.gStep = (ly.gStep + 1) % GSEQ_LOOP;
     int st = ly.gStep;
     bool rest = false;
     for (int t = 0; t < 4; t++) {
