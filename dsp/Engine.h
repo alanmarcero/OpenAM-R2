@@ -200,6 +200,7 @@ private:
     void arpStep(int l);
     void arpRebuild(int l);
     void polyStep(int l);
+    void polyNotesOff(int l);
     void gatedStep(int l, bool fromKey);
     void voiceChunk(Voice &v, float *L, float *R);
     void modulate(Voice &v, Layer &ly, float *src);

@@ -719,11 +719,7 @@ void Engine::seqPlay(int l, bool on)
             polyStep(l);
         }
     } else {
-        for (int k = 0; k < PSEQ_NOTES; k++)
-            if (ly.sounding[k]) {
-                stopNote(l, K_SEQ + k);
-                ly.sounding[k] = 0;
-            }
+        polyNotesOff(l);
         ly.pStep = -1;
     }
 }
@@ -857,11 +853,7 @@ void Engine::clockChunk(int l)
             const SeqData &sd = prog.seq[l];
             int nx = sd.length ? (ly.pStep + 1) % sd.length : 0;
             if (sd.note[nx][0] != PN_TIE)
-                for (int k = 0; k < PSEQ_NOTES; k++)
-                    if (ly.sounding[k]) {
-                        stopNote(l, K_SEQ + k);
-                        ly.sounding[k] = 0;
-                    }
+                polyNotesOff(l);
         }
         if (gated && (P[L_SEQ_MODE] == GS_NORMAL || P[L_SEQ_MODE] == GS_NORESET))
             for (auto &v : V)
@@ -998,11 +990,7 @@ void Engine::polyStep(int l)
     const uint8_t *st = s.note[ly.pStep];
     if (st[0] == PN_TIE)   /* estimate: only slot 1's tie holds; one in slots 2-6 is a rest */
         return;                                 /* the notes before go on */
-    for (int k = 0; k < PSEQ_NOTES; k++)
-        if (ly.sounding[k]) {
-            stopNote(l, K_SEQ + k);
-            ly.sounding[k] = 0;
-        }
+    polyNotesOff(l);
     /* UNISON is mono: one note a step (estimate: the one the key mode picks, Last the last slot's) */
     const bool low = ly.P[L_KEY_MODE] == KM_LOW || ly.P[L_KEY_MODE] == KM_LOW_R;
     const bool high = ly.P[L_KEY_MODE] == KM_HIGH || ly.P[L_KEY_MODE] == KM_HIGH_R;
@@ -1014,6 +1002,15 @@ void Engine::polyStep(int l)
         if (st[k] >= 2 && (!ly.P[L_UNISON] || k == pick)) {
             playNote(l, K_SEQ + k, st[k] - 2, s.vel[ly.pStep][k] / 127.0f);   /* estimate: the stored velocity */
             ly.sounding[k] = st[k];
+        }
+}
+void Engine::polyNotesOff(int l)
+{
+    Layer &ly = L_[l];
+    for (int k = 0; k < PSEQ_NOTES; k++)
+        if (ly.sounding[k]) {
+            stopNote(l, K_SEQ + k);
+            ly.sounding[k] = 0;
         }
 }
 
