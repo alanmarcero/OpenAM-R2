@@ -231,6 +231,93 @@ static void oscillatorFacts()
         CHECK(uni12 > 0.1f && std::fabs(uni36 / uni12 - 1.0f) < 0.1f,
               "Fixed Time, UNISON legato: halfway at %.3f s (12 semitones), %.3f s (36)", uni12, uni36);
     }
+    /* FREQ steps in semitones; FINE in cents, 50 the middle (Rev2 UG p.21, P08 manual p.13) */
+    {
+        auto hz = [](int freq, int fine) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_O1_FREQ] = (int16_t)freq;
+            p.layer[0][L_O1_FINE] = (int16_t)fine;
+            return noteHz(p, 69);
+        };
+        const float base = hz(24, 50);
+        const float octave = 1200.0f * std::log2(hz(36, 50) / base), down = 1200.0f * std::log2(hz(24, 0) / base),
+                    up = 1200.0f * std::log2(hz(24, 100) / base);
+        CHECK(std::fabs(octave - 1200.0f) < 2.0f, "FREQ 36: %+.1f cents from FREQ 24, not +1200", octave);
+        CHECK(std::fabs(down + 50.0f) < 1.0f && std::fabs(up - 50.0f) < 1.0f, "FINE 0, 100: %+.2f, %+.2f cents", down,
+              up);
+    }
+    /* KEY off: the key leaves the pitch, modulation still moves it (Rev2 UG p.64) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        p.layer[0][L_O1_FREQ] = 60;
+        p.layer[0][L_O1_KEY] = 0;
+        Program up = p;
+        up.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
+        up.layer[0][L_MOD1 + MOD_AMT] = 127 + 24;
+        up.layer[0][L_MOD1 + MOD_DST] = MD_OSC1_FREQ;
+        const float low = noteHz(p, 40), high = noteHz(p, 90), raised = noteHz(up, 40);
+        CHECK(std::fabs(low - 261.6f) < 1.0f && std::fabs(high - 261.6f) < 1.0f, "KEY off, notes 40, 90: %.1f, %.1f Hz",
+              low, high);
+        CHECK(std::fabs(raised - 523.3f) < 1.0f, "KEY off, DC 24 to Osc 1 Freq: %.1f Hz, not 523.3", raised);
+    }
+    /* PITCH BEND RANGE: the same up and down; 0 bends nothing (Rev2 UG p.61, P08 manual p.19) */
+    {
+        auto bentCents = [](int range, float amount) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_PB_RANGE] = (int16_t)range;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(69, 1.0f);
+            e.bend(amount);
+            run(e, 24000);
+            return 1200.0f * std::log2(pitchHz(e, 48000.0) / 440.0f);
+        };
+        const float up = bentCents(7, 1.0f), down = bentCents(7, -1.0f), none = bentCents(0, 1.0f);
+        CHECK(std::fabs(up - 700.0f) < 3.0f && std::fabs(down + 700.0f) < 3.0f,
+              "PITCH BEND RANGE 7, up and down: %+.1f, %+.1f cents", up, down);
+        CHECK(std::fabs(none) < 1.0f, "PITCH BEND RANGE 0, bent up: %+.2f cents", none);
+    }
+    /* SUB OCTAVE: an octave under Osc 1 (Rev2 UG p.22) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_OSC_MIX] = 127;
+        p.layer[0][L_SUB] = 127;
+        const float hz = noteHz(p, 69);
+        CHECK(std::fabs(hz - 220.0f) < 1.0f, "SUB OCTAVE under note 69: %.1f Hz, not 220", hz);
+    }
+    /* SYNC: Osc 1 restarts at each Osc 2 cycle, so the output repeats at Osc 2's period (Rev2 UG p.22, P08 manual
+     * p.14) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_FREQ] = 31;
+        p.layer[0][L_O2_SHAPE] = SH_SAW;
+        Program synced = p;
+        synced.layer[0][L_SYNC] = 1;
+        /* the lag of the strongest autocorrelation from 100 to 250 samples (one period: two would tie) */
+        auto period = [](const std::vector<float> &x) {
+            int best = 0;
+            double most = 0.0;
+            for (int lag = 100; lag <= 250; lag++) {
+                double r = 0.0;
+                for (size_t n = 0; n < 40000; n++)
+                    r += x[n] * x[n + (size_t)lag];
+                best = r > most ? lag : best;
+                most = std::max(most, r);
+            }
+            return best;
+        };
+        const int free = period(noteSamples(p, 57)), locked = period(noteSamples(synced, 57));
+        CHECK(free == 146 && locked == 218, "SYNC off, on: periods %d, %d samples, not 146, 218", free, locked);
+    }
 }
 
 static void filterFacts() {}
