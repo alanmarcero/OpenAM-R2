@@ -2900,6 +2900,68 @@ static void voiceFacts()
         CHECK(e.seqStep(0) == 4, "'08 byte 101 = 1: the gated sequence is at step %d after 0.54 s, not 5",
               e.seqStep(0) + 1);
     }
+    /* six notes (Rev2 UG 1.2.4 p.45): a recorded step keeps the first six keys of a chord */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        e.seqRecord(0, true);
+        for (int n = 48; n < 55; n++)
+            e.noteOn(n, 1.0f);
+        std::string step;
+        for (int k = 0; k < PSEQ_NOTES; k++)
+            step += (k ? " " : "") + std::to_string(e.seqData(0).note[0][k] - 2);
+        CHECK(step == "48 49 50 51 52 53", "keys 48 to 54 record %s, not 48 to 53", step.c_str());
+    }
+    /* 64 steps (Rev2 UG 1.2.4 p.45): step 64 plays, then step 1 */
+    {
+        Engine e;
+        stepSetUp(e, {{L_BPM, 240}, {L_DIVIDE, DV_64TRIP}});
+        e.seqPlay(0, true);
+        run(e, 31750);                          /* (500 samples a step: halfway through step 64) */
+        const int last = e.seqStep(0);
+        run(e, 500);
+        CHECK(last == 63 && e.seqStep(0) == 0, "a 64-step sequence plays step %d, then step %d, not 64, then 1",
+              last + 1, e.seqStep(0) + 1);
+    }
+    /* a tie (Rev2 UG 1.2.4 p.47): a recorded tie holds the chord before it into the next step */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        e.seqRecord(0, true);
+        chord(e, true);
+        chord(e, false);
+        e.seqTie(0);
+        e.seqRest(0);
+        e.seqRecord(0, false);
+        e.seqPlay(0, true);
+        run(e, 60000);
+        const int tied = e.voicesSounding();
+        run(e, 48000);
+        CHECK(tied == 4 && e.voicesSounding() == 0, "a 4-note chord, a tie, a rest: %d voices in the tie, %d in the rest",
+              tied, e.voicesSounding());
+    }
+    /* recording a tie and a step back (Rev2 UG 1.2.4 p.47): TIE stores a tie in slot 1, BACK goes back a step */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        e.seqRecord(0, true);
+        e.noteOn(48, 1.0f);
+        e.noteOff(48);
+        e.seqTie(0);
+        const int afterTie = e.seqRecStep(0);
+        e.seqBack(0);
+        CHECK(e.seqData(0).note[1][0] == PN_TIE && afterTie == 2 && e.seqRecStep(0) == 1,
+              "TIE at step 2 stores %d (a tie is %d) and goes to step %d; BACK goes to step %d, not 3, then 2",
+              e.seqData(0).note[1][0], PN_TIE, afterTie + 1, e.seqRecStep(0) + 1);
+    }
+    /* program recall (Rev2 UG 1.2.4 p.46): a program does not start its poly sequence; PLAY does */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_ON, 1}});
+        run(e, 4800);
+        CHECK(e.seqStep(0) == -1, "a program stored with Seq Play on starts its poly sequence (step %d)",
+              e.seqStep(0) + 1);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
