@@ -440,7 +440,7 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
     v.age = ++ageN;
     v.fade = 1.0f;
     v.pend = false;
-    /* estimate: a glide starts at the layer's last note, whichever voice played it, at its target pitch */
+    /* a glide starts at the pitch of the layer's last note, whichever voice played it (Rev2 UG p.59) */
     float from = ly.lastPitch;
     /* estimate: legato means another key of the layer is held */
     bool legato = ly.anyHeld;
@@ -1268,10 +1268,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* estimate: as the AS3397's balance, the two gains sum to full level, so each is 6 dB down at 64 */
     tgt[SM_G1] = 0.5f * (1.0f - mix);
     tgt[SM_G2] = 0.5f * mix;
-    /* estimate: linear in the value, through the measured point (at 100 the Rev2's sub is 5.5 dB under the saw,
-     * fundamental to fundamental) */
+    /* estimate: linear in the value; at 100 the sub is 5.5 dB under the saw, fundamental to fundamental (REEVES's
+     * reading of a user's recordings) */
     tgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
-    /* estimate: uniform white noise, linear in the value, 0.6 at 127 (at 44.1 kHz; the same a hertz at any rate) */
+    /* estimate: uniform samples, linear in the value, 0.6 at 127 (at 44.1 kHz; the same a hertz at any rate) */
     tgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + d[MD_NOISE], 0.0f, 127.0f) / 127.0f * std::sqrt(sr / 44100.0f);
     if (prog.fromP08)
         tgt[SM_GN] *= 2.0f;                      /* estimate: '08 noise is twice as loud (one report) */

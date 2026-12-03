@@ -121,15 +121,10 @@ struct BlRing {
 };
 
 /* ----------------------------------------------------------- the waveforms --- */
-/* The Rev2's shapes, each with SHAPE MOD (0..1, 0.5 the plain wave):
- *   SAWTOOTH   a saw with a second, smaller drop: SHAPE MOD moves where it falls (at 0.5 the plain saw; toward
- *              either end it becomes a stepped double saw, an octave's brightness): the DSI saw's 'width'
- *   SAW+TRI    the saw and the triangle mixed, SHAPE MOD tilting the triangle's peak
- *   TRIANGLE   a triangle whose peak moves (SHAPE MOD): from a ramp down through the triangle to a ramp up
- *   PULSE      the pulse's width (0.5 a square)
- * As piecewise-linear pieces: the value at a phase, and its corners (a jump in value, a change of slope) */
+/* The Rev2's shapes as piecewise-linear pieces: the value at a phase, and its corners (a jump in value, a change of
+ * slope) */
 struct Wave {
-    /* The Rev2's DCO shapes, as measured from a Rev2 (recordings of every shape at SHAPE MOD 0 / 25 / 50 / 75 / 99, notes
+    /* The Rev2's DCO shapes, fit by REEVES to a user's recordings (every shape at SHAPE MOD 0 / 25 / 50 / 75 / 99, notes
      * E0 to G6): SHAPE MOD is a pulse width for every shape. At 0 the plain wave; turned up, a pulse of that width is
      * added (the saw gets a second drop that moves from the end to the start, the triangle and saw+tri a step that moves
      * from the start to the end); PULSE's width is SHAPE MOD in percent, as both manuals say (the recordings put 50 at
@@ -144,10 +139,10 @@ struct Wave {
         shape = shp;
         m = clampf(m, 0.0f, 1.0f);
         wSaw = wTri = wPul = dc = sw = 0.0f;
-        /* the added pulse's width (measured: 25 -> 0.27, 50 -> 0.60, 75 -> 0.93, 99 -> 0.965) */
+        /* the added pulse's width (from the recordings: 25 -> 0.27, 50 -> 0.60, 75 -> 0.93, 99 -> 0.965) */
         /* estimate: a straight line through those points, so none below 5 and 0.965 from 78 */
         float w = clampf(-0.06f + 1.31f * m, 0.0f, 0.965f);
-        /* estimate: the steps' sizes and saw+tri's mix are REEVES's fits, within 10 to 20 % of its recordings */
+        /* estimate: the steps' sizes and saw+tri's mix are REEVES's fits, within 10 to 20 % of the recordings */
         switch (shp) {
         case 1:                               /* SAW: + 0.34 x the pulse, its drop at 1 - w */
             wSaw = 1.0f;
