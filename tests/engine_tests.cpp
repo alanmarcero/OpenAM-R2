@@ -2541,6 +2541,21 @@ static void voiceFacts()
         CHECK(e.seqStep(0) == 4, "byte 139 = 0 and byte 137 = 0: the gated sequence is at step %d after 0.54 s, not 5",
               e.seqStep(0) + 1);
     }
+    /* the velocity byte (Rev2 UG 1.2.4 p.48, p.94): 128 + velocity a note, 128 no new note; a tie (the factory
+     * bank's) is slot 1's note + 128 at velocity 128 */
+    {
+        std::vector<uint8_t> raw(2046, 0);
+        raw[256] = 60 + 128; raw[320] = 128;
+        raw[257] = 60; raw[321] = 128;
+        raw[258] = 60; raw[322] = 128 + 1;
+        Program p;
+        rev2ToProgram(raw.data(), p);
+        const SeqData &s = p.seq[0];
+        CHECK(s.note[0][0] == PN_TIE && s.note[1][0] == PN_REST && s.note[2][0] == 60 + 2 && s.vel[2][0] == 1,
+              "poly steps: note 188 at velocity 128 loads %d (a tie is %d), note 60 at 128 loads %d (a rest is %d), "
+              "velocity 129 loads note %d at %d, not 60 at 1",
+              s.note[0][0], PN_TIE, s.note[1][0], PN_REST, s.note[2][0] - 2, s.vel[2][0]);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
@@ -3235,7 +3250,7 @@ int main(int argc, char **argv)
             raw[235 + i] = (uint8_t)(i < 10 ? nm[i] : ' ');
         raw[140] = 30; raw[141] = 126;                           /* gated track 1: one step, then its end */
         raw[256] = 60; raw[320] = 128 + 100;                     /* poly: C4 at velocity 100, then a tie */
-        raw[257] = 0; raw[321] = 129;
+        raw[257] = 60 + 128; raw[321] = 128;
         raw[1024 + 22] = 7;                                      /* layer B's cutoff */
         std::vector<uint8_t> sx = {0xF0, 0x01, 0x2F, 0x02, 2, 5};
         for (size_t i = 0; i < raw.size(); i += 7) {

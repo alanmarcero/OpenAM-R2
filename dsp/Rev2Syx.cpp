@@ -113,17 +113,17 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     for (int t = 0; t < GSEQ_TRACKS; t++)
         for (int i = 0; i < GSEQ_STEPS; i++)
             s.gated[t][i] = gatedValue(t, b[140 + 16 * t + i]);
-    /* the poly sequence: six note rows of 64 steps, each followed by its velocities (128 + velocity: a note;
-     * 129: a tie; 128 or 0: nothing) */
+    /* the poly sequence: six note rows of 64 steps, each followed by its velocities (128 + velocity: a note; 128:
+     * a tie when the note has bit 7 set, else nothing; below 128: nothing) */
     int last = -1;
     for (int i = 0; i < PSEQ_STEPS; i++)
         for (int k = 0; k < PSEQ_NOTES; k++) {
             int n = b[256 + 128 * k + i], v = b[320 + 128 * k + i];
-            if (v > 129 && n < 128) {
+            if (v > 128 && n < 128) {
                 s.note[i][k] = (uint8_t)(n + 2);
                 s.vel[i][k] = (uint8_t)(v - 128);
                 last = std::max(last, i);
-            } else if (v == 129) {
+            } else if (v == 128 && n >= 128) {
                 s.note[i][k] = PN_TIE;
                 s.vel[i][k] = 0;
                 last = std::max(last, i);
