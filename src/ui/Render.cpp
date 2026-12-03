@@ -2,6 +2,7 @@
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 #include "Render.h"
 #include "Look.h"
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>

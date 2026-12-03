@@ -5,6 +5,7 @@
 #include "PatchFolderIO.h"
 #include "WindowSize.h"
 #include "ui/Render.h"
+#include <climits>
 #include <optional>
 
 using namespace rvui;

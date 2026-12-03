@@ -7,6 +7,7 @@
 #include "PanelDialog.h"
 #include "Rev2Syx.h"
 #include "PluginEditor.h"
+#include <algorithm>
 
 using namespace rv;
 

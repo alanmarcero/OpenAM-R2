@@ -7,6 +7,7 @@
 #include "P08Program.h"
 #include "P08Syx.h"
 #include "Rev2Syx.h"
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
