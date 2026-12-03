@@ -64,7 +64,7 @@ namespace
 const float U_DET[MAXV] = {0.0f, -1.0f, 1.0f, -0.5f, 0.5f, -0.75f, 0.75f, -0.25f,
                            0.25f, -0.88f, 0.88f, -0.38f, 0.38f, -0.62f, 0.62f, -0.12f,
                            0.12f, -0.94f, 0.94f, -0.31f, 0.31f, -0.69f, 0.69f, -0.06f};
-/* PAN SPREAD: each voice's side and how far (every other voice the other way) */
+/* estimate: how far each voice goes at PAN SPREAD 127; every other voice the other way, as documented */
 const float PAN_SLOT[MAXV] = {-1.0f, 1.0f, -0.6f, 0.6f, -0.85f, 0.85f, -0.4f, 0.4f,
                               -0.95f, 0.95f, -0.7f, 0.7f, -0.5f, 0.5f, -0.75f, 0.75f,
                               -0.9f, 0.9f, -0.65f, 0.65f, -0.45f, 0.45f, -0.8f, 0.8f};
@@ -1254,7 +1254,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float reso = clampf(v.kRes + d[MD_RESO], 0.0f, 127.0f) / 127.0f;
     bool pole4 = P[L_POLE4] != 0;
     /* the amplifier */
-    float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN;
+    float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN;   /* estimate: linear; UNISON keeps each voice's level */
     /* the pan */
     float pan;
     if (P[L_PAN_MODE] == 0)
@@ -1430,12 +1430,12 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 y = f2(x, g, kd);
             y *= 1.0f / (1.0f + 0.6f * res);   /* estimate: the 2-pole's level, falling as damping rises */
         }
-        float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);
+        float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);   /* estimate: a linear VCA */
         if (cur[SM_BASE] > 0.0f && v.fade < 1.0f)
             amp *= v.fade;
         float out = y * amp * cur[SM_PGM] * 0.9f;
         float p0 = cur[SM_PAN];
-        float gl = minf(1.0f, 1.0f - p0), gr = minf(1.0f, 1.0f + p0);
+        float gl = minf(1.0f, 1.0f - p0), gr = minf(1.0f, 1.0f + p0);   /* estimate: a balance law */
         Lo[s] += out * gl;
         Ro[s] += out * gr;
     }
