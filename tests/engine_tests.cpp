@@ -610,6 +610,18 @@ static void filterFacts()
     for (const auto &r : RANGE)
         CHECK(LAYER[r.param].lo == 0 && LAYER[r.param].hi == r.hi, "%s: %d to %d, not 0 to %d", LAYER[r.param].name,
               LAYER[r.param].lo, LAYER[r.param].hi, r.hi);
+
+    /* the Rev2 basic program on both layers (KnobKraft's init dump); filter ENV AMOUNT 0 is stored as 127 */
+    Program basic;
+    programInit(basic);
+    const struct {
+        int param, value;
+    } BASIC[] = {{L_CUTOFF, 164},   {L_RESO, 0},       {L_POLE4, 1},     {L_KEYAMT, 0},
+                 {L_AUDIOMOD, 0},   {L_FENV_AMT, 127}, {L_FVEL, 0},      {L_VCA_LEVEL, 0},
+                 {L_AENV_AMT, 127}, {L_AVEL, 0},       {L_PGM_VOL, 127}, {L_PAN_SPREAD, 0}};
+    for (const auto &b : BASIC)
+        for (const int16_t *L : basic.layer)
+            CHECK(L[b.param] == b.value, "basic program: %s is %d, not %d", LAYER[b.param].name, L[b.param], b.value);
     const float filterTestHz = noteHz(filterTest(), 60);
 
     /* a CUTOFF step is a semitone ('08 manual p.45): Nuthin'ButFilter's 12 and 36 sing an octave under and over 24 */
