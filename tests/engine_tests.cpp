@@ -1430,6 +1430,39 @@ static std::vector<float> throughFx(std::vector<float> in, int type, float mix, 
     return in;
 }
 
+/* both layers: a short note (release 0) into Delay Mono at mix 127 and P2 0, synced to a quarter */
+static Program quarterEcho()
+{
+    Program p;
+    programInit(p);
+    for (int16_t *L : p.layer) {
+        L[L_AREL] = 0;
+        L[L_FX_ON] = 1;
+        L[L_FX_TYPE] = FX_DELAY_MONO;
+        L[L_FX_MIX] = 127;
+        L[L_FX_P2] = 0;
+        L[L_FX_CLK] = 1;
+        L[L_FX_SYNC] = 6;
+    }
+    return p;
+}
+
+/* a 10 ms note into a settled effect: when the output first passes 0.001 from fromMs on (ms after the note; -1 none) */
+static float echoOnsetMs(Engine &e, int note, float fromMs = 0.0f)
+{
+    std::vector<float> L(48000 * 2), R(48000 * 2);
+    e.render(L.data(), R.data(), 48000);                  /* (the delay time glides from 0.25 s) */
+    e.noteOn(note, 1.0f);
+    e.render(L.data(), R.data(), 480);
+    e.noteOff(note);
+    e.render(L.data() + 480, R.data() + 480, (int)L.size() - 480);
+    const auto at =
+        std::find_if(L.begin() + (long)(fromMs * 48.0f), L.end(), [](float x) { return std::fabs(x) > 0.001f; });
+    if (at == L.end())
+        return -1.0f;
+    return (float)(at - L.begin()) / 48.0f;
+}
+
 static void effectFacts()
 {
     /* thirteen types, stored 1-13 with 0 off, in the manual's order */
@@ -1568,6 +1601,133 @@ static void effectFacts()
     CHECK(throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 0.0f, false, 3, 110.0f) ==
               throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 0.0f, false, 3, 440.0f),
           "fx: Ring Mod with tracking off follows the note");
+    /* DELAY MONO: an impulse on the left alone echoes the same on both sides */
+    {
+        Fx fx;
+        fx.prepare(48000.0f);
+        fx.set(true, FX_DELAY_MONO, 127.0f, 50.0f, 0.0f, false, 3, 120.0f, 0.0f);
+        std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
+        L[0] = 1.0f;
+        fx.process(L.data(), R.data(), 48000);
+        CHECK(L == R && *std::max_element(L.begin(), L.end()) > 0.1f, "fx: Delay Mono's echo of a left impulse");
+    }
+    /* echo times once the time settles: the measured free times (BBD Delay's within its wobble), and the synced note
+     * values at 120 BPM, halved while over a second */
+    {
+        struct Echo {
+            int type, p1, syncTime;   /* (sync time -1: free) */
+            float ms;
+        };
+        const Echo echoes[] = {
+            {FX_DELAY_MONO, 0, -1, 2.87f},  {FX_DELAY_MONO, 128, -1, 730.8f}, {FX_DELAY_MONO, 255, -1, 1453.0f},
+            {FX_DDL_STEREO, 0, -1, 2.87f},  {FX_DDL_STEREO, 128, -1, 366.6f}, {FX_DDL_STEREO, 255, -1, 727.4f},
+            {FX_BBD, 0, -1, 187.6f},        {FX_BBD, 128, -1, 840.3f},        {FX_BBD, 255, -1, 1487.9f},
+            {FX_DELAY_MONO, 0, 0, 125.0f},  {FX_DELAY_MONO, 0, 1, 187.5f},    {FX_DELAY_MONO, 0, 2, 166.7f},
+            {FX_DELAY_MONO, 0, 3, 250.0f},  {FX_DELAY_MONO, 0, 4, 375.0f},    {FX_DELAY_MONO, 0, 5, 333.3f},
+            {FX_DELAY_MONO, 0, 6, 500.0f},  {FX_DELAY_MONO, 0, 7, 750.0f},    {FX_DELAY_MONO, 0, 8, 1000.0f},
+            {FX_DELAY_MONO, 0, 9, 750.0f},  {FX_DELAY_MONO, 0, 10, 1000.0f}};
+        for (const Echo &c : echoes) {
+            std::vector<float> click(48000 * 4, 0.0f);
+            click[96000] = 1.0f;                   /* (after the time glides from 0.25 s) */
+            const std::vector<float> y =
+                throughFx(click, c.type, 127.0f, (float)c.p1, 0.0f, c.syncTime >= 0, c.syncTime);
+            const auto peak = std::max_element(y.begin() + 96000, y.end(),
+                                               [](float a, float b) { return std::fabs(a) < std::fabs(b); });
+            const float ms = (float)(peak - y.begin() - 96000) / 48.0f;
+            CHECK(std::fabs(ms - c.ms) < (c.type == FX_BBD ? 0.005f * c.ms : 1.0f),
+                  "fx %s, P1 %d, sync time %d: an echo at %.1f ms, not %.1f", FXTYPE_NAME[c.type], c.p1, c.syncTime, ms,
+                  c.ms);
+        }
+    }
+    /* BBD DELAY: turning the time down bends the repeats up while it moves (a 1 kHz tone, P1 100 to 50) */
+    {
+        Fx fx;
+        fx.prepare(48000.0f);
+        fx.set(true, FX_BBD, 127.0f, 100.0f, 120.0f, false, 3, 120.0f, 0.0f);
+        std::vector<float> L(48000), R(48000);
+        for (int i = 0; i < 48000; i++)
+            L[(size_t)i] = R[(size_t)i] = 0.1f * (float)std::sin(2.0 * PI * 1000.0 * i / 48000.0);
+        fx.process(L.data(), R.data(), 48000);
+        fx.set(true, FX_BBD, 127.0f, 50.0f, 120.0f, false, 3, 120.0f, 0.0f);
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        fx.process(L.data(), R.data(), 4800);
+        int crossings = 0;
+        for (int i = 1; i < 4800; i++)
+            crossings += (L[(size_t)i - 1] < 0.0f) != (L[(size_t)i] < 0.0f);
+        CHECK(crossings > 220, "fx: BBD Delay's repeats at %d Hz while the time moves down", crossings * 5);
+    }
+    /* the tempo: the layer's BPM with HOST SYNC off, the host's with it on, and a change followed */
+    {
+        Program p = quarterEcho();
+        p.layer[0][L_BPM] = 90;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.host(false, 0.0, 150.0, false);
+        const float own = echoOnsetMs(e, 60);
+        e.host(false, 0.0, 150.0, true);
+        const float host = echoOnsetMs(e, 60);
+        e.host(false, 0.0, 100.0, true);
+        const float changed = echoOnsetMs(e, 60);
+        CHECK(std::fabs(own - 666.7f) < 1.0f && std::fabs(host - 400.0f) < 1.0f && std::fabs(changed - 600.0f) < 1.0f,
+              "fx: a synced quarter at BPM 90, host 150, host 100: %.1f, %.1f, %.1f ms", own, host, changed);
+    }
+    /* in a stack each layer's synced delay follows its own BPM (HOST SYNC off) */
+    {
+        Program p = quarterEcho();
+        p.prog[G_LAYER_MODE] = LM_STACK;
+        p.layer[1][L_BPM] = 60;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.host(false, 0.0, 120.0, false);
+        const float a = echoOnsetMs(e, 60);
+        const float b = echoOnsetMs(e, 60, 750.0f);
+        CHECK(std::fabs(a - 500.0f) < 1.0f && std::fabs(b - 1000.0f) < 1.0f,
+              "fx: in STACK at 120 and 60 BPM, the quarters echo at %.1f and %.1f ms", a, b);
+    }
+    /* Mod Wheel to FX Mix at +127 on a mix-0 Delay Mono: no echo with the wheel down, no dry with it up (a note
+     * carries the wheel to the effect, so a first note sets it) */
+    {
+        Program p = quarterEcho();
+        p.layer[0][L_FX_CLK] = 0;
+        p.layer[0][L_FX_P1] = 50;
+        p.layer[0][L_FX_MIX] = 0;
+        p.layer[0][L_MW_AMT] = 254;
+        p.layer[0][L_MW_DST] = MD_FX_MIX;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        const float down = echoOnsetMs(e, 60, 100.0f);
+        e.modWheel(1.0f);
+        echoOnsetMs(e, 60);
+        const float up = echoOnsetMs(e, 60);
+        CHECK(down < 0.0f && up > 250.0f, "fx: Mod Wheel to FX Mix: sound after 100 ms at %.1f with the wheel down, "
+              "first at %.1f with it up", down, up);
+    }
+    /* single notes, each silent before the next: Note Number to FX Param 1 gives each note its own echo time, the
+     * same as the note alone */
+    {
+        Program p = quarterEcho();
+        int16_t *mod = p.layer[0] + L_MOD1;
+        p.layer[0][L_FX_CLK] = 0;
+        p.layer[0][L_FX_P1] = 0;
+        mod[MOD_SRC] = MS_NOTE;
+        mod[MOD_AMT] = 254;
+        mod[MOD_DST] = MD_FX_P1;
+        Engine e, fresh;
+        e.prepare(48000.0);
+        fresh.prepare(48000.0);
+        e.setProgram(p);
+        fresh.setProgram(p);
+        const float low = echoOnsetMs(e, 36);
+        const float high = echoOnsetMs(e, 96);
+        const float alone = echoOnsetMs(fresh, 96);
+        CHECK(high > low + 100.0f && std::fabs(high - alone) < 1.0f,
+              "fx: Note Number to FX Param 1: notes 36 then 96 echo at %.1f and %.1f ms, 96 alone at %.1f", low, high,
+              alone);
+    }
 }
 
 static void voiceFacts() {}
