@@ -290,7 +290,8 @@ void Engine::layerKey(int l, int note, float vel, bool down)
         }
         ly.anyHeld = wasHeld;                   /* (glide's A modes: legato or not) */
         if (P[L_UNISON]) {
-            unisonUpdate(l, !wasHeld);
+            /* the retrigger modes strike on each key, the others on the first */
+            unisonUpdate(l, !wasHeld || P[L_KEY_MODE] >= KM_LOW_R);
         } else {
             playNote(l, note, note, vel);
         }
@@ -521,7 +522,7 @@ void Engine::voiceKill(Voice &v)
         v.fade = 0.9999f;
 }
 
-void Engine::unisonUpdate(int l, bool newKey)
+void Engine::unisonUpdate(int l, bool strike)
 {
     Layer &ly = L_[l];
     const int16_t *P = ly.P;
@@ -540,9 +541,6 @@ void Engine::unisonUpdate(int l, bool newKey)
     }
     int note = ly.keys[pick];
     float vel = ly.keyVel[pick];
-    /* estimate: the retrigger modes strike at each change of the keys held, a key let go too; the others move the
-     * voices and leave the envelopes running */
-    bool retrig = newKey || km >= KM_LOW_R;
     /* the voices: N stacked (or the chord's notes) */
     int c = cap(l), base = prog.prog[G_LAYER_MODE] == LM_SINGLE ? 0 : l * (nVoices / 2);
     int offs[MAXV], n = 0;
@@ -560,10 +558,11 @@ void Engine::unisonUpdate(int l, bool newKey)
     float det = (float)P[L_UNI_DETUNE] * 3.0f;     /* cents a step */
     bool chord = P[L_UNI_MODE] == UNI_CHORD;
     /* voices already on the unison: move them (legato) or strike again */
+    /* estimate: with no strike (a key let go, or a legato key in the plain modes) the envelopes keep running */
     int k = 0;
     for (int i = base; i < base + c && k < n; i++) {
         Voice &v = V[i];
-        if (v.layer == l && v.key == K_UNI && (v.gate || v.sus) && !retrig) {
+        if (v.layer == l && v.key == K_UNI && (v.gate || v.sus) && !strike) {
             float tgt = (float)(note + offs[k]);
             /* Fixed Time: a new note glides from the pitch now, in the glide time */
             bool retime = tgt != v.t1 && P[L_GLIDE_MODE] >= GM_TIME;

@@ -186,7 +186,7 @@ private:
     void stopNote(int l, int key);
     void startVoice(Voice &v, int l, int key, int note, float vel, float det, bool retrig);
     int findVoice(int l);
-    void unisonUpdate(int l, bool newKey);
+    void unisonUpdate(int l, bool strike);
     void releaseVoice(Voice &v);
     void voiceKill(Voice &v);
     void chunk();

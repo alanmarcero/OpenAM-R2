@@ -1090,10 +1090,11 @@ static void envelopeFacts()
         }
         CHECK(out[0] == out[1], "poly: KEY MODE Low and High Retrigger play two notes differently");
     }
-    /* in UNISON, Last Retrigger restarts the envelopes on a legato key; Last keeps them at the SUSTAIN level */
+    /* in UNISON, Last Retrigger restarts the envelopes on a legato key, and not when a key is let go; Last keeps them
+     * at the SUSTAIN level */
     {
         const int modes[2] = {KM_LAST, KM_LAST_R};
-        float level[2];
+        float level[2], letGo[2];
         for (int m = 0; m < 2; m++) {
             Program p;
             programInit(p);
@@ -1109,9 +1110,15 @@ static void envelopeFacts()
             e.noteOn(64, 1.0f);
             run(e, 14400);
             level[m] = e.voiceLevel(0);
+            run(e, 96000);
+            e.noteOff(64);
+            run(e, 14400);
+            letGo[m] = e.voiceLevel(0);
         }
         CHECK(std::fabs(level[0] - 64.0f / 127.0f) < 0.01f && level[1] > 0.6f,
               "a legato key in UNISON: level %.3f under Last, %.3f under Last Retrigger", level[0], level[1]);
+        CHECK(std::fabs(letGo[0] - 64.0f / 127.0f) < 0.01f && std::fabs(letGo[1] - 64.0f / 127.0f) < 0.01f,
+              "a key let go in UNISON: level %.3f under Last, %.3f under Last Retrigger", letGo[0], letGo[1]);
     }
     /* the gated sequencer's Normal mode strikes the envelopes each step; No Gate only at the key */
     {
