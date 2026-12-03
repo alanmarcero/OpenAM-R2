@@ -15,13 +15,16 @@ namespace
 {
 const juce::Rectangle<float> GLASS(230.3f, 23.2f, 30.9f, 27.7f);   /* the display's screen (face mm) */
 
-/* a right-click (or ctrl-click on the Mac) on a control: the MIDI CC menu for its parameter; the value never changes.
- * true: the click is the menu's. */
-static bool ccMenu(juce::Component &c, const juce::MouseEvent &e, juce::RangedAudioParameter *p)
+/* a right-click (or ctrl-click on the Mac) on a control: the MIDI CC menu for the parameter that param gives (if
+ * any); the value never changes. true: the click is the menu's. */
+static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
+                   const std::function<juce::RangedAudioParameter *()> &param)
 {
     if (!e.mods.isPopupMenu())
         return false;
-    if (p != nullptr)
+    if (!param)
+        return true;
+    if (auto *p = param())
         if (auto *panel = c.findParentComponentOfClass<Panel>())
             panel->proc.midiCc.showMenu(p->paramID, c);
     return true;
@@ -128,7 +131,7 @@ public:
     {
         menuClick = e.mods.isPopupMenu();
         if (menuClick) {
-            ccMenu(*this, e, endless ? nullptr : target());
+            ccMenu(*this, e, target);
             return;
         }
         startY = e.position.y;
@@ -267,7 +270,7 @@ public:
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the host's menu) */
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (ccMenu(*this, e, param ? param() : nullptr))
+        if (ccMenu(*this, e, param))
             return;
         down = true;
         repaint();
@@ -338,7 +341,7 @@ public:
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the host's menu) */
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (ccMenu(*this, e, param ? param() : nullptr))
+        if (ccMenu(*this, e, param))
             return;
         if (!pick)
             return;
@@ -388,7 +391,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (!ccMenu(*this, e, param ? param() : nullptr))
+        if (!ccMenu(*this, e, param))
             panel.valueMenu(entry(), getScreenBounds());
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
@@ -533,7 +536,8 @@ public:
         const float w = glass.getWidth() / (float)PSEQ_STEPS, h = glass.getHeight() / (float)span;
         const float bar = juce::jmax(h - 0.3f, 0.8f);   /* (a note at least 0.8 mm tall, however wide the span) */
         const bool rec = proc.recording[l].load();
-        const int now = rec ? proc.recStepNow[l].load() : proc.seqStepNow[l].load();
+        const auto &steps = rec ? proc.recStepNow : proc.seqStepNow;
+        const int now = steps[l].load();
         if (now >= 0) {
             g.setColour(col::oled.withAlpha(0.16f));
             g.fillRect(juce::Rectangle<float>(glass.getX() + w * (float)(now % PSEQ_STEPS), glass.getY(), w,
@@ -1674,54 +1678,55 @@ void Panel::buildEdit()
         const auto &f = EDIT_FRAMES[frame];
         building = 1 << f.view;
         const Pt c(f.colX(col), CELL_Y[row]);
-        std::function<juce::RangedAudioParameter *()> target;
-        std::function<Entry()> entry;
-        std::function<void()> touched;
-        int n = 101;
-        bool bipolar = false, list = false;
-        if (p < NLAYER) {
-            target = [this, p] { return proc.lp(layer(), p); };
-            entry = [this, p] { return layerEntry(layer(), p); };
-            touched = [this, p] { touch(layer(), p); };
-            n = LAYER[p].hi - LAYER[p].lo + 1;
-            bipolar = LAYER[p].kind == K_SIGNED;
-            list = (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE;
-        } else {
-            const char *id = GLOBAL_IDS[p - NLAYER];
-            auto *q = proc.apvts.getParameter(id);
-            target = [q] { return q; };
-            entry = [this, id] { return globalEntry(id, ""); };
-            touched = [this, q] { touchGlobal(q); };
-            const auto e = entry();
-            n = e.hi + 1;
-            bipolar = q->getNormalisableRange().start < 0.0f;
-        }
-        if (n == 2) {
+        /* its parameter: a layer's, or (p from NLAYER) one of GLOBAL_IDS */
+        struct Param
+        {
+            std::function<juce::RangedAudioParameter *()> target;
+            std::function<Entry()> entry;
+            std::function<void()> touched;
+            int n;
+            bool bipolar, list;
+        };
+        const Param pm = [this, p]() -> Param {
+            if (p >= NLAYER) {
+                const char *id = GLOBAL_IDS[p - NLAYER];
+                auto *q = proc.apvts.getParameter(id);
+                return {[q] { return q; }, [this, id] { return globalEntry(id, ""); }, [this, q] { touchGlobal(q); },
+                        globalEntry(id, "").hi + 1, q->getNormalisableRange().start < 0.0f, false};
+            }
+            const int n = LAYER[p].hi - LAYER[p].lo + 1;
+            return {[this, p] { return proc.lp(layer(), p); }, [this, p] { return layerEntry(layer(), p); },
+                    [this, p] { touch(layer(), p); }, n, LAYER[p].kind == K_SIGNED,
+                    (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE};
+        }();
+        if (pm.n == 2) {
             auto *b = add<Btn>(
                 c, false,
-                [entry, touched] {
+                [entry = pm.entry, touched = pm.touched] {
                     const auto e = entry();
                     e.set(e.get() == e.lo ? e.hi : e.lo);
                     touched();
                 },
-                [entry] {
+                [entry = pm.entry] {
                     const auto e = entry();
                     return e.get() != e.lo;
                 });
             b->label = label;
             b->labelAt.y = CELL_LABEL;
-            b->param = target;
-        } else {
-            auto *k = add<Knob>(c, target, [touched](juce::RangedAudioParameter *) { touched(); }, CELL_KNOB);
-            k->label = label;
-            k->labelDrop = CELL_LABEL;
-            if (!list)
-                k->scale = bipolar ? Scale::bipolar : Scale::plain;
-            if (p == L_OSC_MIX)
-                k->scale = Scale::oscMix;
-            k->ticks = juce::jmin(n, 11);
+            b->param = pm.target;
+            add<Readout>(*this, c, pm.entry)->param = pm.target;
+            return;
         }
-        add<Readout>(*this, c, entry)->param = target;
+        auto *k = add<Knob>(c, pm.target, [touched = pm.touched](juce::RangedAudioParameter *) { touched(); },
+                            CELL_KNOB);
+        k->label = label;
+        k->labelDrop = CELL_LABEL;
+        if (!pm.list)
+            k->scale = pm.bipolar ? Scale::bipolar : Scale::plain;
+        if (p == L_OSC_MIX)
+            k->scale = Scale::oscMix;
+        k->ticks = juce::jmin(pm.n, 11);
+        add<Readout>(*this, c, pm.entry)->param = pm.target;
     };
     for (const auto &c : CELLS)
         cell(c.p, c.frame, c.col, c.row, c.label);
@@ -2010,7 +2015,9 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
     setLookAndFeel(&panel.getLookAndFeel());   /* (the resize corner's grooves) */
     setResizeLimits((int)(W * 0.4), (int)(H * 0.4), (int)(W * juce::jmax(0.5, fit)), (int)(H * juce::jmax(0.5, fit)));
     getConstrainer()->setFixedAspectRatio(W / H);
-    double s = keptSet ? keptScale : winsize::last("OpenAM-R2", 0.75);
+    double s = keptScale;
+    if (!keptSet)
+        s = winsize::last("OpenAM-R2", 0.75);
     s = juce::jlimit(0.4, fit, s);
     sized = true;
     setSize((int)std::lround(W * s), (int)std::lround(H * s));
