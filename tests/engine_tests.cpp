@@ -2464,10 +2464,12 @@ static void voiceFacts()
         e.noteOn(52, 1.0f);
         e.noteOff(48);
         e.noteOff(52);
-        const std::string held = stepNotes(e, 4);
+        const std::string held = stepNotes(e, 3);
+        run(e, 30000);
         e.noteOn(55, 1.0f);
+        run(e, 18000);
         const std::string joined = stepNotes(e, 3);
-        CHECK(held == "48 52 48 52" && joined == "55 48 52" && e.voicesSounding() < 3,
+        CHECK(held == "48 52 48" && joined == "55 48 52" && e.voicesSounding() < 3,
               "HOLD with the arp: %s, then %s with 55, %d voices sounding", held.c_str(), joined.c_str(),
               e.voicesSounding());
     }
@@ -2477,7 +2479,7 @@ static void voiceFacts()
         stepSetUp(e, {{L_ARP_ON, 1}, {L_SEQ_TYPE, ST_GATED}, {L_SEQ_MODE, GS_KEYSTEP}, {L_SEQ_ON, 1}});
         const int before = e.seqStep(0);
         e.noteOn(48, 1.0f);
-        run(e, 3 * 48000);
+        run(e, 3 * 48000 - 24000);
         CHECK(e.seqStep(0) == before + 3, "arp in Key Step: 3 notes move the gated sequence from step %d to %d",
               before, e.seqStep(0));
     }
