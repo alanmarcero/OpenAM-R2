@@ -962,6 +962,8 @@ void Engine::arpStep(int l)
         note -= 12 * ((note - 116) / 12 + 1);
     ly.arpPlaying = note;
     ly.anyHeld = false;
+    if (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED && P[L_SEQ_MODE] == GS_KEYSTEP)
+        gatedStep(l, true);                      /* (key step: an arp note is a key) */
     playNote(l, K_ARP, note, ov[k]);
 }
 

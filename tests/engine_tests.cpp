@@ -2472,6 +2472,19 @@ static void voiceFacts()
               "HOLD with the arp: %s, then %s with 55, %d voices sounding", held.c_str(), joined.c_str(),
               e.voicesSounding());
     }
+    /* the arp in Key Step (OS log 1.1.5.9.7): each arp note steps the gated sequence */
+    {
+        Engine e;
+        arpSetUp(e, AM_UP, 0);
+        e.setParam(0, L_SEQ_TYPE, ST_GATED);
+        e.setParam(0, L_SEQ_MODE, GS_KEYSTEP);
+        e.setParam(0, L_SEQ_ON, 1);
+        const int before = e.seqStep(0);
+        e.noteOn(48, 1.0f);
+        run(e, 3 * 48000);
+        CHECK(e.seqStep(0) == before + 3, "arp in Key Step: 3 notes move the gated sequence from step %d to %d",
+              before, e.seqStep(0));
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
