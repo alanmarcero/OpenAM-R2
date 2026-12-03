@@ -6,6 +6,10 @@ in an '08 mode, and it reads the '08's and the Rev2's SysEx program dumps.
 Unofficial: not made, endorsed or supported by Sequential. Built on
 [REEVES](https://github.com/swtdr34mz-afk/REEVES) by swtdr34mz (its engine, Rev2 SysEx reader and build pipeline).
 
+![OpenAM-R2 editor](docs/screenshots/preview.png)
+
+[The lit FRONT page, the EDIT page's three views, and how to make the pictures.](docs/SCREENSHOTS.md)
+
 ## Features
 
 - Two layers, A and B, played one at a time, stacked (STACK A+B) or split at a key (SPLIT A|B). Each layer has two
@@ -85,7 +89,7 @@ JUCE 8.0.9 comes from GitHub (or `-DOPENAMR2_JUCE_DIR=/path/to/JUCE`).
   Each also takes the '08 and Rev2 factory banks from Sequential's support pages as two more arguments, and skips
   their checks without them. They are not in the repository.
 - The host checks and the panel as a picture: `-DOPENAMR2_SNAPSHOT=ON`, then
-  `build/OpenAMR2Shot_artefacts/Release/OpenAMR2Shot panel.png 1`.
+  `build/OpenAMR2Shot_artefacts/Release/OpenAMR2Shot panel.png 1` (`docs/SCREENSHOTS.md` has the other views).
 
 ## Licence
 
