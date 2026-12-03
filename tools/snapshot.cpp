@@ -112,7 +112,7 @@ static void checkControls(ReevesProcessor &proc, ReevesPanel &panel, const std::
 {
     const auto nParams = (size_t)proc.getParameters().size();
     std::vector<bool> reached(nParams);
-    /* a press on c: whether it changed anything; reach: the parameters it changed count as reached */
+    /* press c; true if the press moves the state. With reach, each parameter it moves counts as reached. */
     auto drive = [&](juce::Component &c, bool drag, bool reach) {
         const auto before = state(proc, panel);
         press(c, drag, [&] { return state(proc, panel) != before; });

@@ -611,7 +611,8 @@ public:
             int playing = proc.seqStepNow[l].load();
             for (int i = 0; i < 16; i++) {
                 int v = s.gated[t][i];
-                auto b = Rectangle<float>(bars.getX() + bw * (float)i + 0.15f, bars.getY(), bw - 0.3f, bars.getHeight());
+                auto b =
+                    Rectangle<float>(bars.getX() + bw * (float)i + 0.15f, bars.getY(), bw - 0.3f, bars.getHeight());
                 if (v >= GSEQ_RESET) {
                     line(g, "R", Face::oled, small, {b.getCentreX(), b.getBottom() - small}, 0, col::oledDim);
                     continue;

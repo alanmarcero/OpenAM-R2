@@ -148,10 +148,12 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size)
 {
     using namespace juce;
     const float reach = (R_SKIRT + 4.2f) * size;   /* (the shadow's reach) */
-    if (!g.getClipBounds().toFloat().expanded(1.0f).intersects(Rectangle<float>(2.0f * reach, 2.0f * reach).withCentre(c)))
+    const auto box = Rectangle<float>(2.0f * reach, 2.0f * reach).withCentre(c);
+    if (!g.getClipBounds().toFloat().expanded(1.0f).intersects(box))
         return;
     const float dpm = g.getInternalContext().getPhysicalPixelScaleFactor();
-    const int x0 = (int)std::floor((c.x - reach - rvui::X0) * dpm), y0 = (int)std::floor((c.y - reach - rvui::Y0) * dpm);
+    const int x0 = (int)std::floor((c.x - reach - rvui::X0) * dpm);
+    const int y0 = (int)std::floor((c.y - reach - rvui::Y0) * dpm);
     const int w = (int)std::ceil((c.x + reach - rvui::X0) * dpm) - x0;
     const int h = (int)std::ceil((c.y + reach - rvui::Y0) * dpm) - y0;
     const int n = dpm >= 5.0f ? 2 : 3;
@@ -186,7 +188,8 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size)
         });
     }
     g.setOpacity(1.0f);
-    const auto at = AffineTransform::scale(1.0f / dpm).translated((float)x0 / dpm + rvui::X0, (float)y0 / dpm + rvui::Y0);
+    const auto at =
+        AffineTransform::scale(1.0f / dpm).translated((float)x0 / dpm + rvui::X0, (float)y0 / dpm + rvui::Y0);
     g.drawImageTransformed(img, at);
 }
 

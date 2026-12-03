@@ -20,9 +20,12 @@ static Store &get()
     {
         store = new Store();
         store->t[0] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaBold_ttf, BinaryData::SairaBold_ttfSize);
-        store->t[1] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaSemiCondensedBold_ttf, BinaryData::SairaSemiCondensedBold_ttfSize);
-        store->t[2] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaSemiCondensedMedium_ttf, BinaryData::SairaSemiCondensedMedium_ttfSize);
-        store->t[3] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaExpandedExtraBold_ttf, BinaryData::SairaExpandedExtraBold_ttfSize);
+        store->t[1] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaSemiCondensedBold_ttf,
+                                                              BinaryData::SairaSemiCondensedBold_ttfSize);
+        store->t[2] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaSemiCondensedMedium_ttf,
+                                                              BinaryData::SairaSemiCondensedMedium_ttfSize);
+        store->t[3] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaExpandedExtraBold_ttf,
+                                                              BinaryData::SairaExpandedExtraBold_ttfSize);
         for (int i = 0; i < 4; i++) {
             juce::GlyphArrangement ga;
             ga.addLineOfText(juce::Font(juce::FontOptions(store->t[i]).withHeight(100.0f)), "H", 0.0f, 0.0f);
@@ -94,7 +97,8 @@ juce::Rectangle<float> snapped(juce::Graphics &g, juce::Rectangle<float> r)
 {
     const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
     const float x0 = std::round((r.getX() - X0) * sc), x1 = juce::jmax(x0 + 1.0f, std::round((r.getRight() - X0) * sc));
-    const float y0 = std::round((r.getY() - Y0) * sc), y1 = juce::jmax(y0 + 1.0f, std::round((r.getBottom() - Y0) * sc));
+    const float y0 = std::round((r.getY() - Y0) * sc);
+    const float y1 = juce::jmax(y0 + 1.0f, std::round((r.getBottom() - Y0) * sc));
     return {x0 / sc + X0, y0 / sc + Y0, (x1 - x0) / sc, (y1 - y0) / sc};
 }
 
@@ -104,9 +108,9 @@ namespace
 struct Style
 {
     Face face;
-    float cap, track;                    /* (cap height in mm; tracking as JUCE's extra kerning, of the font's height) */
+    float cap, track;                    /* (cap height in mm; tracking: JUCE's extra kerning, of the height) */
 };
-/* title, label, mixed, numeral, jack, led, small, wordmark (plan.md's type table: none under 7 px in the 0.75 window) */
+/* title, label, mixed, numeral, jack, led, small, wordmark: none under 7 px in the 0.75 window */
 const Style STYLE[] = {{Face::bold, 3.0f, -0.035f},        {Face::bold, 2.65f, -0.026f},
                        {Face::bold, 2.65f, -0.019f},       {Face::bold, 2.65f, 0.0f},
                        {Face::bold, 2.62f, -0.032f},       {Face::condensed, 2.62f, -0.015f},
@@ -144,7 +148,10 @@ struct Pen
         : sc(g.getInternalContext().getPhysicalPixelScaleFactor()), k(juce::jmax(1.0f, std::round(w * sc)))
     {
     }
-    float at(float v, float origin) const { return (std::round((v - origin) * sc - k * 0.5f) + k * 0.5f) / sc + origin; }
+    float at(float v, float origin) const
+    {
+        return (std::round((v - origin) * sc - k * 0.5f) + k * 0.5f) / sc + origin;
+    }
     const float sc, k;
 };
 } // namespace
@@ -169,7 +176,8 @@ void drawBox(juce::Graphics &g, juce::Rectangle<float> r, float rad, float w, ju
     const Pen pen(g, w);
     const float x0 = pen.at(r.getX(), X0), x1 = pen.at(r.getRight(), X0);
     const float y0 = pen.at(r.getY(), Y0), y1 = pen.at(r.getBottom(), Y0);
-    const float pi = juce::MathConstants<float>::pi, mid = r.getCentreX();   /* (with no gap, the line starts and ends at mid) */
+    /* (with no gap, the line starts and ends at mid) */
+    const float pi = juce::MathConstants<float>::pi, mid = r.getCentreX();
     juce::Path p;
     p.startNewSubPath(gap.isEmpty() ? mid : gap.getEnd(), y0);
     p.addCentredArc(x1 - rad, y0 + rad, rad, rad, 0.0f, 0.0f, 0.5f * pi);
@@ -183,7 +191,8 @@ void drawBox(juce::Graphics &g, juce::Rectangle<float> r, float rad, float w, ju
 
 juce::Range<float> titleGap(juce::Rectangle<float> r, const juce::String &title)
 {
-    const float half = printPath(title, Role::title).getBounds().getWidth() * 0.5f + 1.0f;   /* (1 mm of face each side) */
+    /* (1 mm of face each side) */
+    const float half = printPath(title, Role::title).getBounds().getWidth() * 0.5f + 1.0f;
     return {r.getCentreX() - half, r.getCentreX() + half};
 }
 
@@ -252,7 +261,8 @@ void drawButton(juce::Graphics &g, juce::Point<float> c, bool wide)
 {
     using namespace juce;
     const auto bezel = snapped(g, buttonBezel(c, wide)), cap = snapped(g, (wide ? CAP_WIDE : CAP_SQUARE).withCentre(c));
-    /* the bezel stands a little proud of the face: a soft shadow down and right, its top left edge catching the light */
+    /* the bezel stands a little proud of the face: a soft shadow down and right, its top left edge catching the
+     * light */
     for (int i = 3; i >= 1; i--) {
         g.setColour(Colours::black.withAlpha(0.14f));
         g.fillRoundedRectangle(bezel.translated(0.25f, 0.35f).expanded(0.15f * (float)i), 1.5f + 0.15f * (float)i);
@@ -265,8 +275,8 @@ void drawButton(juce::Graphics &g, juce::Point<float> c, bool wide)
                                      Colours::white.withAlpha(0.0f), bezel.getCentreX(), bezel.getBottom(), false));
     g.strokePath(edge, PathStrokeType(0.3f));
     /* the grey rubber cap, a little lighter at the top */
-    g.setGradientFill(
-        ColourGradient(col::cap.brighter(0.12f), 0.0f, cap.getY(), col::cap.darker(0.25f), 0.0f, cap.getBottom(), false));
+    g.setGradientFill(ColourGradient(col::cap.brighter(0.12f), 0.0f, cap.getY(), col::cap.darker(0.25f), 0.0f,
+                                     cap.getBottom(), false));
     g.fillRoundedRectangle(cap, 0.8f);
     drawDimples(g, cap, Colours::black);
     g.setColour(Colours::white.withAlpha(0.14f));
@@ -283,8 +293,8 @@ void drawButtonState(juce::Graphics &g, juce::Point<float> c, bool wide, bool li
             g.setColour(col::litBody.withAlpha(0.05f));
             g.fillRoundedRectangle(bezel.expanded(0.25f * (float)i), 1.5f + 0.25f * (float)i);
         }
-        ColourGradient glow(col::litCore, cap.getCentreX(), cap.getCentreY(), col::litBody, cap.getRight(), cap.getCentreY(),
-                            true);
+        ColourGradient glow(col::litCore, cap.getCentreX(), cap.getCentreY(), col::litBody, cap.getRight(),
+                            cap.getCentreY(), true);
         glow.addColour(0.45, col::litBody.brighter(0.25f));
         g.setGradientFill(glow);
         g.fillRoundedRectangle(cap, 0.8f);
@@ -305,14 +315,14 @@ void drawLed(juce::Graphics &g, juce::Point<float> c, float level)
         /* flush, in a thin black rim: a dark red lens, a hair lighter at its top edge */
         g.setColour(col::gap);
         g.fillRoundedRectangle(lens.expanded(0.3f), 0.35f);
-        g.setGradientFill(ColourGradient(col::ledOff.brighter(0.15f), 0.0f, lens.getY(), col::ledOff.darker(0.35f), 0.0f,
-                                         lens.getBottom(), false));
+        g.setGradientFill(ColourGradient(col::ledOff.brighter(0.15f), 0.0f, lens.getY(), col::ledOff.darker(0.35f),
+                                         0.0f, lens.getBottom(), false));
         g.fillRoundedRectangle(lens, 0.2f);
         return;
     }
     level = jmin(1.0f, level);
-    g.setGradientFill(
-        ColourGradient(col::ledHalo.withAlpha(0.5f * level), c.x, c.y, col::ledHalo.withAlpha(0.0f), c.x + 3.6f, c.y, true));
+    g.setGradientFill(ColourGradient(col::ledHalo.withAlpha(0.5f * level), c.x, c.y, col::ledHalo.withAlpha(0.0f),
+                                     c.x + 3.6f, c.y, true));
     g.fillEllipse(Rectangle<float>(7.2f, 6.4f).withCentre(c));
     ColourGradient body(col::ledCore, c.x, c.y, col::ledBody, lens.getRight(), c.y, true);
     body.addColour(0.35, col::ledBody.brighter(0.3f));
@@ -348,7 +358,8 @@ static void drawCheek(juce::Graphics &g, juce::Rectangle<float> r, bool left, in
             p.lineTo(x0 + amp * std::sin(y * f + ph) + 0.15f * std::sin(y * f * 3.7f + ph * 2.0f), y);
         const bool dark = rnd.nextFloat() < 0.65f;
         const float alpha = rnd.nextFloat();
-        g.setColour(Colour(dark ? 0xff3a1e10 : 0xffc08a64).withAlpha(dark ? 0.12f + 0.25f * alpha : 0.06f + 0.12f * alpha));
+        const float a = dark ? 0.12f + 0.25f * alpha : 0.06f + 0.12f * alpha;
+        g.setColour(Colour(dark ? 0xff3a1e10 : 0xffc08a64).withAlpha(a));
         g.strokePath(p, PathStrokeType(0.08f + rnd.nextFloat() * 0.35f));
     }
     for (int i = 0; i < 420; i++) {
@@ -356,8 +367,8 @@ static void drawCheek(juce::Graphics &g, juce::Rectangle<float> r, bool left, in
         const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getY() + rnd.nextFloat() * r.getHeight();
         g.fillRect(x, y, 0.07f, 0.3f + rnd.nextFloat() * 1.2f);
     }
-    g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.07f), 0.0f, r.getY(), Colours::white.withAlpha(0.0f), 0.0f,
-                                     r.getY() + r.getHeight() * 0.6f, false));
+    g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.07f), 0.0f, r.getY(), Colours::white.withAlpha(0.0f),
+                                     0.0f, r.getY() + r.getHeight() * 0.6f, false));
     g.fillRect(r);
     g.setColour(Colours::white.withAlpha(0.2f));
     g.fillRect(Rectangle<float>(left ? inner - 0.45f : inner, r.getY(), 0.45f, r.getHeight()));
@@ -376,7 +387,7 @@ void drawFace(juce::Graphics &g)
     const Rectangle<float> face(0.0f, 0.0f, FACE_W, FACE_H);
     g.setColour(col::face);
     g.fillRoundedRectangle(face, 1.0f);
-    /* the grain: fixed noise, one value a screen pixel (about 3 % of the face's brightness) */
+    /* the grain: the same noise on every paint, one value a screen pixel (about 3 % of the face's brightness) */
     auto &s = get();
     if (s.grain.isNull()) {
         s.grain = Image(Image::ARGB, 256, 256, true);

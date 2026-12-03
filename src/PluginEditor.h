@@ -109,7 +109,8 @@ private:
     ReevesProcessor &proc;
     juce::SharedResourcePointer<rvui::UiResources> resources;   // (before the panel: freed after it)
     ReevesPanel panel;
-    szoom::Driver zoom{*this, panel, (float)ReevesPanel::W, (float)ReevesPanel::H, rvui::col::ink, rvui::col::ink, &panel.sharp};
+    szoom::Driver zoom{*this, panel, (float)ReevesPanel::W, (float)ReevesPanel::H, rvui::col::ink, rvui::col::ink,
+                       &panel.sharp};
     /* tooltips (the control under the mouse: its name and a line on what it does; SwtdHelp.h) */
     swtd::Tips tips { this, "openamr2", kTips };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ReevesEditor)

@@ -24,7 +24,8 @@ struct TipText { const char *key, *text; };   /* key: a printed label in capital
 struct HelpSettings {
     static juce::PropertiesFile &file()
     {
-        static juce::PropertiesFile f(winsize::file("OpenAM-R2").getSiblingFile("help.settings"), juce::PropertiesFile::Options());
+        static juce::PropertiesFile f(winsize::file("OpenAM-R2").getSiblingFile("help.settings"),
+                                      juce::PropertiesFile::Options());
         return f;
     }
     static bool tips() { return file().getBoolValue("tooltips", true); }
