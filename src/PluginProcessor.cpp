@@ -66,16 +66,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayou
     layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"quality", 1}, "Quality",
                                                             juce::StringArray{"ECO (2x)", "HIGH (4x)"}, 1));
     layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"transpose", 1}, "Transpose", -2, 2, 0));
-    /* LOW SPLIT (on the MIDI notes, LowSplit.h) */
-    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"lsplit", 1}, "Low Split",
-                                                            juce::StringArray{"Off", "-1 Oct", "-2 Oct", "-3 Oct"}, 0));
-    layout.add(std::make_unique<juce::AudioParameterInt>(
-        juce::ParameterID{"lsplit_point", 1}, "Low Split Point", 24, 96, 60,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
-            static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-            return juce::String(N[v % 12]) + juce::String(v / 12 - 2);   /* (as Cubase names them: note 60 is C3) */
-        })));
-    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"low_hold", 1}, "Low Hold", false));
     layout.add(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"volume", 1}, "Master Volume", juce::NormalisableRange<float>(0.0f, 1.0f), VOLUME_DEFAULT,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
@@ -93,6 +83,7 @@ ReevesProcessor::ReevesProcessor()
             lparam[l][p] = apvts.getParameter(layerId(l, p));
     for (int p = 0; p < NPROGRAM; p++)
         pparam[p] = apvts.getParameter(PROGRAM[p].id);
+    keyNote.fill(-1);
     loadUserPrograms();
     live = factory()[0];
     applyProgram(factory()[0], true);
@@ -376,7 +367,7 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int)
 {
     uiMidi.reset(sampleRate);
     engine.prepare(sampleRate);
-    lowSplit.forget(true);
+    keysUp();
     Program cur = currentProgram();             /* (it takes the lock itself: not inside it) */
     {
         juce::SpinLock::ScopedLockType lock(progLock);
@@ -387,13 +378,20 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int)
     sentVoices = -1;
 }
 
+void ReevesProcessor::keysUp() { keyNote.fill(-1); }
+
 void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
 {
-    if (m.isNoteOn())
-        lowSplit.noteDown(engine, m.getNoteNumber(), m.getFloatVelocity(), transpose);
-    else if (m.isNoteOff())
-        lowSplit.noteUp(engine, m.getNoteNumber());
-    else if (m.isPitchWheel())
+    if (m.isNoteOn() || m.isNoteOff()) {
+        int &played = keyNote[(size_t)m.getNoteNumber()];
+        if (played >= 0)
+            engine.noteOff(played);
+        played = m.getNoteNumber() + 12 * transpose;
+        if (m.isNoteOff() || played < 0 || played > 127)
+            played = -1;
+        else
+            engine.noteOn(played, m.getFloatVelocity());
+    } else if (m.isPitchWheel())
         engine.bend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
     else if (m.isChannelPressure())
         engine.pressure((float)m.getChannelPressureValue() / 127.0f);
@@ -411,11 +409,11 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         case 11: engine.expression(v); break;
         case 120:
             engine.panic();
-            lowSplit.forget(true);
+            keysUp();
             break;
         case 123:
             engine.allOff();
-            lowSplit.forget(false);
+            keysUp();
             break;
         case 121:
             engine.bend(0.0f);
@@ -427,7 +425,7 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         }
     } else if (m.isAllNotesOff() || m.isAllSoundOff()) {
         engine.allOff();
-        lowSplit.forget(false);
+        keysUp();
     }
 }
 
@@ -476,9 +474,6 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         sentVoices = voices;
     }
     transpose = (int)std::lround(apvts.getRawParameterValue("transpose")->load());
-    lowSplit.set(engine, (int)std::lround(apvts.getRawParameterValue("lsplit")->load()),
-                 (int)std::lround(apvts.getRawParameterValue("lsplit_point")->load()),
-                 apvts.getRawParameterValue("low_hold")->load() > 0.5f);
     engine.setQuality(apvts.getRawParameterValue("quality")->load() > 0.5f ? 1 : 0);
     engine.setVolume(apvts.getRawParameterValue("volume")->load());
 
@@ -498,7 +493,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
             case C_GSTEP: engine.setGatedStep(c.layer, c.a, c.b, c.v); break;
             case C_PANIC:
                 engine.panic();
-                lowSplit.forget(true);
+                keysUp();
                 break;
             default: break;
             }

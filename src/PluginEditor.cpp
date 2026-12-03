@@ -1267,23 +1267,6 @@ void Panel::build()
     /* ARP */
     button(476, 222, [this] { openPage(page == P_ARP ? P_HOME : P_ARP); }, [this] { return page == P_ARP; });
     button(476, 288, toggle(L_ARP_ON), isOn(L_ARP_ON))->param = P(L_ARP_ON);
-    /* LOW SPLIT (the plugin's own, on the MIDI notes: below POINT the left hand SPLIT octaves down; LOW HOLD) */
-    {
-        auto *k = add<Knob>([glob] { return glob("lsplit"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
-        place(k, 561, 243, KD, KD);
-        auto *sl = leds(596, 228, 4, LS, [this](int i) { return (int)std::lround(proc.apvts.getRawParameterValue("lsplit")->load()) == i ? 1.0f : 0.0f; },
-             [this, glob](int i) {
-                 auto *q = glob("lsplit");
-                 q->beginChangeGesture();
-                 q->setValueNotifyingHost(q->convertTo0to1((float)i));
-                 q->endChangeGesture();
-                 touchGlobal(q);
-             });
-        sl->param = [glob] { return glob("lsplit"); };
-        auto *pt = add<Knob>([glob] { return glob("lsplit_point"); }, [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
-        place(pt, 666, 243, KD, KD);
-        gbutton(613, 303, "low_hold", [this] { return proc.apvts.getRawParameterValue("low_hold")->load() > 0.5f; });
-    }
     /* EFFECT */
     button(747, 222, toggle(L_FX_ON), isOn(L_FX_ON))->param = P(L_FX_ON);
     button(747, 288, toggle(L_FX_CLK), isOn(L_FX_CLK))->param = P(L_FX_CLK);
@@ -1373,7 +1356,6 @@ struct Sec {
 const Sec SECTIONS[] = {{55, 187, 293, 331, "LOW FREQUENCY OSCILLATORS"},
                  {305, 187, 435, 331, "CLOCK"},
                  {447, 187, 505, 331, "ARP"},
-                 {517, 187, 710, 331, "LOW SPLIT"},
                  {722, 187, 908, 331, "EFFECT"},
                  {920, 187, 1195, 331, "AUXILIARY ENVELOPE"},
                  {55, 341, 476, 483, "OSCILLATORS"},
@@ -1535,15 +1517,6 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
     underB(370, 288, "TAP TEMPO");
     underB(476, 222, "MODE");
     underB(476, 288, "ON/OFF");
-    /* LOW SPLIT */
-    {
-        under(561, 243, "SPLIT");
-        const char *names[4] = {"Off", "-1 Oct", "-2 Oct", "-3 Oct"};
-        for (int i = 0; i < 4; i++)
-            small(Rectangle<float>(X(596) + 9.0f, Y(228) - LS * 0.5f + LS * (float)i, 70.0f, LS), names[i]);
-        under(666, 243, "POINT");
-        underB(613, 303, "LOW HOLD");
-    }
     underB(747, 222, "ON/OFF");
     underB(747, 288, "CLK SYNC");
     under(815, 225, "SELECT");

@@ -10,7 +10,6 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
 #include "Engine.h"
-#include "LowSplit.h"
 
 /* the '08 bank in presets/ */
 constexpr int NFACTORY = 128;
@@ -120,7 +119,7 @@ private:
     bool started = false;
     int program = 0;
     int transpose = 0;
-    rv::LowSplit lowSplit;                      /* LOW SPLIT on the MIDI notes */
+    std::array<int, 128> keyNote;               /* each key's note after TRANSPOSE (-1: none) */
     std::atomic<bool> panicPending{false};
 
     /* a whole program for the engine (a program change, a project opened): taken at the next block */
@@ -136,6 +135,7 @@ private:
     std::array<Command, 256> cmds;
 
     void handleMidi(const juce::MidiMessage &m);
+    void keysUp();
     void applyProgram(const rv::Program &p, bool toHost);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static void programToXml(const rv::Program &p, juce::XmlElement &x);
