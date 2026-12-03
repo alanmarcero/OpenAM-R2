@@ -1987,6 +1987,17 @@ static void effectFacts()
             worst = std::max({worst, std::fabs(unison[i] - want1[i]), std::fabs(octave[i] - want2[i])});
         CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off the lowest key's pitch (by up to %.6f)", worst);
     }
+    /* RING MOD at P1 0 is a tremolo, fixed and tracking middle C: a steady input crosses zero 14 to 18 times in 2 s
+     * (a carrier near 4 Hz) */
+    for (float p2 : {0.0f, 127.0f}) {
+        const std::vector<float> y =
+            throughFx(std::vector<float>(96000, 1.0f), FX_RINGMOD, 127.0f, 0.0f, p2, false, 3, hzOf(60.0f));
+        int crossings = 0;
+        for (size_t i = 1; i < y.size(); i++)
+            crossings += (y[i - 1] < 0.0f) != (y[i] < 0.0f);
+        CHECK(crossings >= 14 && crossings <= 18, "fx: Ring Mod at P1 0 and P2 %.0f crosses zero %d times in 2 s", p2,
+              crossings);
+    }
     /* DISTORTION stays near clean at P1 150 and drives hard at 230: how far a 0.25 sine's output strays from 100 times
      * a 0.0025 sine's, against its peak */
     {

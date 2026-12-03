@@ -360,11 +360,13 @@ private:
             break;
         }
         case FX_RINGMOD: {
+            /* estimate: P1 0 is a tremolo (jurfin): fixed, 4 Hz to 5.12 kHz; tracking, the lowest note times 1/64 at
+             * P1 0, 1:1 at 128, then an octave each 32 */
             float f;
-            if (sP2 >= 0.5f && trackHz > 0.0f)    /* P2 1 and up tracks (Edisyn); estimate: a ratio to the lowest note */
-                f = trackHz * std::exp2((sP1 - 128.0f) / 32.0f);   /* estimate: 1:1 at 128, an octave each 32 */
+            if (sP2 >= 0.5f && trackHz > 0.0f)   /* P2 1 and up tracks (Edisyn) */
+                f = trackHz * std::exp2((sP1 - 128.0f) / (sP1 < 128.0f ? 21.33f : 32.0f));
             else
-                f = 20.0f * std::exp2(sP1 / 255.0f * 8.0f);   /* estimate: 20 Hz to 5.12 kHz */
+                f = 4.0f * std::exp2(sP1 / 255.0f * 10.32f);
             ringPh += f * isr;
             if (ringPh >= 1.0f)
                 ringPh -= ringPh >= 2.0f ? 2.0f : 1.0f;
