@@ -14,8 +14,8 @@ constexpr int LAYER_B = 1024;
 
 int clampTo(int p, int v) { return std::clamp(v, LAYER[p].lo, LAYER[p].hi); }
 
-/* a layer: where the Rev2 keeps each parameter in its 1024 bytes */
-void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
+/* a layer: where the Rev2 keeps each parameter in its 1024 bytes (layer B has 1022: the dump ends there) */
+void layerFrom(const uint8_t *b, int bytes, int16_t *L, SeqData &s)
 {
     auto set = [&](int p, int v) { L[p] = (int16_t)clampTo(p, v); };
     set(L_O1_FREQ, b[0]);
@@ -118,7 +118,8 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     int last = -1;
     for (int i = 0; i < PSEQ_STEPS; i++)
         for (int k = 0; k < PSEQ_NOTES; k++) {
-            int n = b[256 + 128 * k + i], v = b[320 + 128 * k + i];
+            const int at = 320 + 128 * k + i;   /* (layer B's last two velocities fall past the dump) */
+            int n = b[256 + 128 * k + i], v = at < bytes ? b[at] : 0;
             if (v > 128 && n < 128) {
                 s.note[i][k] = (uint8_t)(n + 2);
                 s.vel[i][k] = (uint8_t)(v - 128);
@@ -142,7 +143,7 @@ void rev2ToProgram(const uint8_t *raw, Program &p)
 {
     programInit(p);
     for (int l = 0; l < 2; l++)
-        layerFrom(raw + (l ? LAYER_B : 0), p.layer[l], p.seq[l]);
+        layerFrom(raw + (l ? LAYER_B : 0), l ? RAW - LAYER_B : LAYER_B, p.layer[l], p.seq[l]);
     p.prog[G_LAYER_MODE] = (int16_t)std::clamp((int)raw[231], PROGRAM[G_LAYER_MODE].lo, PROGRAM[G_LAYER_MODE].hi);
     p.prog[G_SPLIT_POINT] = (int16_t)std::clamp((int)raw[232], PROGRAM[G_SPLIT_POINT].lo, PROGRAM[G_SPLIT_POINT].hi);
     char name[NAME_LEN] = {};

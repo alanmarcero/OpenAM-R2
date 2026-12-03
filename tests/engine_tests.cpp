@@ -2556,6 +2556,17 @@ static void voiceFacts()
               "velocity 129 loads note %d at %d, not 60 at 1",
               s.note[0][0], PN_TIE, s.note[1][0], PN_REST, s.note[2][0] - 2, s.vel[2][0]);
     }
+    /* lost velocities (the factory bank's 2046-byte programs): layer B's slot 6 has none for steps 63 and 64 */
+    {
+        std::vector<uint8_t> raw(2048, 0);
+        raw[1024 + 256 + 128 * 5 + 62] = raw[1024 + 256 + 128 * 5 + 63] = 60;
+        raw[2046] = raw[2047] = 255;
+        Program p;
+        rev2ToProgram(raw.data(), p);
+        CHECK(p.seq[1].note[62][5] == PN_REST && p.seq[1].note[63][5] == PN_REST,
+              "layer B slot 6, steps 63 and 64: the bytes past the 2046 load notes %d and %d", p.seq[1].note[62][5] - 2,
+              p.seq[1].note[63][5] - 2);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
