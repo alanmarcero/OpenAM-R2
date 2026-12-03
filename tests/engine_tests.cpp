@@ -1087,7 +1087,7 @@ int main(int argc, char **argv)
         CHECK(a.rms > 0.02f && std::fabs(cents) < 12.0f, "Filter Test at note %d: %+.1f cents, rms %.4f", note, cents,
               a.rms);
     }
-    /* ... and only at the very top (measured on the Rev2: at 90 % it still needs something to ring) */
+    /* ... and only at the very top (estimate from REEVES, no source: at 90 % it still needs something to ring) */
     {
         Engine e;
         e.prepare(44100.0);
