@@ -212,10 +212,10 @@ int Engine::cap(int l) const
 {
     int m = prog.prog[G_LAYER_MODE];
     if (m == LM_SINGLE)
-        return l == 0 ? nVoices : 0;
+        return l == prog.prog[G_EDIT_B] ? nVoices : 0;
     return nVoices / 2;
 }
-bool Engine::layerActive(int l) const { return l == 0 || prog.prog[G_LAYER_MODE] != LM_SINGLE; }
+bool Engine::layerActive(int l) const { return l == prog.prog[G_EDIT_B] || prog.prog[G_LAYER_MODE] != LM_SINGLE; }
 
 /* ------------------------------------------------------------------- notes --- */
 void Engine::noteOn(int note, float vel)
@@ -224,7 +224,7 @@ void Engine::noteOn(int note, float vel)
     if (m == LM_SPLIT)   /* estimate: in STACK both arps take every key; in SPLIT each takes its side */
         layerKey(note < prog.prog[G_SPLIT_POINT] ? 0 : 1, note, vel, true);
     else {
-        layerKey(0, note, vel, true);
+        layerKey(m == LM_SINGLE ? prog.prog[G_EDIT_B] : 0, note, vel, true);   /* (SINGLE: the edited layer only) */
         if (m == LM_STACK)
             layerKey(1, note, vel, true);
     }

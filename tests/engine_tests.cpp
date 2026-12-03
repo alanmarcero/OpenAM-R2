@@ -2993,6 +2993,21 @@ static void voiceFacts()
             layers += std::to_string(e.voiceLayer(v));
         CHECK(layers == "000000000000111111111111", "14 keys in STACK: the voices' layers are %s", layers.c_str());
     }
+    /* EDIT LAYER B (Rev2 UG 1.2.4 p.6): with neither STACK nor SPLIT on, layer B plays alone, with all the voices */
+    {
+        Program p;
+        programInit(p);
+        p.prog[G_EDIT_B] = 1;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        for (int n = 36; n < 60; n++)
+            e.noteOn(n, 1.0f);
+        std::string layers;
+        for (int v = 0; v < MAXV; v++)
+            layers += std::to_string(e.voiceLayer(v));
+        CHECK(layers == std::string(MAXV, '1'), "24 keys with EDIT LAYER B: the voices' layers are %s", layers.c_str());
+    }
     /* '08 split point and keyboard mode (P08 manual 1.3 p.49): bytes 118 and 119 */
     {
         uint8_t raw[P08_BYTES] = {};
