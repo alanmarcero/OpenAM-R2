@@ -77,7 +77,7 @@ enum { K_ARP = 1000, K_UNI = 2000, K_SEQ = 3000 };
 /* 24 BASIC PROGRAM voices stay under the safety at the default volume */
 constexpr float VOICE_GAIN = 0.13f;
 
-/* estimate: between two measured points, a straight line on a log scale */
+/* estimate: between two points of a table, a straight line on a log scale */
 inline float logInterp(const float *x, const float *y, int n, float v)
 {
     v = clampf(v, x[0], x[n - 1]);
