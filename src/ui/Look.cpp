@@ -71,6 +71,19 @@ void Look::drawPopupMenuBackground(juce::Graphics &g, int w, int h)
     g.drawRect(0, 0, w, h, 1);
 }
 
+/* the window's resize corner: three grooves cut in the case, darker under the mouse */
+void Look::drawCornerResizer(juce::Graphics &g, int w, int h, bool isMouseOver, bool isMouseDragging)
+{
+    const float t = (float)juce::jmin(w, h) * 0.075f, a = isMouseOver || isMouseDragging ? 0.85f : 0.45f;
+    for (int i = 0; i < 3; i++) {
+        const float f = 0.3f * (float)i;
+        g.setColour(juce::Colours::black.withAlpha(a));
+        g.drawLine((float)w * f, (float)h + 1.0f, (float)w + 1.0f, (float)h * f, t);
+        g.setColour(juce::Colours::white.withAlpha(0.2f * a));
+        g.drawLine((float)w * f + t, (float)h + 1.0f, (float)w + 1.0f, (float)h * f + t, t);
+    }
+}
+
 /* --------------------------------------------------------------------------------- the units --- */
 juce::Rectangle<float> toPanel(juce::Rectangle<float> mm)
 {

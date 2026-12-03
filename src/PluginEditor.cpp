@@ -589,7 +589,7 @@ public:
         if (page == Panel::P_HOME) {
             /* the program and the layer, the tempo; the name, a rule; the parameter in hand and its value */
             const String number = proc.programNumber(proc.getCurrentProgram()) + (l ? " B" : " A");
-            line(g, number + (proc.compare ? " CMP" : ""), Face::condensed, 3.3f, {left, 23.9f}, -1, col::oled, 19.5f);
+            line(g, number + (proc.compare ? " CMP" : ""), Face::condensed, 3.3f, {left, 23.9f}, -1, col::oled, 18.0f);
             line(g, String((int)std::lround(proc.bpmNow.load())), Face::bold, small, {right, 24.58f}, 1);
             line(g, proc.programName(), Face::oled, small, {left, 28.9f}, -1);
             g.setColour(col::oled);
@@ -1539,7 +1539,7 @@ namespace
 {
 /* EDIT's two frame rows (their lines' centres) and its four rows of cells (the knobs' centres), face mm */
 constexpr float EA_TOP = 78.0f, EA_BOTTOM = 130.0f, EB_TOP = 135.2f, EB_BOTTOM = 187.2f;
-const float CELL_Y[4] = {86.8f, 112.6f, 144.0f, 169.8f};
+const float CELL_Y[4] = {87.3f, 113.1f, 144.5f, 170.3f};
 /* a cell's knob (0.75 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
 constexpr float CELL_KNOB = 0.75f, CELL_LABEL = 6.9f;
 
@@ -1990,6 +1990,7 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
     const double keptScale = (double)proc.uiScale.load();
     const bool keptSet = proc.uiScaleSet;
     setResizable(true, true);
+    setLookAndFeel(&panel.getLookAndFeel());   /* (the resize corner's grooves) */
     setResizeLimits((int)(W * 0.4), (int)(H * 0.4), (int)(W * juce::jmax(0.5, fit)), (int)(H * juce::jmax(0.5, fit)));
     getConstrainer()->setFixedAspectRatio(W / H);
     double s = keptSet ? keptScale : winsize::last("OpenAM-R2", 0.75);
