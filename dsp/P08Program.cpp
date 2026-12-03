@@ -87,7 +87,7 @@ std::vector<Field> makeFields(int all)
         one(67 + 3 * k, 43, q + MOD_DST, dest);
     }
     for (int t = 0; t < 4; t++) {
-        bool slew = t == 1 || t == 3;
+        bool slew = t == 1 || t == 3;   // estimate: Seq Slew is 48, not 44
         one(77 + t, slew ? 48 : 43, L_SEQ_D1 + t, [slew](int b) { return destOf(b, slew); });
     }
     const int ctl[5][2] = {{L_MW_AMT, L_MW_DST}, {L_AT_AMT, L_AT_DST}, {L_BR_AMT, L_BR_DST}, {L_VEL_AMT, L_VEL_DST},
@@ -96,14 +96,14 @@ std::vector<Field> makeFields(int all)
         one(81 + 2 * k, 254, ctl[k][0], same);
         one(82 + 2 * k, 43, ctl[k][1], dest);
     }
-    // unison: 0 one voice; 1-4 all the '08's voices with detune 0-3
+    // unison: 0 one voice; 1-4 all the '08's voices with detune 0-3 (estimate: Detune 1-3 are DETUNE 1-3)
     f.push_back({95, 4, {L_UNI_MODE, L_UNI_DETUNE},
                  [all](int b, int16_t *L) {
                      L[L_UNI_MODE] = (int16_t)(b ? all - 1 : 0);
                      L[L_UNI_DETUNE] = (int16_t)(b ? b - 1 : 0);
                  },
                  [](const int16_t *L) { return L[L_UNI_MODE] * 100 + L[L_UNI_DETUNE]; }});
-    // key mode: low, low retrigger, high, high retrigger, last, last retrigger
+    // key mode: low, low retrigger, high, high retrigger, last, last retrigger (estimate: they act as the Rev2's)
     one(96, 5, L_KEY_MODE, [](int b) {
         static const int K[6] = {KM_LOW, KM_LOW_R, KM_HIGH, KM_HIGH_R, KM_LAST, KM_LAST_R};
         return K[b > 5 ? 0 : b];
@@ -116,7 +116,7 @@ std::vector<Field> makeFields(int all)
                      L[L_ARP_RANGE] = (int16_t)(b / 5);
                  },
                  [](const int16_t *L) { return L[L_ARP_MODE] * 10 + L[L_ARP_RANGE]; }});
-    // the gated sequencer on or off (estimate for on: start/stop 1, type gated)
+    // the gated sequencer on or off (estimate: on is Seq Play 1 and the gated type)
     f.push_back({101, 1, {L_SEQ_ON, L_SEQ_TYPE},
                  [](int b, int16_t *L) {
                      L[L_SEQ_ON] = (int16_t)(b != 0);
@@ -126,7 +126,7 @@ std::vector<Field> makeFields(int all)
     return f;
 }
 
-// The '08 has 8 voices, 4 a layer in STACK and SPLIT.
+// The '08 has 8 voices, 4 a layer in STACK and SPLIT (estimate: so All Voices is 4 there).
 const std::vector<Field> &fields(int layerMode)
 {
     static const std::vector<Field> single = makeFields(8), halves = makeFields(4);
