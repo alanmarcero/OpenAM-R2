@@ -122,7 +122,7 @@ jobs:
           $o = "OpenAM-R2-Windows"
           New-Item -ItemType Directory -Force $o | Out-Null
           Copy-Item -Recurse "$a/VST3/OpenAM-R2.vst3" $o/
-          Copy-Item README.md $o/
+          Copy-Item README.md, fonts/OFL-Saira.txt $o/
           Compress-Archive -Path $o -DestinationPath OpenAM-R2-Windows.zip
 
       - name: auval (macOS)
@@ -144,7 +144,7 @@ jobs:
           mkdir -p $o
           cp -R "$a/VST3/OpenAM-R2.vst3" "$a/AU/OpenAM-R2.component" "$a/Standalone/OpenAM-R2.app" $o/
           for b in $o/*.vst3 $o/*.component $o/*.app; do codesign --force --deep -s - "$b"; done
-          cp README.md $o/
+          cp README.md fonts/OFL-Saira.txt $o/
           lipo -info "$o/OpenAM-R2.vst3/Contents/MacOS/OpenAM-R2"
           ditto -c -k --sequesterRsrc --keepParent $o $o.zip
           # the installer: VST3, AU and app in their folders, no xattr step (packaging/macos/build_pkg.sh)
@@ -174,7 +174,7 @@ jobs:
           o=OpenAM-R2-Linux
           mkdir -p $o
           cp -R "$a/VST3/OpenAM-R2.vst3" "$a/LV2/OpenAM-R2.lv2" "$a/Standalone/OpenAM-R2" $o/
-          cp README.md $o/
+          cp README.md fonts/OFL-Saira.txt $o/
           tar czf $o.tar.gz $o
 
       - name: version in the file names

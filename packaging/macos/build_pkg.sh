@@ -113,7 +113,7 @@ cat > "$work/resources/conclusion.html" <<EOF
 EOF
 license=""
 if [ -f "$root/LICENSE" ]; then
-    cp "$root/LICENSE" "$work/resources/LICENSE.txt"
+    cat "$root/LICENSE" "$root/fonts/OFL-Saira.txt" > "$work/resources/LICENSE.txt"   # (the embedded font's licence too)
     license='    <license file="LICENSE.txt" mime-type="text/plain"/>'
 fi
 
