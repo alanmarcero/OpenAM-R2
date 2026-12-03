@@ -1426,6 +1426,24 @@ static Program withSlot(Program p, int src, int amt, int dst)
     return p;
 }
 
+/* note 57's pitch with one controller, or the velocity, at v */
+static float sourceHz(const Program &p, int src, float v)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    switch (src) {
+    case MS_MODWHEEL: e.modWheel(v); break;
+    case MS_PRESSURE: e.pressure(v); break;
+    case MS_BREATH: e.breath(v); break;
+    case MS_FOOT: e.foot(v); break;
+    case MS_EXPRESSION: e.expression(v); break;
+    }
+    e.noteOn(57, src == MS_VELOCITY ? v : 1.0f);
+    run(e, 24000);
+    return pitchHz(e, 48000.0);
+}
+
 static void modulationFacts()
 {
     Program tri;
@@ -1493,6 +1511,65 @@ static void modulationFacts()
         for (size_t i = 0; i < wide.size(); i++)
             diff = std::max(diff, std::fabs(moved[i] - wide[i]));
         CHECK(diff < 1e-6f, "Alternate: DC +127 to Pan at PAN SPREAD 0 differs from PAN SPREAD 127 by %.3g", diff);
+    }
+    /* each controller route at +24 to Osc 1 Freq: an octave up with its source at full, no change at 0 */
+    {
+        const int route[5][3] = {{MS_MODWHEEL, L_MW_AMT, L_MW_DST}, {MS_PRESSURE, L_AT_AMT, L_AT_DST},
+                                 {MS_BREATH, L_BR_AMT, L_BR_DST},   {MS_VELOCITY, L_VEL_AMT, L_VEL_DST},
+                                 {MS_FOOT, L_FT_AMT, L_FT_DST}};
+        for (const auto &r : route) {
+            Program p = tri;
+            p.layer[0][r[1]] = 127 + 24;
+            p.layer[0][r[2]] = MD_OSC1_FREQ;
+            const float up = sourceHz(p, r[0], 1.0f), down = sourceHz(p, r[0], 0.0f);
+            CHECK(std::fabs(up - 440.0f) < 1.0f && std::fabs(down - 220.0f) < 0.5f,
+                  "%s route +24 to Osc 1 Freq: %.1f Hz at full, %.1f Hz at 0", MODSRC_NAME[r[0]], up, down);
+        }
+    }
+    /* Expression has no route: a slot with source 17 at +24 to Osc 1 Freq plays an octave up */
+    {
+        const Program p = withSlot(tri, MS_EXPRESSION, 24, MD_OSC1_FREQ);
+        const float up = sourceHz(p, MS_EXPRESSION, 1.0f), down = sourceHz(p, MS_EXPRESSION, 0.0f);
+        CHECK(std::fabs(up - 440.0f) < 1.0f && std::fabs(down - 220.0f) < 0.5f,
+              "Expression slot +24 to Osc 1 Freq: %.1f Hz at full, %.1f Hz at 0", up, down);
+    }
+    /* channel pressure moves every held note: at +127 to VCA it plays two notes as VCA LEVEL 127 does */
+    {
+        auto level = [](const Program &p) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.pressure(1.0f);
+            e.noteOn(48, 1.0f);
+            e.noteOn(60, 1.0f);
+            run(e, 4800);
+            return run(e, 4800).rms;
+        };
+        Program pressed = tri;
+        pressed.layer[0][L_AENV_AMT] = 0;
+        Program open = pressed;
+        pressed.layer[0][L_AT_AMT] = 127 + 127;
+        pressed.layer[0][L_AT_DST] = MD_VCA;
+        open.layer[0][L_VCA_LEVEL] = 127;
+        const float a = level(pressed), b = level(open);
+        CHECK(b > 0.01f && std::fabs(a / b - 1.0f) < 0.001f,
+              "pressure +127 to VCA, two notes: rms %.4f, not %.4f", a, b);
+    }
+    /* Mod Wheel at +30 to LFO 1 Amount (AMOUNT 0) on Osc 1 Freq: 30 / 8 = 3.75 semitones at full wheel, none at 0 */
+    {
+        Program p = tri;
+        int16_t *Q = p.layer[0] + L_LFO1;
+        Q[LFO_FREQ] = 0;                         /* (the square holds 1 for 10 s) */
+        Q[LFO_SHAPE] = LS_SQUARE;
+        Q[LFO_AMT] = 0;
+        Q[LFO_DEST] = MD_OSC1_FREQ;
+        Q[LFO_KEY] = 1;
+        p.layer[0][L_MW_AMT] = 127 + 30;
+        p.layer[0][L_MW_DST] = MD_LFO1_AMT;
+        const float still = sourceHz(p, MS_MODWHEEL, 0.0f);
+        const float semis = 12.0f * std::log2(sourceHz(p, MS_MODWHEEL, 1.0f) / still);
+        CHECK(std::fabs(still - 220.0f) < 0.5f && std::fabs(semis - 3.75f) < 0.04f,
+              "Mod Wheel +30 to LFO 1 Amount: %.1f Hz at 0, %+.2f semitones at full", still, semis);
     }
 }
 
