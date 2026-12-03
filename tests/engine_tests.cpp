@@ -185,7 +185,8 @@ static void oscillatorFacts()
         Program sub = saw;
         sub.layer[0][L_OSC_MIX] = 127;
         sub.layer[0][L_SUB] = 100;
-        const float subAmp = amplitudeAt(noteSamples(sub, 69), 220.0), sawAmp = amplitudeAt(noteSamples(saw, 69), 440.0);
+        const float subAmp = amplitudeAt(noteSamples(sub, 69), 220.0);
+        const float sawAmp = amplitudeAt(noteSamples(saw, 69), 440.0);
         const float db = 20.0f * std::log10(subAmp / sawAmp);
         std::printf("  SUB OCTAVE 100: %+.2f dB from the saw's fundamental\n", db);
         CHECK(std::fabs(db + 5.5f) < 0.5f, "SUB OCTAVE 100: %+.2f dB from the saw's fundamental, not -5.5", db);

@@ -124,7 +124,7 @@ struct BlRing {
 /* The Rev2's shapes as piecewise-linear pieces: the value at a phase, and its corners (a jump in value, a change of
  * slope) */
 struct Wave {
-    /* The Rev2's DCO shapes, fit by REEVES to a user's recordings (every shape at SHAPE MOD 0 / 25 / 50 / 75 / 99, notes
+    /* The Rev2's DCO shapes, fit by REEVES to a user's recordings (each shape at SHAPE MOD 0 / 25 / 50 / 75 / 99, notes
      * E0 to G6): SHAPE MOD is a pulse width for every shape. At 0 the plain wave; turned up, a pulse of that width is
      * added (the saw gets a second drop that moves from the end to the start, the triangle and saw+tri a step that moves
      * from the start to the end); PULSE's width is SHAPE MOD in percent, as both manuals say (the recordings put 50 at
