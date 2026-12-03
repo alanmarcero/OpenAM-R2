@@ -1,15 +1,12 @@
-/* SwtdHelp.h: tooltips and the ? button, the same in every swtdr34mz plugin.
+/* SwtdHelp.h: the tooltips, and a window that fits its screen.
 
    - swtd::Tips: a TooltipWindow over the editor. Hover over a control: its name in bold and one line on what it
-     does (the line comes from the plugin's manual, TipsText.h, made by the manual tools). The plugin gives it a
-     finder: for the component under the mouse (and the mouse there), the control's parameter and/or its printed
-     label. Anything else with a JUCE tooltip (setTooltip) shows that.
-   - swtd::HelpButton: a small round "?" with two items: Open the manual (the homepage's /manuals/<slug>/) and
-     Tooltips on / off. The switch is one setting for all the plugins (Documents/../swtdr34mz/help.settings).
+     does (the line comes from TipsText.h). The plugin gives it a finder: for the component under the mouse (and the
+     mouse there), the control's parameter and/or its printed label. Anything else with a JUCE tooltip (setTooltip)
+     shows that. On or off on the Global page: one setting for every instance, in OpenAM-R2's folder.
 
-   Use (in the editor):   swtd::Tips tips { this, "aria", kTips };    (a member, after the panel; then in the
+   Use (in the editor):   swtd::Tips tips { this, "openamr2", kTips };    (a member, after the panel; then in the
                           constructor tips.setFinder(...): the control under the mouse -> its parameter / label)
-                          swtd::HelpButton help { "aria" };  addAndMakeVisible(help);  help.setBounds(...)
 */
 #pragma once
 #include <cmath>
@@ -17,6 +14,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <functional>
+#include "WindowSize.h"
+#include "ui/Look.h"
 
 namespace swtd {
 
@@ -25,11 +24,7 @@ struct TipText { const char *key, *text; };   /* key: a printed label in capital
 struct HelpSettings {
     static juce::PropertiesFile &file()
     {
-        static juce::PropertiesFile f([] {
-            juce::PropertiesFile::Options o;
-            o.applicationName = "help"; o.folderName = "swtdr34mz"; o.filenameSuffix = ".settings";
-            o.osxLibrarySubFolder = "Application Support";
-            return o; }());
+        static juce::PropertiesFile f(winsize::file("OpenAM-R2").getSiblingFile("help.settings"), juce::PropertiesFile::Options());
         return f;
     }
     static bool tips() { return file().getBoolValue("tooltips", true); }
@@ -150,8 +145,8 @@ public:
 
 private:
     struct Look : juce::LookAndFeel_V4 {
-        static juce::Font nameFont() { return juce::Font(juce::FontOptions(15.0f, juce::Font::bold)).withExtraKerningFactor(0.04f); }
-        static juce::Font textFont() { return juce::Font(juce::FontOptions(13.5f)); }
+        static juce::Font nameFont() { return rvui::font(rvui::Face::bold, 15.0f); }
+        static juce::Font textFont() { return rvui::font(rvui::Face::oled, 14.0f); }
         static constexpr int W = 270, P = 10;
         juce::Rectangle<int> getTooltipBounds(const juce::String &tip, juce::Point<int> pos, juce::Rectangle<int> area) override
         {
@@ -169,8 +164,8 @@ private:
         void drawTooltip(juce::Graphics &g, const juce::String &tip, int w, int h) override
         {
             auto r = juce::Rectangle<float>(0, 0, (float)w, (float)h).reduced(0.5f);
-            g.setColour(juce::Colour(0xf20b1012)); g.fillRoundedRectangle(r, 7.0f);
-            g.setColour(juce::Colour(0xff00f6ff).withAlpha(0.85f)); g.drawRoundedRectangle(r, 7.0f, 1.2f);
+            g.setColour(juce::Colour(0xf21d1e21)); g.fillRoundedRectangle(r, 4.0f);
+            g.setColour(rvui::col::legend.withAlpha(0.3f)); g.drawRoundedRectangle(r, 4.0f, 1.0f);
             juce::TextLayout tl; tl.createLayout(text(tip), (float)(W - 2 * P));
             tl.draw(g, juce::Rectangle<float>((float)P, (float)P - 2.0f, (float)(w - 2 * P), (float)(h - 2 * P + 2)));
         }
@@ -178,10 +173,10 @@ private:
         {
             juce::AttributedString as;
             auto lines = juce::StringArray::fromLines(tip);
-            as.append(lines[0], nameFont(), juce::Colour(0xff00f6ff));
+            as.append(lines[0], nameFont(), rvui::col::legend);
             if (lines.size() > 1) {
                 lines.remove(0);
-                as.append("\n" + lines.joinIntoString(" "), textFont(), juce::Colour(0xffe6fbfc));
+                as.append("\n" + lines.joinIntoString(" "), textFont(), rvui::col::legend.withAlpha(0.8f));
             }
             as.setWordWrap(juce::AttributedString::byWord);
             as.setLineSpacing(2.0f);
@@ -192,55 +187,6 @@ private:
     Finder finder;
     const TipText *tips;
     int nTips;
-};
-
-/* the round "?": Open the manual, Tooltips on / off */
-class HelpButton : public juce::Component, public juce::SettableTooltipClient
-{
-public:
-    explicit HelpButton(juce::String manualSlug) : slug(std::move(manualSlug))
-    {
-        setTooltip("HELP\nThe manual, and tooltips on / off.");
-        setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        setTitle("Help"); setDescription("The manual, and tooltips on or off");
-    }
-    /* its place in the editor: centre at (cx, cy) and diameter d, as fractions of the editor's width and height
-       (d of the width), so it scales with the window; cy < 0: -cy of the width (a window whose height changes) */
-    void place(float cx, float cy, float d)
-    {
-        if (auto *p = getParentComponent()) {
-            float W = (float)p->getWidth(), H = (float)p->getHeight(), s = juce::jmax(16.0f, d * W);
-            setBounds(juce::Rectangle<float>(s, s).withCentre({ cx * W, cy < 0.0f ? -cy * W : cy * H }).toNearestInt());
-            toFront(false);
-        }
-    }
-    void paint(juce::Graphics &g) override
-    {
-        auto r = getLocalBounds().toFloat().reduced(1.0f);
-        float d = juce::jmin(r.getWidth(), r.getHeight());
-        auto c = r.withSizeKeepingCentre(d, d);
-        g.setColour(juce::Colour(0xff0b1012).withAlpha(over ? 1.0f : 0.85f)); g.fillEllipse(c);
-        g.setColour(juce::Colour(0xff00f6ff).withAlpha(over ? 1.0f : 0.75f)); g.drawEllipse(c.reduced(0.6f), 1.2f);
-        g.setFont(juce::Font(juce::FontOptions(d * 0.68f, juce::Font::bold)));
-        g.drawText("?", c.translated(0.0f, -0.3f), juce::Justification::centred);
-    }
-    void mouseEnter(const juce::MouseEvent &) override { over = true; repaint(); }
-    void mouseExit(const juce::MouseEvent &) override { over = false; repaint(); }
-    void mouseUp(const juce::MouseEvent &e) override
-    {
-        if (!getLocalBounds().contains(e.getPosition())) return;
-        juce::PopupMenu m;
-        m.addItem(1, "Open the manual");
-        m.addItem(2, "Tooltips", true, HelpSettings::tips());
-        juce::String s = slug;
-        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [s](int r) {
-            if (r == 1) juce::URL("https://swtdr34mz-afk.github.io/manuals/" + s + "/").launchInDefaultBrowser();
-            if (r == 2) HelpSettings::setTips(!HelpSettings::tips());
-        });
-    }
-private:
-    juce::String slug;
-    bool over = false;
 };
 
 /* ------------------------------------------------------------------------------------------------ fitToScreen --- */

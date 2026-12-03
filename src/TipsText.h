@@ -1,5 +1,4 @@
-/* the tooltips' words, from the REEVES manual (swtdr34mz-afk.github.io/manuals/reeves/).
-   Made by the manual tools: edit the manual's words there, not here. */
+/* the tooltips' words: a short line for each printed label (SwtdHelp.h looks a label up here, then its last words) */
 #pragma once
 #include "SwtdHelp.h"
 
@@ -28,12 +27,6 @@ static const swtd::TipText kTips[] = {
     { "COMPARE", u8"Hear the saved version." },
     { "TOP GLOBAL", u8"Settings." },
     { "GLOBAL", u8"Settings." },
-    { "TOP VOICES", u8"8 or 16." },
-    { "VOICES", u8"8 or 16." },
-    { "TOP HOST SYNC", u8"Follow the DAW." },
-    { "HOST SYNC", u8"Follow the DAW." },
-    { "LIGHT", u8"The lamp over the panel: scenes, its place, warm or cool, soft or hard." },
-    { "GRAPHICS HQ", u8"Lit: the finest picture. Off: lighter, for slower computers." },
     { "LFO SHAPE", u8"Triangle, saw, reverse saw, square, random." },
     { "LFO FREQUENCY", u8"Speed." },
     { "FREQUENCY", u8"Speed." },

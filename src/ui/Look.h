@@ -19,7 +19,7 @@ const juce::Colour panelTop{0xff19191b}, panelBottom{0xff111112}, frame{0xffe9e8
 /* Saira: Bold (the print), SemiCondensed Bold, SemiCondensed Medium (the OLED, menus), ExtraBold Expanded (the name) */
 enum class Face { bold, condensed, oled, wordmark };
 
-/* the fonts and the tag: they live while an editor is open (a SharedResourcePointer in each) */
+/* the fonts: they live while an editor is open (a SharedResourcePointer in each) */
 struct UiResources
 {
     UiResources() = default;
@@ -59,11 +59,5 @@ void drawLegend(juce::Graphics &, const juce::String &, juce::Rectangle<float>, 
 /* the panel: black steel under a fine stippled powder coat (sc: the pixels a panel unit, for the coat's density) */
 void drawPanelFace(juce::Graphics &, juce::Rectangle<float> r, float sc);
 void drawPanelEdge(juce::Graphics &, juce::Rectangle<float> r);
-/* a few years of use over the print (px: a screen pixel in panel units; played: the knobs worn round most) */
-void drawWear(juce::Graphics &, juce::Rectangle<float> r, float px, const std::vector<juce::Point<float>> &played);
-void drawScrew(juce::Graphics &, juce::Point<float> c, float r);
 void drawWood(juce::Graphics &, juce::Rectangle<float> r, int seed);
-/* an end cheek of dark anodised, brushed aluminium (right: the right one) */
-void drawMetalCheek(juce::Graphics &, juce::Rectangle<float> r, bool right, int seed);
-void drawTag(juce::Graphics &, juce::Rectangle<float> r);
 } // namespace rvui

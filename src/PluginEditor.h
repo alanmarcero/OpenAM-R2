@@ -2,8 +2,8 @@
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 /* The editor: the Prophet Rev2 desktop module's front panel, drawn at 1625 x 742 and scaled to the window (drag the
  * corner). Its top strip (MASTER VOLUME, MODULATION, RATE/TIME, GLIDE, UNISON, HOLD, MISC PARAMS, the display with
- * PARAMETER, VALUE, PROGRAM and BANK, the program and layer buttons, the name with REEVES' own VOICES (8 or 16) and
- * HOST SYNC under it), then LOW FREQUENCY OSCILLATORS, CLOCK, ARP, SEQUENCER, EFFECT, AUXILIARY ENVELOPE, then
+ * PARAMETER, VALUE, PROGRAM and BANK, the program and layer buttons, the name), then LOW FREQUENCY OSCILLATORS,
+ * CLOCK, ARP, SEQUENCER, EFFECT, AUXILIARY ENVELOPE, then
  * OSCILLATORS, LOW-PASS FILTER, AMPLIFIER. No keys: played from MIDI (the standalone app: a MIDI keyboard).
  *
  * The OLED works as the Rev2's: it shows what was touched last; MISC PARAMS, the modulation's SOURCE and
@@ -58,24 +58,12 @@ public:
     int shownLayer = 0, shownParam = -1;
     juce::RangedAudioParameter *shownGlobal = nullptr;
     juce::Component *oledView = nullptr;
-    juce::Component *lightButton = nullptr;
-    int shownVoices = 16;
 
     /* the hand-drawn parts poll what they show, and repaint when it changed */
     struct Live {
         virtual ~Live() = default;
         virtual void poll() = 0;
     };
-    /* the light (LIGHT): set, remembered; render: the knobs, buttons and shadows rendered again for it */
-    void applyLight(const rvart::Light &l, bool render);
-    void openLight();
-    void paintOverChildren(juce::Graphics &) override;
-    /* the panel's picture made again (a knob's scale printed under it changed) */
-    void redrawPanel()
-    {
-        background = juce::Image();
-        repaint();
-    }
 
 private:
     void timerCallback() override;
@@ -105,8 +93,7 @@ private:
     juce::SharedResourcePointer<rvui::UiResources> resources;   // (before the panel: freed after it)
     ReevesPanel panel;
     szoom::Driver zoom{*this, panel, (float)ReevesPanel::W, (float)ReevesPanel::H, rvui::col::legend, rvui::col::legend, &panel.sharp};
-    /* tooltips (the control under the mouse: its name and the manual's line) and the ? button (SwtdHelp.h) */
-    swtd::Tips tips { this, "reeves", kTips };
-    swtd::HelpButton help { "reeves" };
+    /* tooltips (the control under the mouse: its name and a line on what it does; SwtdHelp.h) */
+    swtd::Tips tips { this, "openamr2", kTips };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ReevesEditor)
 };

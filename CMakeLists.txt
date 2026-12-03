@@ -66,7 +66,6 @@ juce_add_binary_data(OpenAMR2Data SOURCES
     fonts/Saira-SemiCondensedBold.ttf
     fonts/Saira-SemiCondensedMedium.ttf
     fonts/Saira-ExpandedExtraBold.ttf
-    res/swtdr34mz-tag.png
     presets/Alan-M_Prophet_08_Patches_rev4.syx)
 
 target_sources(OpenAMR2 PRIVATE
