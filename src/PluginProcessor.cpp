@@ -221,6 +221,8 @@ void ReevesProcessor::programToXml(const Program &p, juce::XmlElement &x)
     x.setAttribute("seq", mb.toBase64Encoding());
     juce::MemoryBlock cb(p.chord, sizeof p.chord);
     x.setAttribute("chord", cb.toBase64Encoding());
+    if (p.fromP08)
+        x.setAttribute("p08", juce::MemoryBlock(p.p08, sizeof p.p08).toBase64Encoding());
 }
 
 bool ReevesProcessor::programFromXml(const juce::XmlElement &x, Program &p)
@@ -238,6 +240,10 @@ bool ReevesProcessor::programFromXml(const juce::XmlElement &x, Program &p)
     juce::MemoryBlock cb;
     if (cb.fromBase64Encoding(x.getStringAttribute("chord")) && cb.getSize() == sizeof p.chord)
         std::memcpy(p.chord, cb.getData(), sizeof p.chord);
+    juce::MemoryBlock pb;
+    p.fromP08 = pb.fromBase64Encoding(x.getStringAttribute("p08")) && pb.getSize() == sizeof p.p08;
+    if (p.fromP08)
+        std::memcpy(p.p08, pb.getData(), sizeof p.p08);
     for (int l = 0; l < 2; l++) {
         auto &s = p.seq[l];
         if (s.length > PSEQ_STEPS)
