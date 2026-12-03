@@ -374,7 +374,8 @@ private:
             break;
         }
         case FX_DISTORTION: {
-            float g = 1.0f + std::pow(sP1 / 255.0f, 1.5f) * 60.0f;   /* estimate: up to 35.7 dB */
+            /* estimate: a near-clean boost up to about P1 150 to 190, heavy drive above (Montyrivers, jurfin) */
+            float g = 1.0f + std::pow(sP1 / 255.0f, 10.0f) * 60.0f;   /* estimate: up to 35.7 dB */
             float fc = 800.0f * std::exp2(sP2 / 127.0f * 4.3f);      /* estimate: 800 Hz to 15.8 kHz */
             float k = 1.0f - std::exp(-2.0f * PI * fc * isr);
             float lvl = 1.0f / (1.0f + 0.35f * std::sqrt(g));        /* estimate: the trim, with the 1.4 below */

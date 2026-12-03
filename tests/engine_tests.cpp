@@ -1987,6 +1987,28 @@ static void effectFacts()
             worst = std::max({worst, std::fabs(unison[i] - want1[i]), std::fabs(octave[i] - want2[i])});
         CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off the lowest key's pitch (by up to %.6f)", worst);
     }
+    /* DISTORTION stays near clean at P1 150 and drives hard at 230: how far a 0.25 sine's output strays from 100 times
+     * a 0.0025 sine's, against its peak */
+    {
+        auto strays = [](float p1) {
+            std::vector<float> small(9600), big(9600);
+            for (size_t i = 0; i < small.size(); i++) {
+                small[i] = 0.0025f * std::sin(2.0f * PI * 200.0f * (float)i / 48000.0f);
+                big[i] = 100.0f * small[i];
+            }
+            const std::vector<float> a = throughFx(big, FX_DISTORTION, 127.0f, p1, 127.0f);
+            const std::vector<float> b = throughFx(small, FX_DISTORTION, 127.0f, p1, 127.0f);
+            float off = 0.0f, peak = 0.0f;
+            for (size_t i = 4800; i < a.size(); i++) {
+                off = std::max(off, std::fabs(a[i] - 100.0f * b[i]));
+                peak = std::max(peak, std::fabs(a[i]));
+            }
+            return off / peak;
+        };
+        const float clean = strays(150.0f), driven = strays(230.0f);
+        CHECK(clean < 0.05f && driven > 0.3f, "fx: Distortion strays %.1f %% at P1 150, %.1f %% at 230",
+              100.0f * clean, 100.0f * driven);
+    }
     /* HP FILTER at P1 64 and P2 0: 5 kHz passes within 1 dB, 50 Hz falls over 20 dB */
     {
         const std::vector<float> db = gainsDb(FX_HPF, 64.0f, 0.0f, {5000.0f, 50.0f});
