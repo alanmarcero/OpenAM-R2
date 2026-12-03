@@ -719,6 +719,14 @@ static void filterFacts()
         CHECK(std::fabs(semis) > 2.0f, "AUDIO MOD 127 at OSC MIX 127: Filter Test moves %+.2f semitones", semis);
     }
 
+    /* with oscillator 1 off, AUDIO MOD 127 lifts Filter Test an octave (creativespiral, Sequential forum topic 3203) */
+    {
+        Program lifted = filterTest();
+        lifted.layer[0][L_AUDIOMOD] = 127;
+        const float cents = 1200.0f * std::log2(noteHz(lifted, 60) / filterTestHz);
+        CHECK(std::fabs(cents - 1200.0f) < 12.0f, "AUDIO MOD 127, oscillator 1 off: %.1f cents up, not 1200", cents);
+    }
+
     /* at full VCA LEVEL, amp ENV AMOUNT has no effect (Rev2 guide p.66) */
     {
         Program open;

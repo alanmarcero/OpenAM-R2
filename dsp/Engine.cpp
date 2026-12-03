@@ -1280,8 +1280,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     tgt[SM_CUT] = oct0;
     tgt[SM_ENV] = envOct;
     tgt[SM_RES] = pole4 ? reso4(reso) : reso2(reso);   /* (the 4-pole's feedback, or the 2-pole's damping) */
-    /* estimate: at 127, oscillator 1 at full moves the cutoff 4 octaves */
-    tgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + d[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f * 4.0f;   /* octaves */
+    /* estimate: cutoff x (1 + amount x oscillator 1 at 0..1); oscillator 1 off counts as 1 */
+    tgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + d[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f;
     tgt[SM_AMT] =
         clampf((float)P[L_AENV_AMT] + d[MD_AENV_AMT] + d[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
     tgt[SM_BASE] = clampf((float)P[L_VCA_LEVEL] / 127.0f + d[MD_VCA] / 127.0f, 0.0f, 1.0f);
@@ -1377,9 +1377,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         float x = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
         x += (cur[SM_GN] + 2e-5f) * rndF(v.seed);   /* estimate: the circuit's hiss, which starts a filter singing */
         /* the low-pass, oversampled */
-        float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v + cur[SM_AM] * o1;
+        float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v;
+        float fm = 1.0f + cur[SM_AM] * (w1.shape != SH_OFF ? 0.5f * (o1 + 1.0f) : 1.0f);
         /* CUTOFF 164 is fully open (Rev2 guide p.24); estimate: the bottom, 7.07 Hz */
-        float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, (164.0f - cut20) / 12.0f)), wmax);
+        float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, (164.0f - cut20) / 12.0f)) * fm, wmax);
         float res = cur[SM_RES], y;
         if (pole4) {
             /* (the cutoff as a one-pole's coefficient; tuned a little up as the explicit stages lag) */
