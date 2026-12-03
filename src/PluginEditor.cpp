@@ -370,8 +370,8 @@ public:
 class Readout : public Part, public Panel::Live
 {
 public:
-    Readout(Panel &p, juce::Point<float> cell, std::function<Panel::Entry()> e)
-        : window(cell.x - 10.0f, cell.y + 10.5f, 20.0f, 4.4f), panel(p), entry(std::move(e))
+    Readout(Panel &p, juce::Point<float> cell, std::function<Panel::Entry()> e, int i)
+        : window(cell.x - 10.0f, cell.y + 10.5f, 20.0f, 4.4f), panel(p), entry(std::move(e)), index(i)
     {
         setBounds(toPanel(window).getSmallestIntegerContainer());
         hit = toPanel(window) - getPosition().toFloat();
@@ -385,11 +385,16 @@ public:
     }
     void poll() override
     {
+        /* (the text reads only the value and an LFO FREQUENCY's CLK SYNC) */
         const auto e = entry();
-        const auto t = e.text(e.get());
-        if (t == text)
+        const int v = e.get();
+        const bool synced = index >= L_LFO1 && index < L_LFO_END && (index - L_LFO1) % LFO_N == LFO_FREQ
+                            && panel.proc.value(panel.layer(), index - LFO_FREQ + LFO_CLK) != 0;
+        if (v == raw && synced == rawSynced)
             return;
-        text = t;
+        raw = v;
+        rawSynced = synced;
+        text = e.text(v);
         repaint();
     }
     void mouseDown(const juce::MouseEvent &click) override
@@ -432,6 +437,9 @@ public:
 private:
     Panel &panel;
     std::function<Panel::Entry()> entry;
+    const int index;                             /* (NLAYER and up: GLOBAL_IDS[index - NLAYER]) */
+    int raw = INT_MIN;
+    bool rawSynced = false;
     juce::String text;
 };
 
@@ -613,6 +621,12 @@ public:
     }
     void poll() override
     {
+        /* (entries() reads only the page, the layer and the mod slot) */
+        const int key = (int)panel.page * 16 + panel.layer() * 8 + panel.modSlot;
+        if (key != listKey) {
+            listKey = key;
+            list = panel.entries();
+        }
         juce::String s = signature();
         if (s != last) {
             last = s;
@@ -783,7 +797,7 @@ private:
               << proc.seqStepNow[l].load() << "|" << proc.recStepNow[l].load() << "|" << (int)proc.recording[l].load()
               << proc.value(l, L_SEQ_D1 + panel.track);
         } else {
-            auto es = panel.entries();
+            const auto &es = list;
             if (!es.empty()) {
                 auto &e = es[(size_t)juce::jlimit(0, (int)es.size() - 1, panel.item)];
                 s << e.label << e.get();
@@ -793,6 +807,8 @@ private:
     }
     Panel &panel;
     juce::String last;
+    std::vector<Panel::Entry> list;
+    int listKey = -1;
     juce::Rectangle<float> stepsArea;
 };
 
@@ -1746,7 +1762,7 @@ void Panel::build()
             b->label = label;
             b->labelAt.y = CELL_LABEL;
             b->param = pm.target;
-            add<Readout>(*this, c, pm.entry)->param = pm.target;
+            add<Readout>(*this, c, pm.entry, p)->param = pm.target;
             return;
         }
         auto *k = add<Knob>(c, pm.target, [touched = pm.touched](juce::RangedAudioParameter *) { touched(); },
@@ -1758,7 +1774,7 @@ void Panel::build()
         if (p == L_OSC_MIX)
             k->scale = Scale::oscMix;
         k->ticks = juce::jmin(pm.n, 11);
-        add<Readout>(*this, c, pm.entry)->param = pm.target;
+        add<Readout>(*this, c, pm.entry, p)->param = pm.target;
     };
     for (const auto &c : CELLS)
         cell(c.p, c.frame, c.col, c.row, c.label);
