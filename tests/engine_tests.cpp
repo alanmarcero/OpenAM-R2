@@ -2388,6 +2388,42 @@ static void effectFacts()
     }
 }
 
+/* layer A's arp on a triangle with no release tail, at 60 BPM quarter notes: a step is 1 s */
+static void arpSetUp(Engine &e, int mode, int range)
+{
+    Program p;
+    programInit(p);
+    p.layer[0][L_O1_SHAPE] = SH_TRI;
+    p.layer[0][L_AREL] = 0;
+    p.layer[0][L_BPM] = 60;
+    p.layer[0][L_DIVIDE] = DV_QUARTER;
+    p.layer[0][L_ARP_ON] = 1;
+    p.layer[0][L_ARP_MODE] = (int16_t)mode;
+    p.layer[0][L_ARP_RANGE] = (int16_t)range;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.host(false, 0.0, 120.0, false);
+}
+
+/* the next steps' notes, each from the pitch in its first half */
+static std::string arpWalk(Engine &e, int steps)
+{
+    std::string notes;
+    std::vector<float> L(48000), R(48000);
+    for (int s = 0; s < steps; s++) {
+        e.render(L.data(), R.data(), 48000);
+        int first = 0, last = 0, n = 0;
+        for (int i = 4800; i < 21600; i++)
+            if (L[i - 1] < 0.0f && L[i] >= 0.0f) {
+                first = n++ ? first : i;
+                last = i;
+            }
+        const float hz = n > 1 ? (float)(n - 1) * 48000.0f / (float)(last - first) : 1.0f;
+        notes += (s ? " " : "") + std::to_string(std::lround(69.0f + 12.0f * std::log2(hz / 440.0f)));
+    }
+    return notes;
+}
+
 static void voiceFacts()
 {
     /* '08 arp mode (P08 manual 1.3 p.31): byte 97 holds the octaves too, 5-9 over 2 and 10-14 over 3 */
@@ -2409,6 +2445,16 @@ static void voiceFacts()
         CHECK(assign3.layer[0][L_ARP_MODE] == AM_ASSIGN && assign3.layer[0][L_ARP_RANGE] == 2,
               "'08 arp mode 13: mode %d, range %d, not Assign over 3 octaves", assign3.layer[0][L_ARP_MODE],
               assign3.layer[0][L_ARP_RANGE]);
+    }
+    /* octaves in Assign (P08 manual 1.3 p.31; Tetra manual 1.3 p.27): each key, then its copy an octave up */
+    {
+        Engine e;
+        arpSetUp(e, AM_ASSIGN, 1);
+        e.noteOn(48, 1.0f);
+        e.noteOn(52, 1.0f);
+        e.noteOn(55, 1.0f);
+        const std::string walk = arpWalk(e, 6);
+        CHECK(walk == "48 60 52 64 55 67", "Assign over 2 octaves plays %s, not 48 60 52 64 55 67", walk.c_str());
     }
 }
 

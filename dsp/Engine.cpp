@@ -953,6 +953,10 @@ void Engine::arpStep(int l)
         o = idx / n;
         k = idx % n;
     }
+    if (mode == AM_ASSIGN) {                     /* (assign: each key, then its octaves) */
+        o = idx % oct;
+        k = idx / oct;
+    }
     int note = order[k] + 12 * o;
     if (note > 127)
         note -= 12 * ((note - 116) / 12 + 1);
