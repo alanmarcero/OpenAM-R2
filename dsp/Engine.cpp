@@ -1264,9 +1264,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
      * no click, at any speed of turning (SM_*) */
     float tgt[NSM];
     float mix = clampf((float)P[L_OSC_MIX] + d[MD_OSC_MIX], 0.0f, 127.0f) / 127.0f;
-    /* estimate: OSC MIX keeps each oscillator at full level to the middle, then fades it in a straight line */
-    tgt[SM_G1] = 0.5f * minf(1.0f, 2.0f * (1.0f - mix));
-    tgt[SM_G2] = 0.5f * minf(1.0f, 2.0f * mix);
+    /* estimate: as the AS3397's balance, the two gains sum to full level, so each is 6 dB down at 64 */
+    tgt[SM_G1] = 0.5f * (1.0f - mix);
+    tgt[SM_G2] = 0.5f * mix;
     /* estimate: linear in the value, through the measured point (at 100 the Rev2's sub is 5.5 dB under the saw,
      * fundamental to fundamental) */
     tgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
