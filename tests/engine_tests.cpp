@@ -145,6 +145,34 @@ static void oscillatorFacts()
         std::printf("  SUB OCTAVE 100: %+.2f dB from the saw's fundamental\n", db);
         CHECK(std::fabs(db + 5.5f) < 0.5f, "SUB OCTAVE 100: %+.2f dB from the saw's fundamental, not -5.5", db);
     }
+    /* PULSE: SHAPE MOD is the width in percent, 50 a square, '08 mode too (Rev2 UG p.21, P08 manual p.14; Robot
+     * Heart, forum topic 1573 #71) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_PULSE;
+        auto pulse = [&p](int width, bool p08) {
+            p.layer[0][L_O1_SHMOD] = (int16_t)width;
+            p.fromP08 = p08;
+            return noteSamples(p, 57);
+        };
+        /* the share of the cycle above 0, the wave's mean */
+        auto highPercent = [](const std::vector<float> &x) {
+            const auto high = std::count_if(x.begin(), x.end(), [](float v) { return v > 0.0f; });
+            return 100.0f * (float)high / (float)x.size();
+        };
+        const auto square = pulse(50, false);
+        const float at50 = highPercent(square), at25 = highPercent(pulse(25, false)),
+                    at75 = highPercent(pulse(75, false)), p08At50 = highPercent(pulse(50, true));
+        const float second = 20.0f * std::log10(amplitudeAt(square, 440.0) / amplitudeAt(square, 220.0));
+        std::printf("  PULSE 25, 50, 75: %.1f, %.1f, %.1f %% high ('08 mode 50: %.1f); 50's 2nd harmonic %.1f dB\n",
+                    at25, at50, at75, p08At50, second);
+        CHECK(std::fabs(at50 - 50.0f) < 2.0f && second < -30.0f, "PULSE 50: %.1f %% high, 2nd harmonic %.1f dB", at50,
+              second);
+        CHECK(std::fabs(at25 - 25.0f) < 2.0f && std::fabs(at75 - 75.0f) < 2.0f, "PULSE 25, 75: %.1f, %.1f %% high",
+              at25, at75);
+        CHECK(std::fabs(p08At50 - 50.0f) < 2.0f, "'08 mode PULSE 50: %.1f %% high", p08At50);
+    }
 }
 
 static void filterFacts() {}

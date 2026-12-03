@@ -132,8 +132,8 @@ struct Wave {
     /* The Rev2's DCO shapes, as measured from a Rev2 (recordings of every shape at SHAPE MOD 0 / 25 / 50 / 75 / 99, notes
      * E0 to G6): SHAPE MOD is a pulse width for every shape. At 0 the plain wave; turned up, a pulse of that width is
      * added (the saw gets a second drop that moves from the end to the start, the triangle and saw+tri a step that moves
-     * from the start to the end), and PULSE is that pulse alone (0: a needle, 50: about a square at 64 %, 99: a needle
-     * the other way). Measured fits: within 10 to 20 % of the recordings' shape (the old model: 45 to 65 %). */
+     * from the start to the end); PULSE's width is SHAPE MOD in percent, as both manuals say (the recordings put 50 at
+     * 64 %). Measured fits: within 10 to 20 % of the recordings' shape (the old model: 45 to 65 %). */
     int shape = 1;
     float pk = 0.5f;                  /* the triangle's peak */
     float sw = 0.0f, spos = 0.5f;     /* the added pulse: its step (down) and where */
@@ -171,9 +171,9 @@ struct Wave {
                 spos = w;
             }
             break;
-        case 4:                               /* PULSE: 0.01 to 0.985 */
+        case 4:                               /* PULSE: SHAPE MOD / 100, at least 0.01 (0 plays as 1) */
             wPul = 1.0f;
-            pw = clampf(0.01f + 1.26f * m, 0.01f, 0.985f);
+            pw = maxf(0.99f * m, 0.01f);
             dc = 2.0f * pw - 1.0f;
             break;
         default: break;
