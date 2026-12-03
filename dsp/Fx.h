@@ -70,7 +70,11 @@ public:
         wantOn = on_;
         wantType = type_;
         tMix = clampf(mix_, 0.0f, 127.0f) / 127.0f;
-        tP1 = clampf(p1_, 0.0f, 255.0f);
+        float p1 = clampf(p1_, 0.0f, 255.0f);
+        /* estimate: a new P1 restarts these LFOs, so modulation steps (guyaguy) */
+        if ((int)p1 != (int)tP1 && (wantType == FX_PHASER_HI || wantType == FX_PHASER_LO || wantType == FX_FLANGER1))
+            lfoPh = 0.0f;
+        tP1 = p1;
         tP2 = clampf(p2_, 0.0f, 127.0f);
         synced = synced_;
         syncTime = syncTime_ < 0 ? 0 : syncTime_ > 10 ? 10 : syncTime_;

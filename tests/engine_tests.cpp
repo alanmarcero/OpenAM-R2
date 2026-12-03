@@ -1987,6 +1987,30 @@ static void effectFacts()
             worst = std::max({worst, std::fabs(unison[i] - want1[i]), std::fabs(octave[i] - want2[i])});
         CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off the lowest key's pitch (by up to %.6f)", worst);
     }
+    /* PHASER HIGH, PHASER LOW and FLANGER 1 restart their LFO when P1 moves, so modulation steps: two that ran 1 s and
+     * 1.3 s before P1 moves give the same output after it; PHASER MST and FLANGER 2 do not */
+    {
+        auto after = [&noise](int type, int before) {
+            Fx fx;
+            fx.prepare(48000.0f);
+            fx.set(true, type, 127.0f, 100.0f, 127.0f, false, 3, 120.0f, 0.0f);
+            std::vector<float> L((size_t)before, 0.0f), R = L;
+            fx.process(L.data(), R.data(), before);
+            fx.set(true, type, 127.0f, 150.0f, 127.0f, false, 3, 120.0f, 0.0f);
+            L = R = noise;
+            fx.process(L.data(), R.data(), (int)L.size());
+            return L;
+        };
+        for (int type : {FX_PHASER_HI, FX_PHASER_LO, FX_FLANGER1, FX_PHASER_MST, FX_FLANGER2}) {
+            const std::vector<float> a = after(type, 48000), b = after(type, 62400);
+            float worst = 0.0f;
+            for (size_t i = 0; i < a.size(); i++)
+                worst = std::max(worst, std::fabs(a[i] - b[i]));
+            const bool steps = type != FX_PHASER_MST && type != FX_FLANGER2;
+            CHECK(steps ? worst < 1e-4f : worst > 0.01f, "fx: %s after P1 moves, two runs differ by up to %f",
+                  FXTYPE_NAME[type], worst);
+        }
+    }
     /* BBD DELAY at P2 127 loops without end: a 50 ms burst of 100 Hz keeps its level from the 1st repeat to the 10th
      * (within 1 dB), 187.6 ms apart at P1 0 */
     {
