@@ -1444,6 +1444,17 @@ static float sourceHz(const Program &p, int src, float v)
     return pitchHz(e, 48000.0);
 }
 
+/* the rms of note 57 from 0.1 s to 0.2 s */
+static float heldRms(const Program &p)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.noteOn(57, 1.0f);
+    run(e, 4800);
+    return run(e, 4800).rms;
+}
+
 static void modulationFacts()
 {
     Program tri;
@@ -1477,17 +1488,9 @@ static void modulationFacts()
     }
     /* AMP ENV AMOUNT 127 is the top: DC at +127 to Amp Env Amount adds nothing */
     {
-        auto level = [](const Program &p) {
-            Engine e;
-            e.prepare(48000.0);
-            e.setProgram(p);
-            e.noteOn(57, 1.0f);
-            run(e, 4800);
-            return run(e, 4800).rms;
-        };
         Program half = tri;
         half.layer[0][L_ASUS] = 64;                /* (at full sustain the VCA's own limit hides the sum) */
-        const float plain = level(half), raised = level(withSlot(half, MS_DC, 127, MD_AENV_AMT));
+        const float plain = heldRms(half), raised = heldRms(withSlot(half, MS_DC, 127, MD_AENV_AMT));
         CHECK(plain > 0.01f && std::fabs(raised / plain - 1.0f) < 0.001f,
               "DC +127 to Amp Env Amount at 127: rms %.4f, not %.4f", raised, plain);
     }
@@ -1570,6 +1573,21 @@ static void modulationFacts()
         const float semis = 12.0f * std::log2(sourceHz(p, MS_MODWHEEL, 1.0f) / still);
         CHECK(std::fabs(still - 220.0f) < 0.5f && std::fabs(semis - 3.75f) < 0.04f,
               "Mod Wheel +30 to LFO 1 Amount: %.1f Hz at 0, %+.2f semitones at full", still, semis);
+    }
+    /* the "gated VCA": LFO 1, a square at 127 to VCA, with AMP ENV AMOUNT 0, opens it as far as VCA LEVEL 127 does */
+    {
+        Program gated = tri;
+        gated.layer[0][L_AENV_AMT] = 0;
+        Program open = gated;
+        open.layer[0][L_VCA_LEVEL] = 127;
+        int16_t *Q = gated.layer[0] + L_LFO1;
+        Q[LFO_FREQ] = 0;
+        Q[LFO_SHAPE] = LS_SQUARE;
+        Q[LFO_AMT] = 127;
+        Q[LFO_DEST] = MD_VCA;
+        Q[LFO_KEY] = 1;
+        const float a = heldRms(gated), b = heldRms(open);
+        CHECK(b > 0.01f && std::fabs(a / b - 1.0f) < 0.001f, "LFO 1 square at 127 to VCA: rms %.4f, not %.4f", a, b);
     }
     /* '08 destinations 6-43 are one higher on the Rev2 (Sub Osc at 6): the mod wheel's 5, 9 and 19 */
     {

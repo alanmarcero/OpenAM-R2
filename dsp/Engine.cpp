@@ -1074,11 +1074,14 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     const int16_t *P = ly.P;
     const float *old = v.dst;                    /* estimate: the last chunk's, for the modulation of an amount */
     float d[NMODDST] = {};
-    /* the LFOs: AMOUNT is a quarter of a matrix amount (measured on pitch, estimated elsewhere) */
+    /* the LFOs: AMOUNT is a quarter of a slot's unit on pitch (measured) and a full unit on the VCA, where a square
+     * at 127 opens it fully (Rev2 guide p.29) */
+    /* estimate: a full unit on the other destinations; AMOUNT sets the peak, not peak to peak */
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
         float amt = clampf((float)Q[LFO_AMT] + old[MD_LFO1_AMT + k] + old[MD_LFO_AMT], 0.0f, 127.0f);
-        d[Q[LFO_DEST]] += src[MS_LFO1 + k] * amt * 0.25f;
+        const bool pitch = Q[LFO_DEST] >= MD_OSC1_FREQ && Q[LFO_DEST] <= MD_OSC_FREQ;
+        d[Q[LFO_DEST]] += src[MS_LFO1 + k] * amt * (pitch ? 0.25f : 1.0f);
     }
     /* estimate: ENV 3 adds amount x level in the destination's own units, as a matrix slot does (on pitch, 2 units a
      * semitone) */
