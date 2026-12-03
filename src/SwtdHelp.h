@@ -165,7 +165,7 @@ private:
         {
             auto r = juce::Rectangle<float>(0, 0, (float)w, (float)h).reduced(0.5f);
             g.setColour(juce::Colour(0xf21d1e21)); g.fillRoundedRectangle(r, 4.0f);
-            g.setColour(rvui::col::legend.withAlpha(0.3f)); g.drawRoundedRectangle(r, 4.0f, 1.0f);
+            g.setColour(rvui::col::ink.withAlpha(0.3f)); g.drawRoundedRectangle(r, 4.0f, 1.0f);
             juce::TextLayout tl; tl.createLayout(text(tip), (float)(W - 2 * P));
             tl.draw(g, juce::Rectangle<float>((float)P, (float)P - 2.0f, (float)(w - 2 * P), (float)(h - 2 * P + 2)));
         }
@@ -173,10 +173,10 @@ private:
         {
             juce::AttributedString as;
             auto lines = juce::StringArray::fromLines(tip);
-            as.append(lines[0], nameFont(), rvui::col::legend);
+            as.append(lines[0], nameFont(), rvui::col::ink);
             if (lines.size() > 1) {
                 lines.remove(0);
-                as.append("\n" + lines.joinIntoString(" "), textFont(), rvui::col::legend.withAlpha(0.8f));
+                as.append("\n" + lines.joinIntoString(" "), textFont(), rvui::col::ink.withAlpha(0.8f));
             }
             as.setWordWrap(juce::AttributedString::byWord);
             as.setLineSpacing(2.0f);

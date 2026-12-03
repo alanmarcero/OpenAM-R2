@@ -1,22 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
-/* The things on the panel, rendered (SUPER GEMEIN's way, on the Rev2's black steel): the knobs and buttons as solid
- * black plastic, each with its traced shadow, under one fixed lamp. */
+/* The knobs, rendered at the screen's own pixel density: the Rev2's one knob (black fluted plastic flaring to a
+ * skirt, a polished chrome bevel round a dark spun top), seen a little from in front, lit from the top left. */
 #pragma once
 #include <juce_graphics/juce_graphics.h>
 
 namespace rvart {
 
-enum Tone { WHITE, CYAN, DARK, BLACK };
-
-void releaseRendered();                   /* (the rendered parts, freed with the last window) */
-
-/* a knob (ribbed skirt, rounded edge, dished top; seen a little from in front, lit by the lamp), its shadow traced on
- * the panel: r its square (the knob 84 % of it); the pointer: the printed line (pos 0..1 over +-sweep pi) */
-void knobBody(juce::Graphics &g, juce::Rectangle<float> r, int seed, Tone tone);
-void knobPointer(juce::Graphics &g, juce::Rectangle<float> r, float pos, float sweep, Tone tone, int seed = 0);
-/* a square button: its plastic cap (style 0 light, 1 dark, 2 the Rev2's frosted blue-grey), pressed or not, its use;
- * r the cap */
-void buttonBody(juce::Graphics &g, juce::Rectangle<float> r, int style, bool down, int seed);
+/* a knob standing at c (face millimetres), its shadow on the face; seed: its flutes' turn, its top's sheen */
+void knobBody(juce::Graphics &g, juce::Point<float> c, int seed);
+/* a pot's pointer: the white line on its top, angle in radians (0 up, clockwise) */
+void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle);
 
 } // namespace rvart

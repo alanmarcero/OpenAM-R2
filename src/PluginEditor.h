@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
-/* The editor: the Prophet Rev2 desktop module's front panel, drawn at 1625 x 742 and scaled to the window (drag the
- * corner). Its top strip (MASTER VOLUME, MODULATION, RATE/TIME, GLIDE, UNISON, HOLD, MISC PARAMS, the display with
- * PARAMETER, VALUE, PROGRAM and BANK, the program and layer buttons, the name), then LOW FREQUENCY OSCILLATORS,
- * CLOCK, ARP, SEQUENCER, EFFECT, AUXILIARY ENVELOPE, then
+/* The editor: the Prophet Rev2 desktop module's front panel, drawn at 1864 x 714 and scaled to the window (drag the
+ * corner). Its top strip (MASTER VOLUME, MODULATION, DETUNE and VOICES, RATE/TIME, GLIDE, UNISON, HOLD, MISC PARAMS,
+ * the display with PARAMETER, VALUE, PROGRAM and BANK, the program and layer buttons, the name), then LOW FREQUENCY
+ * OSCILLATORS, CLOCK, ARP, SEQUENCER, EFFECT, AUXILIARY ENVELOPE, then
  * OSCILLATORS, LOW-PASS FILTER, AMPLIFIER. No keys: played from MIDI (the standalone app: a MIDI keyboard).
  *
  * The OLED works as the Rev2's: it shows what was touched last; MISC PARAMS, the modulation's SOURCE and
@@ -20,7 +20,7 @@
 class ReevesPanel : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr int W = 1625, H = 742;
+    static constexpr int W = 1864, H = 714;
     explicit ReevesPanel(ReevesProcessor &);
     ~ReevesPanel() override;
     void paint(juce::Graphics &) override;
@@ -68,7 +68,7 @@ public:
 private:
     void timerCallback() override;
     void build();
-    void paintBackground(juce::Graphics &, float sc);
+    void paintBackground(juce::Graphics &);
 
     rvui::Look look;
     std::vector<std::unique_ptr<juce::Component>> parts;
@@ -92,7 +92,7 @@ private:
     ReevesProcessor &proc;
     juce::SharedResourcePointer<rvui::UiResources> resources;   // (before the panel: freed after it)
     ReevesPanel panel;
-    szoom::Driver zoom{*this, panel, (float)ReevesPanel::W, (float)ReevesPanel::H, rvui::col::legend, rvui::col::legend, &panel.sharp};
+    szoom::Driver zoom{*this, panel, (float)ReevesPanel::W, (float)ReevesPanel::H, rvui::col::ink, rvui::col::ink, &panel.sharp};
     /* tooltips (the control under the mouse: its name and a line on what it does; SwtdHelp.h) */
     swtd::Tips tips { this, "openamr2", kTips };
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ReevesEditor)

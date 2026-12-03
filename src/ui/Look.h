@@ -1,23 +1,29 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
-/* The look of a Prophet Rev2: a black panel with white legends and white section frames (the name set in the frame's
- * top line), black knurled knobs with a chrome ring, a dark cap and a white line (PROPHET 67's), white scale ticks
- * around them, small dark buttons with a fine grid that light red, small square red LEDs, a white-on-black OLED,
- * walnut end cheeks and the keyboard. The fonts are embedded (Saira's static cuts: SIL OFL, fonts/). */
+/* The look of the Rev2 desktop module's face: matte charcoal steel with one white ink for every legend and frame,
+ * grey rubber buttons in black bezels that glow red, small red LEDs, a black OLED, oiled mahogany cheeks; the knobs
+ * are rendered (Render.h). Every function draws in the face's millimetres (x 0 its left edge, y 0 its rear edge) and
+ * takes the pixel density from the Graphics. The fonts are embedded (Saira's static cuts: SIL OFL, fonts/). */
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
-#include <vector>
 
 namespace rvui
 {
+inline constexpr float MM = 3.58f;                   /* panel units a millimetre */
+inline constexpr float X0 = -14.7f, Y0 = -2.5f;      /* the panel's top left: the left cheek's outer edge, its rear end */
+inline constexpr float FACE_W = 491.3f, FACE_H = 193.6f;
+
 namespace col
 {
-const juce::Colour panelTop{0xff19191b}, panelBottom{0xff111112}, frame{0xffe9e8e4}, legend{0xfff4f3ef},
-    dim{0xff9a9a96}, accent{0xffd49a3c}, redLed{0xffff2d1c}, oledBg{0xff030406}, oled{0xffd8ecff}, oledDim{0xff5b6b7a};
+const juce::Colour face{0xff2f3032}, ink{0xfff2f3f3}, gap{0xff050505}, wood{0xff8a5a3e}, cap{0xff5c5b5d},
+    bezel{0xff050505}, litBody{0xfff01a2c}, litCore{0xffffd2c4}, ledOff{0xff8a2e26}, ledBody{0xffff6a3c},
+    ledCore{0xfffff8b0}, ledHalo{0xffe0201a}, glass{0xff050608}, oled{0xffe8fbff}, oledDim{0xff66737a}, menu{0xff1d1e21};
 }
 
 /* Saira: Bold (the print), SemiCondensed Bold, SemiCondensed Medium (the OLED, menus), ExtraBold Expanded (the name) */
 enum class Face { bold, condensed, oled, wordmark };
+/* the print's kinds, each its cut, cap height and tracking */
+enum class Role { title, label, mixed, numeral, jack, led, small, wordmark };
 
 /* the fonts: they live while an editor is open (a SharedResourcePointer in each) */
 struct UiResources
@@ -26,7 +32,8 @@ struct UiResources
     ~UiResources();
 };
 juce::Font font(Face f, float height);
-float textWidth(const juce::Font &, const juce::String &);
+/* a font whose capitals stand cap high */
+juce::Font capFont(Face f, float cap);
 
 class Look : public juce::LookAndFeel_V4
 {
@@ -41,23 +48,33 @@ public:
     void drawPopupMenuBackground(juce::Graphics &, int w, int h) override;
 };
 
-/* a knob in r (square): pos 0..1; bipolar: '-' and '+' at the ends of its scale */
-void drawKnob(juce::Graphics &, juce::Rectangle<float> r, float pos, bool bipolar, bool endless = false, bool pointer = true);
-/* the scale printed round a knob */
-void drawKnobScale(juce::Graphics &, juce::Rectangle<float> r, bool bipolar);
-/* its white line alone (a knob's body is drawn once and kept: only the line moves) */
-void drawKnobPointer(juce::Graphics &, juce::Rectangle<float> r, float pos, bool endless);
-/* a Rev2 button: dark with a fine grid, lit red when on */
-void drawButton(juce::Graphics &, juce::Rectangle<float> r, bool on, bool down, bool over);
-/* over a rendered cap: lit red, pressed, under the mouse */
-void drawButtonLight(juce::Graphics &, juce::Rectangle<float> r, bool on, bool down, bool over);
-/* a small square LED */
-void drawLed(juce::Graphics &, juce::Point<float> c, float size, float level);
-void drawSection(juce::Graphics &, juce::Rectangle<float> r, const juce::String &title);
-void drawLegend(juce::Graphics &, const juce::String &, juce::Rectangle<float>, float size = 12.0f,
-                juce::Justification j = juce::Justification::centred);
-/* the panel: black steel under a fine stippled powder coat (sc: the pixels a panel unit, for the coat's density) */
-void drawPanelFace(juce::Graphics &, juce::Rectangle<float> r, float sc);
-void drawPanelEdge(juce::Graphics &, juce::Rectangle<float> r);
-void drawWood(juce::Graphics &, juce::Rectangle<float> r, int seed);
+/* mm to panel pixels */
+juce::Rectangle<float> toPanel(juce::Rectangle<float> mm);
+/* r with its edges on whole pixels, at least one pixel each way */
+juce::Rectangle<float> snapped(juce::Graphics &, juce::Rectangle<float> r);
+
+/* one line of print in the ink: at.x its ink's left, centre or right (align -1, 0, 1), at.y its cap top */
+void drawPrint(juce::Graphics &, const juce::String &, Role, juce::Point<float> at, int align = 0);
+/* lines of print w wide, in whole pixels (at least one), their straight runs crisp: a level or upright rule from a to
+ * b (returns where it went); a box (r: its lines' centres, corners rad), with a gap in its top line if any */
+juce::Rectangle<float> drawRule(juce::Graphics &, juce::Point<float> a, juce::Point<float> b, float w);
+void drawBox(juce::Graphics &, juce::Rectangle<float> r, float rad, float w, juce::Range<float> gap = {});
+/* a section's frame (r: its lines' centres), its title in a gap in the top line */
+void drawFrame(juce::Graphics &, juce::Rectangle<float> r, const juce::String &title);
+/* the gap a frame's top line leaves for its title */
+juce::Range<float> titleGap(juce::Rectangle<float> r, const juce::String &title);
+
+/* a pot's printed scale: 11 ticks; bipolar: 0, - and +; oscMix: 1 and 2 beside it */
+enum class Scale { plain, bipolar, oscMix };
+void drawScale(juce::Graphics &, juce::Point<float> c, Scale);
+
+/* a button at c: its black bezel and grey cap (with the panel); lit, held or under the mouse (live) */
+void drawButton(juce::Graphics &, juce::Point<float> c, bool wide);
+void drawButtonState(juce::Graphics &, juce::Point<float> c, bool wide, bool lit, bool down, bool over);
+juce::Rectangle<float> buttonBezel(juce::Point<float> c, bool wide);
+/* a small LED at c: level 0 unlit (with the panel), above 0 lit (live, with its glow) */
+void drawLed(juce::Graphics &, juce::Point<float> c, float level);
+
+/* the face, the gap round it, the cheeks */
+void drawFace(juce::Graphics &);
 } // namespace rvui
