@@ -409,29 +409,49 @@ int main()
             CHECK(std::fabs(cents) < 5.0f, "%s: %.1f Hz, not %.1f", what[i], got[i], want[i]);
         }
     }
-    /* the filter envelope's attack takes the Rev2's measured time (50 %: 366 ms) */
+    /* envelope times: ATTACK to full level, DECAY and RELEASE to -40 dB */
     {
-        Engine e;
-        e.prepare(48000.0);
-        Program p;
-        programInit(p);
-        p.layer[0][L_CUTOFF] = 39;
-        p.layer[0][L_RESO] = 0;
-        p.layer[0][L_FENV_AMT] = 167;          /* (+40, 38 semitones: up to about 185 Hz) */
-        p.layer[0][L_FATT] = 64;
-        p.layer[0][L_FSUS] = 127;
-        p.layer[0][L_ASUS] = 127;
-        p.layer[0][L_AATT] = 0;
-        e.setProgram(p);
-        e.noteOn(36, 1.0f);
-        Stats early = run(e, 1920);              /* the first 40 ms */
-        run(e, 48000 * 3 / 10 - 1920);
-        Stats late = run(e, 4800);               /* 300..400 ms */
-        run(e, 48000);
-        Stats open = run(e, 4800);
-        std::printf("  filter attack 50 %%: rms %.4f -> %.4f -> %.4f\n", early.rms, late.rms, open.rms);
-        CHECK(early.rms < 0.5f * late.rms && late.rms > 0.6f * open.rms, "filter attack time (rms %.4f %.4f %.4f)",
-              early.rms, late.rms, open.rms);
+        /* the peak of each 5 ms, the key up at 2 s */
+        auto windows = [](int stage, int value, int sustain) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_AREL] = 0;
+            p.layer[0][L_ASUS] = (int16_t)sustain;
+            p.layer[0][stage] = (int16_t)value;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(69, 1.0f);
+            std::vector<float> peak(600), L(240), R(240);
+            for (size_t w = 0; w < peak.size(); w++) {
+                if (w == 400)
+                    e.noteOff(69);
+                e.render(L.data(), R.data(), 240);
+                for (float x : L)
+                    peak[w] = std::max(peak[w], std::fabs(x));
+            }
+            return peak;
+        };
+        auto when = [](const std::vector<float> &pk, size_t lo, size_t hi, size_t from, float level) {
+            float at = level * *std::max_element(pk.begin() + (long)lo, pk.begin() + (long)hi);
+            bool up = pk[from] < at;
+            for (size_t w = from; w < pk.size(); w++)
+                if (up ? pk[w] >= at : pk[w] <= at)
+                    return (float)(w - from) * 0.005f;
+            return -1.0f;
+        };
+        float got[4] = {when(windows(L_AATT, 63, 127), 300, 400, 0, 0.98f),
+                        when(windows(L_ADEC, 63, 0), 0, 2, 0, 0.01f),
+                        when(windows(L_AREL, 64, 127), 300, 400, 400, 0.01f),
+                        when(windows(L_ADEL, 64, 127), 300, 400, 0, 0.5f)};
+        const float want[4] = {0.605f, 0.605f, 0.758f, 1.0f};
+        const char *what[4] = {"ATTACK 63", "DECAY 63", "RELEASE 64", "DELAY 64"};
+        for (int i = 0; i < 4; i++) {
+            std::printf("  %s: %.3f s\n", what[i], got[i]);
+            CHECK(std::fabs(got[i] / want[i] - 1.0f) < (i ? 0.05f : 0.1f), "%s: %.3f s, not %.3f", what[i], got[i],
+                  want[i]);
+        }
     }
     /* eight notes, the filter swept wide open and shut in big steps (a phone, a controller): never past full scale */
     {

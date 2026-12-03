@@ -90,8 +90,7 @@ public:
 private:
     struct Env {
         float v = 0.0f, dly = 0.0f;
-        float s0 = 0.0f, lo = -1.0f, hi = 1.0f;  /* where its segment started; the bounds it stops at */
-        uint8_t st = 0, seg = 0;                 /* ES_*; seg: the segment s0 belongs to */
+        uint8_t st = 0;                          /* ES_* */
     };
     enum { ES_IDLE, ES_DELAY, ES_ATT, ES_DEC, ES_REL };
 
@@ -202,6 +201,6 @@ private:
     double lfoCycle(const Layer &ly, int k) const;
     float stepsPerBeat(int l) const;
     void envGate(Env &e, const int16_t *P, int base, const Voice &v, int ei);
-    void envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, float *k, bool *lin);
+    void envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, float *k);
 };
 } // namespace rv
