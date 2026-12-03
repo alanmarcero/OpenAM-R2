@@ -1255,8 +1255,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float mix = clampf((float)P[L_OSC_MIX] + d[MD_OSC_MIX], 0.0f, 127.0f) / 127.0f;
     tgt[SM_G1] = 0.5f * minf(1.0f, 2.0f * (1.0f - mix));
     tgt[SM_G2] = 0.5f * minf(1.0f, 2.0f * mix);
-    /* (measured: at 100 the Rev2's sub is 5.5 dB under the saw's fundamental) */
-    tgt[SM_GS] = 0.148f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
+    /* (measured: at 100 the Rev2's sub is 5.5 dB under the saw, fundamental to fundamental) */
+    tgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
     tgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + d[MD_NOISE], 0.0f, 127.0f) / 127.0f * std::sqrt(sr / 44100.0f);
     if (prog.fromP08)
         tgt[SM_GN] *= 2.0f;                      /* ('08 noise is twice as loud: one report) */

@@ -104,8 +104,48 @@ static std::vector<uint8_t> fileBytes(const char *path)
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
 }
 
+/* one second of a note at 48 kHz, from 0.1 s after the key (the knobs and DC filter settle first) */
+static std::vector<float> noteSamples(const Program &p, int note)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.noteOn(note, 1.0f);
+    run(e, 4800);
+    std::vector<float> L(48000), R(48000);
+    e.render(L.data(), R.data(), 48000);
+    return L;
+}
+
+/* the amplitude of the sine at hz in one second at 48 kHz (Goertzel; exact at whole hertz) */
+static float amplitudeAt(const std::vector<float> &x, double hz)
+{
+    const double c = 2.0 * std::cos(2.0 * M_PI * hz / 48000.0);
+    double s1 = 0.0, s2 = 0.0;
+    for (float v : x) {
+        const double s = v + c * s1 - s2;
+        s2 = s1;
+        s1 = s;
+    }
+    return (float)(2.0 * std::sqrt(s1 * s1 + s2 * s2 - c * s1 * s2) / (double)x.size());
+}
+
 /* each area's tests of documented facts, one function an area */
-static void oscillatorFacts() {}
+static void oscillatorFacts()
+{
+    /* SUB OCTAVE 100: its fundamental 5.5 dB under the saw's (REEVES's recordings of a Rev2) */
+    {
+        Program saw;
+        programInit(saw);
+        Program sub = saw;
+        sub.layer[0][L_OSC_MIX] = 127;
+        sub.layer[0][L_SUB] = 100;
+        const float subAmp = amplitudeAt(noteSamples(sub, 69), 220.0), sawAmp = amplitudeAt(noteSamples(saw, 69), 440.0);
+        const float db = 20.0f * std::log10(subAmp / sawAmp);
+        std::printf("  SUB OCTAVE 100: %+.2f dB from the saw's fundamental\n", db);
+        CHECK(std::fabs(db + 5.5f) < 0.5f, "SUB OCTAVE 100: %+.2f dB from the saw's fundamental, not -5.5", db);
+    }
+}
 
 static void filterFacts() {}
 
