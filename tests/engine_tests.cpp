@@ -1134,13 +1134,45 @@ static void envelopeFacts()
         CHECK(strikes[0] >= 12 && strikes[1] == 0, "gated: %zu strikes in 2 s after the key in Normal, %zu in No Gate",
               strikes[0], strikes[1]);
     }
-    /* free LFO rates: FREQ 0 is the Rev2 manual's 0.022 Hz */
+    /* free LFO rates: FREQ 0 is the Rev2 manual's 0.022 Hz; 20, 100 and 150 are Dafonk's measured 0.400, 14.51 and
+     * 250.6 Hz */
+    {
+        const int freq[4] = {0, 20, 100, 150};
+        const float hz[4] = {0.022f, 0.400f, 14.51f, 250.6f};
+        for (int i = 0; i < 4; i++) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_LFO1 + LFO_FREQ] = (int16_t)freq[i];
+            float got = lfoRate(p, 0, 2.0f);
+            CHECK(std::fabs(got / hz[i] - 1.0f) < 0.01f, "LFO FREQ %d: %.4f Hz, not %.4f", freq[i], got, hz[i]);
+        }
+    }
+    /* synced LFOs at 120 BPM in 16ths: 32 Steps (FREQ 0) take 4 s, 2/3 Step (81) 83.3 ms, 1/16 Step (135) 7.8 ms;
+     * 1 Step (76) in 64 Trip takes 20.8 ms */
+    {
+        const int freq[4] = {0, 81, 135, 76}, divide[4] = {DV_16, DV_16, DV_16, DV_64TRIP};
+        const float period[4] = {4.0f, 0.25f / 3.0f, 0.125f / 16.0f, 0.5f / 24.0f};
+        for (int i = 0; i < 4; i++) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_LFO1 + LFO_CLK] = 1;
+            p.layer[0][L_LFO1 + LFO_FREQ] = (int16_t)freq[i];
+            p.layer[0][L_DIVIDE] = (int16_t)divide[i];
+            float got = 1.0f / lfoRate(p, 0, 2.0f);
+            CHECK(std::fabs(got / period[i] - 1.0f) < 0.01f, "synced LFO FREQ %d in %s: %.4f s, not %.4f", freq[i],
+                  DIVIDE_NAME[divide[i]], got, period[i]);
+        }
+    }
+    /* CLK SYNC is each LFO's own: LFO 1 synced at 1 Step (8 Hz in 16ths at 120 BPM), LFO 2 free at FREQ 100 */
     {
         Program p;
         programInit(p);
-        p.layer[0][L_LFO1 + LFO_FREQ] = 0;
-        float hz = lfoRate(p, 0, 2.0f);
-        CHECK(std::fabs(hz / 0.022f - 1.0f) < 0.01f, "LFO FREQ 0: %.4f Hz, not 0.022", hz);
+        p.layer[0][L_LFO1 + LFO_CLK] = 1;
+        p.layer[0][L_LFO1 + LFO_FREQ] = 76;
+        p.layer[0][L_LFO1 + LFO_N + LFO_FREQ] = 100;
+        float synced = lfoRate(p, 0, 2.0f), free = lfoRate(p, 1, 2.0f);
+        CHECK(std::fabs(synced / 8.0f - 1.0f) < 0.01f && std::fabs(free / 14.51f - 1.0f) < 0.01f,
+              "LFO 1 synced at 1 Step: %.3f Hz, not 8; LFO 2 free at FREQ 100: %.3f Hz, not 14.51", synced, free);
     }
     /* the synced LFO divisions, as the '08 manual and the Rev2's OS name them */
     {
@@ -1150,6 +1182,153 @@ static void envelopeFacts()
         for (int i = 0; i < 16; i++)
             CHECK(std::string(LFOSYNC_NAME[i]) == names[i], "synced LFO division %d: %s, not %s", i, LFOSYNC_NAME[i],
                   names[i]);
+    }
+    /* the shapes on a synced 1 s cycle (8 Steps, 16ths at 120 BPM): Triangle from 0 up to 1, down to -1 and back;
+     * Sawtooth up from 0; Reverse Sawtooth down from 1; Square 1, then 0; none of the last three below 0 */
+    {
+        const int shapes[4] = {LS_TRI, LS_SAW, LS_REVSAW, LS_SQUARE};
+        Program p;
+        programInit(p);
+        for (int k = 0; k < 4; k++) {
+            p.layer[0][L_LFO1 + k * LFO_N + LFO_SHAPE] = (int16_t)shapes[k];
+            p.layer[0][L_LFO1 + k * LFO_N + LFO_FREQ] = 18;
+            p.layer[0][L_LFO1 + k * LFO_N + LFO_CLK] = 1;
+        }
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.host(false, 0.0, 120.0, true);
+        std::vector<float> v[4];
+        float L[CH], R[CH], low = 0.0f;
+        for (int c = 0; c < 3000; c++) {
+            e.render(L, R, CH);
+            for (int k = 0; k < 4; k++)
+                v[k].push_back(e.lfoValue(0, k));
+            low = std::min({low, v[1].back(), v[2].back(), v[3].back()});
+        }
+        const int eighths[4] = {1, 2, 5, 6};
+        const float want[4][4] = {{0.5f, 1.0f, -0.5f, -1.0f},
+                                  {0.125f, 0.25f, 0.625f, 0.75f},
+                                  {0.875f, 0.75f, 0.375f, 0.25f},
+                                  {1.0f, 1.0f, 0.0f, 0.0f}};
+        for (int k = 0; k < 4; k++)
+            for (int i = 0; i < 4; i++) {
+                float got = v[k][(size_t)(375 * eighths[i] - 1)];
+                CHECK(std::fabs(got - want[k][i]) < 0.01f, "%s at %d/8 of its cycle: %.3f, not %.3f",
+                      LFOSHAPE_NAME[shapes[k]], eighths[i], got, want[k][i]);
+            }
+        CHECK(low >= 0.0f, "Sawtooth, Reverse Sawtooth and Square reach %.3f", low);
+    }
+    /* Random holds one value through each cycle, takes a new one at each wrap, and takes both signs (FREQ 100 for
+     * 20 cycles, beside a Sawtooth at the same FREQ) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_LFO1 + LFO_SHAPE] = LS_RANDOM;
+        p.layer[0][L_LFO1 + LFO_FREQ] = 100;
+        p.layer[0][L_LFO1 + LFO_N + LFO_SHAPE] = LS_SAW;
+        p.layer[0][L_LFO1 + LFO_N + LFO_FREQ] = 100;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        float L[CH], R[CH], held = e.lfoValue(0, 0), saw = e.lfoValue(0, 1), lo = 0.0f, hi = 0.0f;
+        int wraps = 0, offWrap = 0;
+        for (int c = 0; c < 4200; c++) {
+            e.render(L, R, CH);
+            bool wrapped = e.lfoValue(0, 1) < saw, changed = e.lfoValue(0, 0) != held;
+            wraps += wrapped;
+            offWrap += wrapped != changed;
+            saw = e.lfoValue(0, 1);
+            held = e.lfoValue(0, 0);
+            lo = std::min(lo, held);
+            hi = std::max(hi, held);
+        }
+        CHECK(wraps >= 20 && offWrap == 0 && lo < 0.0f && hi > 0.0f,
+              "Random over %d cycles: %d changes off a wrap, values from %.3f to %.3f", wraps, offWrap, lo, hi);
+    }
+    /* Random is each voice's own: on VCA Decay, it parts two voices' levels after its first cycle */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_ADEC] = 103;
+        p.layer[0][L_ASUS] = 0;
+        p.layer[0][L_LFO1 + LFO_SHAPE] = LS_RANDOM;
+        p.layer[0][L_LFO1 + LFO_FREQ] = 100;
+        p.layer[0][L_LFO1 + LFO_AMT] = 127;
+        p.layer[0][L_LFO1 + LFO_DEST] = MD_AENV_DEC;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        e.noteOn(64, 1.0f);
+        run(e, 24000);
+        CHECK(std::fabs(e.voiceLevel(0) - e.voiceLevel(1)) > 0.01f, "Random on VCA Decay: two voices at %.4f and %.4f",
+              e.voiceLevel(0), e.voiceLevel(1));
+    }
+    /* KEY SYNC starts a voice's LFO at phase 0: with a 1.5 Hz Square on VCA Attack (slow while high), a note at
+     * 0.4 s (phase 0.6, low) attacks slowly with KEY SYNC on and at once with it off */
+    {
+        float level[2];
+        for (int sync = 0; sync < 2; sync++) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SQUARE;
+            p.layer[0][L_LFO1 + LFO_FREQ] = 40;
+            p.layer[0][L_LFO1 + LFO_AMT] = 127;
+            p.layer[0][L_LFO1 + LFO_DEST] = MD_AENV_ATT;
+            p.layer[0][L_LFO1 + LFO_KEY] = (int16_t)sync;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            run(e, 19200);
+            e.noteOn(60, 1.0f);
+            run(e, 480);
+            level[sync] = e.voiceLevel(0);
+        }
+        CHECK(level[0] > 0.9f && level[1] < 0.5f, "a note at LFO phase 0.6: level %.3f 10 ms in, %.3f with KEY SYNC",
+              level[0], level[1]);
+    }
+    /* KEY SYNC in UNISON (Last Retrigger): a legato key keeps the LFO's phase, a key after all are up restarts it. A
+     * 0.4 Hz Square puts OSC 1 an octave up for the first 1.25 s of its cycle. */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        p.layer[0][L_UNISON] = 1;
+        p.layer[0][L_KEY_MODE] = KM_LAST_R;
+        p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SQUARE;
+        p.layer[0][L_LFO1 + LFO_FREQ] = 20;
+        p.layer[0][L_LFO1 + LFO_AMT] = 96;
+        p.layer[0][L_LFO1 + LFO_DEST] = MD_OSC1_FREQ;
+        p.layer[0][L_LFO1 + LFO_KEY] = 1;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(57, 1.0f);
+        run(e, 62400);                             /* (1.3 s: the Square's low half) */
+        e.noteOn(69, 1.0f);
+        float legato = pitchHz(e, 48000.0);
+        e.noteOff(57);
+        e.noteOff(69);
+        e.noteOn(69, 1.0f);
+        float again = pitchHz(e, 48000.0);
+        CHECK(std::fabs(legato / 440.0f - 1.0f) < 0.003f && std::fabs(again / 880.0f - 1.0f) < 0.003f,
+              "KEY SYNC in UNISON: a legato key plays %.1f Hz, not 440; a key after all are up %.1f Hz, not 880",
+              legato, again);
+    }
+    /* an LFO as a matrix source: LFO 1 (a Square at AMOUNT 0, KEY SYNC on) at 24 on OSC 1 pitch plays an octave up */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SQUARE;
+        p.layer[0][L_LFO1 + LFO_FREQ] = 0;
+        p.layer[0][L_LFO1 + LFO_KEY] = 1;
+        p.layer[0][L_MOD1 + MOD_SRC] = MS_LFO1;
+        p.layer[0][L_MOD1 + MOD_DST] = MD_OSC1_FREQ;
+        p.layer[0][L_MOD1 + MOD_AMT] = 127 + 24;
+        float hz = noteHz(p, 57);
+        CHECK(std::fabs(hz / 440.0f - 1.0f) < 0.003f, "LFO 1 at 24 through the matrix on pitch: %.1f Hz, not 440", hz);
     }
     /* '08 LFO shapes 1 and 2: a reverse sawtooth and a sawtooth */
     {
