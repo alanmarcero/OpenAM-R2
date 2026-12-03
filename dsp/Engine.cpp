@@ -286,7 +286,7 @@ void Engine::layerKey(int l, int note, float vel, bool down)
             int mode = P[L_SEQ_MODE];
             if (mode == GS_KEYSTEP)
                 gatedStep(l, true);
-            else if (!wasHeld && (mode == GS_NORMAL || mode == GS_NOGATE)) {
+            else if (mode == GS_NORMAL || mode == GS_NOGATE) {
                         ly.gStep = -1;
                 ly.gRunning = false;
             }

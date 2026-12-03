@@ -2495,6 +2495,17 @@ static void voiceFacts()
         const std::string step17 = stepNotes(e, 1);
         CHECK(step17 == "60", "a reset at track 1's step 4: clock step 17 plays %s, not 60 (step 2)", step17.c_str());
     }
+    /* Normal with a second key (Rev2 UG 1.2.4 p.52; P08 manual 1.3 p.29): each new note starts at step 1 */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}});
+        e.noteOn(48, 1.0f);
+        run(e, 4 * 48000 + 24000);
+        const int held = e.seqStep(0);
+        e.noteOn(52, 1.0f);
+        CHECK(held == 4 && e.seqStep(0) == 0, "Normal: a second key at step %d moves the sequence to step %d, not 1",
+              held + 1, e.seqStep(0) + 1);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
