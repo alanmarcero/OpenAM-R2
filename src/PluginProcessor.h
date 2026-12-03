@@ -11,7 +11,9 @@
 #include <atomic>
 #include "Engine.h"
 #include "LowSplit.h"
-#include "Presets.h"
+
+/* the '08 bank in presets/ */
+constexpr int NFACTORY = 128;
 
 class ReevesProcessor : public juce::AudioProcessor
 {
@@ -37,10 +39,11 @@ public:
      * of slots instead; the slots past the real patches are empty. */
     static constexpr int HOST_PROGRAMS = 1024;
     int getNumPrograms() override { return wrapperType == wrapperType_VST3 ? juce::jmax(HOST_PROGRAMS, programCount()) : programCount(); }
-    int programCount() const { return rv::NFACTORY + (int)userPrograms.size(); }
+    int programCount() const { return NFACTORY + (int)userPrograms.size(); }
     int getCurrentProgram() override { return program; }
     void setCurrentProgram(int index) override;
     const juce::String getProgramName(int index) override;
+    juce::String programNumber(int index) const;
     void changeProgramName(int, const juce::String &) override {}
     void getStateInformation(juce::MemoryBlock &destData) override;
     void setStateInformation(const void *data, int sizeInBytes) override;
@@ -104,6 +107,7 @@ public:
      * the number of programs (0: none in it) */
     int importRev2(const juce::File &syx);
     rv::Program currentProgram() const;         /* the sound as it is now, whole */
+    void loadBasicProgram();
     bool compare = false;                       /* COMPARE: the stored program heard, the edit kept aside */
     void setCompare(bool on);
 

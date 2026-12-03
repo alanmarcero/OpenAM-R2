@@ -343,7 +343,7 @@ public:
         auto sans = [&](float h) { return font(Face::label, h); };
         /* the top line: the program, the layer, the tempo */
         int prog = proc.getCurrentProgram();
-        String pn = prog < NFACTORY ? "F" + String(prog + 1).paddedLeft('0', 2) : "U" + String(prog - NFACTORY + 1).paddedLeft('0', 2);
+        String pn = proc.programNumber(prog);
         g.setColour(col::oled);
         g.setFont(mono(14.2f));
         auto top = in.removeFromTop(15.0f);
@@ -832,7 +832,7 @@ std::vector<Panel::Entry> Panel::entries() const
             e.lo = 0;
             e.hi = 1;
             e.get = [] { return 0; };
-            e.set = [self](int) { self->proc.setCurrentProgram(NFACTORY - 1); };
+            e.set = [self](int) { self->proc.loadBasicProgram(); };
             e.text = [](int) { return juce::String("turn VALUE"); };
             es.push_back(e);
         }
@@ -937,7 +937,7 @@ void Panel::programMenu(juce::Rectangle<int> screen)
     juce::PopupMenu m;
     m.addSectionHeader("FACTORY");
     for (int i = 0; i < NFACTORY; i++)
-        m.addItem(i + 1, "F" + juce::String(i + 1).paddedLeft('0', 2) + "   " + proc.getProgramName(i), true, i == proc.getCurrentProgram());
+        m.addItem(i + 1, proc.getProgramName(i), true, i == proc.getCurrentProgram());
     m.addSectionHeader("YOUR PROGRAMS");
     /* the user's own, then each imported bank as a menu of its own (in 128s) */
     int own = 0;

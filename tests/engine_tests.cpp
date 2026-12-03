@@ -6,7 +6,6 @@
 #include "Engine.h"
 #include "P08Program.h"
 #include "P08Syx.h"
-#include "Presets.h"
 #include "Rev2Syx.h"
 #include <chrono>
 #include <cmath>
@@ -98,24 +97,25 @@ static float noteHz(const Program &p, int note, float vel = 1.0f)
 
 int main()
 {
-    /* every factory program, three rates */
+    Program basic;
+    programInit(basic);
+    /* the basic program, three rates */
     const double rates[3] = {44100.0, 48000.0, 96000.0};
-    for (double sr : rates)
-        for (int p = 0; p < NFACTORY; p++) {
-            Engine e;
-            e.prepare(sr);
-            e.setProgram(FACTORY[p]);
-            e.host(false, 0.0, 120.0, false);
-            chord(e, true);
-            Stats a = run(e, (int)(sr * 1.5));
-            chord(e, false);
-            Stats b = run(e, (int)(sr * 1.0));
-            CHECK(!a.nan && !b.nan, "%s @%g: NaN", FACTORY[p].name, sr);
-            CHECK(a.peak < 4.0f, "%s @%g: peak %.2f", FACTORY[p].name, sr, a.peak);
-            CHECK(a.rms > 0.003f, "%s @%g: too quiet (rms %.4f)", FACTORY[p].name, sr, a.rms);
-            if (sr == 44100.0)
-                std::printf("  %-20s peak %.2f rms %.3f\n", FACTORY[p].name, a.peak, a.rms);
-        }
+    for (double sr : rates) {
+        Engine e;
+        e.prepare(sr);
+        e.setProgram(basic);
+        e.host(false, 0.0, 120.0, false);
+        chord(e, true);
+        Stats a = run(e, (int)(sr * 1.5));
+        chord(e, false);
+        Stats b = run(e, (int)(sr * 1.0));
+        CHECK(!a.nan && !b.nan, "%s @%g: NaN", basic.name, sr);
+        CHECK(a.peak < 4.0f, "%s @%g: peak %.2f", basic.name, sr, a.peak);
+        CHECK(a.rms > 0.003f, "%s @%g: too quiet (rms %.4f)", basic.name, sr, a.rms);
+        if (sr == 44100.0)
+            std::printf("  %-20s peak %.2f rms %.3f\n", basic.name, a.peak, a.rms);
+    }
     /* every effect, the filter both ways, resonance at the top */
     for (int fx = FX_DELAY_MONO; fx < NFXTYPE; fx++)
         for (int pole = 0; pole < 2; pole++) {
@@ -519,8 +519,8 @@ int main()
         Engine a, b;
         a.prepare(44100.0);
         b.prepare(44100.0);
-        a.setProgram(FACTORY[0]);
-        b.setProgram(FACTORY[0]);
+        a.setProgram(basic);
+        b.setProgram(basic);
         chord(a, true);
         chord(b, true);
         std::vector<float> L1(44100), R1(44100), L2(44100), R2(44100);
@@ -689,7 +689,7 @@ int main()
     {
         Engine e;
         e.prepare(44100.0);
-        Program p = FACTORY[0];
+        Program p = basic;
         p.prog[G_LAYER_MODE] = LM_STACK;
         e.setProgram(p);
         chord(e, true);

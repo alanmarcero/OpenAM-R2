@@ -1,11 +1,33 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 #include "PluginProcessor.h"
+#include "BinaryData.h"
+#include "P08Program.h"
+#include "P08Syx.h"
 #include "PanelDialog.h"
 #include "Rev2Syx.h"
 #include "PluginEditor.h"
 
 using namespace rv;
+
+namespace
+{
+const std::vector<Program> &factory()
+{
+    static const std::vector<Program> bank = [] {
+        std::vector<Program> list;
+        for (const auto &d : p08ReadSyx((const uint8_t *)BinaryData::AlanM_Prophet_08_Patches_rev4_syx,
+                                        (size_t)BinaryData::AlanM_Prophet_08_Patches_rev4_syxSize)) {
+            Program p;
+            p08ToProgram(d.raw.data(), p);
+            list.push_back(p);
+        }
+        jassert((int)list.size() == NFACTORY);
+        return list;
+    }();
+    return bank;
+}
+} // namespace
 
 /* ------------------------------------------------------------------------------- parameters --- */
 juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayout()
@@ -72,8 +94,8 @@ ReevesProcessor::ReevesProcessor()
     for (int p = 0; p < NPROGRAM; p++)
         pparam[p] = apvts.getParameter(PROGRAM[p].id);
     loadUserPrograms();
-    live = FACTORY[0];
-    applyProgram(FACTORY[0], true);
+    live = factory()[0];
+    applyProgram(factory()[0], true);
 }
 
 
@@ -137,17 +159,25 @@ void ReevesProcessor::setCurrentProgram(int index)
         return;
     program = index;
     compare = false;
-    applyProgram(index < NFACTORY ? FACTORY[index] : userPrograms[(size_t)(index - NFACTORY)], true);
+    applyProgram(index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)], true);
     updateHostDisplay(ChangeDetails().withProgramChanged(true));
 }
 
 const juce::String ReevesProcessor::getProgramName(int index)
 {
     if (index >= 0 && index < NFACTORY)
-        return juce::String(FACTORY[index].name);
+        return programNumber(index) + " " + factory()[(size_t)index].name;
     if (index >= NFACTORY && index < programCount())
         return juce::String(userPrograms[(size_t)(index - NFACTORY)].name);
     return {};
+}
+
+/* the bank's dumps have bank byte 1, the '08's Bank 2 */
+juce::String ReevesProcessor::programNumber(int index) const
+{
+    if (index < NFACTORY)
+        return "2-" + juce::String(index + 1).paddedLeft('0', 3);
+    return "U" + juce::String(index - NFACTORY + 1).paddedLeft('0', 2);
 }
 
 juce::String ReevesProcessor::programName() const
@@ -196,11 +226,19 @@ void ReevesProcessor::setCompare(bool on)
     if (on) {
         editKept = currentProgram();
         compare = true;
-        applyProgram(program < NFACTORY ? FACTORY[program] : userPrograms[(size_t)(program - NFACTORY)], true);
+        applyProgram(program < NFACTORY ? factory()[(size_t)program] : userPrograms[(size_t)(program - NFACTORY)], true);
     } else {
         compare = false;
         applyProgram(editKept, true);
     }
+}
+
+void ReevesProcessor::loadBasicProgram()
+{
+    Program p;
+    programInit(p);
+    compare = false;
+    applyProgram(p, true);
 }
 
 juce::File ReevesProcessor::programFolder()
