@@ -121,6 +121,7 @@ private:
         bool pend = false;
         float panSlot = 0.0f;                    /* its place in PAN SPREAD (-1..1) */
         float press = 0.0f;
+        float lastOut = 0.0f;                    /* its last output sample: the Audio Out source */
     };
 
     struct Layer {
@@ -155,7 +156,7 @@ private:
         int gStep = 0;
         float gVal[4] = {}, gTarget[4] = {}, gSlew[4] = {};
         bool gRunning = false;
-        float outLvl = 0.0f, lastOut = 0.0f;
+        float outLvl = 0.0f;
         float trackHz = 0.0f;
         float dcL = 0, dcR = 0, dcxL = 0, dcxR = 0;   /* the DC blocker */
         float fxDst[3] = {};                     /* FX MIX, P1, P2 from the newest voice's modulation */

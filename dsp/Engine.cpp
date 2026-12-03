@@ -1201,7 +1201,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     src[MS_NOTE] = (float)v.note / 127.0f;     /* estimate: / 127 (the research reads / 128) */
     src[MS_NOISE] = rndF(v.seed);              /* estimate: a new value each chunk */
     src[MS_DC] = 1.0f;
-    src[MS_AUDIO] = ly.lastOut;                /* estimate: the layer's output after its effect, one chunk late */
+    src[MS_AUDIO] = v.lastOut;                 /* after its VCA (Rev2 guide p.72); estimate: with PROGRAM VOLUME */
     modulate(v, ly, src);
     const float *d = v.dst;
 
@@ -1463,6 +1463,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         if (cur[SM_BASE] > 0.0f && v.fade < 1.0f)
             amp *= v.fade;
         float out = y * amp * cur[SM_PGM] * 0.9f;
+        v.lastOut = out;
         float p0 = cur[SM_PAN];
         float gl = minf(1.0f, 1.0f - p0), gr = minf(1.0f, 1.0f + p0);   /* estimate: a balance law */
         Lo[s] += out * gl;
@@ -1578,7 +1579,6 @@ void Engine::chunk()
         ly.dcL = flushDn(ly.dcL);
         ly.dcR = flushDn(ly.dcR);
         ly.fx.process(bufL[l], bufR[l], CH);
-        ly.lastOut = 0.5f * (bufL[l][CH - 1] + bufR[l][CH - 1]);
     }
     /* a soft limit from -2 dB to -0.2 dB after MASTER VOLUME, so no volume setting clips */
     auto safe = [](float x) {

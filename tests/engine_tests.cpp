@@ -1455,6 +1455,21 @@ static float heldRms(const Program &p)
     return run(e, 4800).rms;
 }
 
+/* the notes from 0.1 s to 0.2 s: left, then right */
+static std::vector<float> heldStereo(const Program &p, const std::vector<int> &notes)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    for (int n : notes)
+        e.noteOn(n, 1.0f);
+    run(e, 4800);
+    std::vector<float> L(4800), R(4800);
+    e.render(L.data(), R.data(), 4800);
+    L.insert(L.end(), R.begin(), R.end());
+    return L;
+}
+
 static void modulationFacts()
 {
     Program tri;
@@ -1496,24 +1511,30 @@ static void modulationFacts()
     }
     /* Pan Mod Mode Alternate: DC at +127 to Pan at PAN SPREAD 0 plays as PAN SPREAD 127 */
     {
-        auto play = [](const Program &p) {
-            Engine e;
-            e.prepare(48000.0);
-            e.setProgram(p);
-            e.noteOn(48, 1.0f);
-            e.noteOn(60, 1.0f);
-            std::vector<float> L(4800), R(4800);
-            e.render(L.data(), R.data(), 4800);
-            L.insert(L.end(), R.begin(), R.end());
-            return L;
-        };
         Program spread = tri;
         spread.layer[0][L_PAN_SPREAD] = 127;
-        const std::vector<float> moved = play(withSlot(tri, MS_DC, 127, MD_PAN)), wide = play(spread);
+        const std::vector<float> moved = heldStereo(withSlot(tri, MS_DC, 127, MD_PAN), {48, 60});
+        const std::vector<float> wide = heldStereo(spread, {48, 60});
         float diff = 0.0f;
         for (size_t i = 0; i < wide.size(); i++)
             diff = std::max(diff, std::fabs(moved[i] - wide[i]));
         CHECK(diff < 1e-6f, "Alternate: DC +127 to Pan at PAN SPREAD 0 differs from PAN SPREAD 127 by %.3g", diff);
+    }
+    /* Audio Out is each voice's own output after its VCA. At +127 to Osc 1 Freq it changes note 48, and note 55
+     * held with it, on the right at PAN SPREAD 127, leaves note 48's left side as it was */
+    {
+        Program wide = tri;
+        wide.layer[0][L_PAN_SPREAD] = 127;
+        const Program fm = withSlot(wide, MS_AUDIO, 127, MD_OSC1_FREQ);
+        const std::vector<float> plain = heldStereo(wide, {48}), alone = heldStereo(fm, {48});
+        const std::vector<float> joined = heldStereo(fm, {48, 55});
+        float moved = 0.0f, crossed = 0.0f;
+        for (size_t i = 0; i < 4800; i++) {
+            moved = std::max(moved, std::fabs(alone[i] - plain[i]));
+            crossed = std::max(crossed, std::fabs(joined[i] - alone[i]));
+        }
+        CHECK(moved > 0.01f && crossed < 1e-6f, "Audio Out +127 to Osc 1 Freq: moves note 48 by %.3g; note 55 by %.3g",
+              moved, crossed);
     }
     /* each controller route at +24 to Osc 1 Freq: an octave up with its source at full, no change at 0 */
     {
