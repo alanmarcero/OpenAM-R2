@@ -192,7 +192,7 @@ example; estimate; `Engine.cpp:modulate`, `voiceChunk`).
 | LFO AMOUNT elsewhere | a full unit, so a square at 127 to the VCA opens it fully from VCA LEVEL 0 | UG p.29 (the gated VCA); factory programs that open only through an LFO | documented (one source) on the VCA; an estimate elsewhere | `Engine.cpp:modulate` |
 | Cutoff | a semitone a unit; Note Number at a total of 128 tracks 1.01 semitones a key | presetpatch; creativespiral (topic 3203) | measured (one source) | `Engine.cpp:voiceChunk` |
 | Destinations stored 0 to 127 | a step a unit | presetpatch's formula | estimate | `Engine.cpp:modulate` |
-| SHAPE MOD | a quarter step a unit, held to 0 to 99; a full step sweeps many factory pulses past their silent ends | routes in the factory banks and Alan's bank | estimate | `Engine.cpp:voiceChunk` |
+| SHAPE MOD | a quarter step a unit from every source, LFOs included, held to 0 to 99; a full step sweeps many factory pulses past their silent ends | routes in the factory banks and Alan's bank | estimate | `Engine.cpp:voiceChunk` |
 | LFO FREQ | a step a unit, held to 0 to 150; synced LFOs ignore it | Proton (topic 1790) | estimate | `Engine.cpp:lfoHz` |
 | FX P1 | two steps a unit, held to 0 to 255 | none | estimate | `Engine.cpp:chunk` |
 
@@ -332,7 +332,7 @@ copies each field the two synths share; these rows are what differs.
 |---|---|---|---|---|
 | Missing parts | the sub, NOTE RESET, effect, poly sequencer, chord, Repeats, Relatch and Pan Mod Mode keep the Basic Program's values | P08 pp.13-15, p.45; the Rev2 bank's A/D Test import | documented | `P08Program.cpp:p08ToProgram` |
 | Shapes | 0 Off, 1 Saw, 2 Triangle, 3 Saw/Tri, 4 to 103 a pulse of width b - 4 | P08 p.14, p.45 | documented | `P08Program.cpp:makeFields` |
-| SHAPE MOD | reaches only the pulse; a pulse below width 0.5 or from 98.5 is off, under modulation too, and AUDIO MOD counts it as off | andy_seq (topic 1573); P08 p.14 | documented | `Engine.cpp:voiceChunk` |
+| SHAPE MOD | reaches only the pulse, and modulation moves it a quarter step a unit, as in Rev2 programs; a pulse below width 0.5 or from 98.5 is off, under modulation too, and AUDIO MOD counts it as off | andy_seq (topic 1573); P08 p.14 | documented; the quarter step and the modulated ends an estimate | `Engine.cpp:voiceChunk` |
 | OSC SLOP | 0 to 5, doubled on load | Sequential's own conversion of A/D Test and Filter Test | measured | `P08Program.cpp:makeFields` |
 | Noise | twice the gain | Fuseball (topic 2712: '08 18 matches Rev2 36) | estimate | `Engine.cpp:voiceChunk` |
 | GLIDE | on when either glide is above 0 | P08 p.14 (no switch) | documented | `P08Program.cpp:decodeLayer` |
@@ -367,6 +367,7 @@ copies each field the two synths share; these rows are what differs.
 | Velocity | a filter envelope at ±64 and VELOCITY 64, played over MIDI at 1, 64 and 127 |
 | LFO rates | the period at FREQ 0, 30, 60, 90, 120 and 150 |
 | LFO AMOUNT off pitch | an LFO square at 127 to the cutoff, against a slot at 32 and at 127 |
+| SHAPE MOD modulation | a scope on a pulse at SHAPE MOD 50 under DC at +100 in a slot (the engine plays 75) and under an LFO square at 127 |
 | Gate lengths and swing | MIDI out of the arp and poly sequencer at 8 Swing and 16 Half |
 | Unison detune | the beats of two- and four-voice stacks at OSC SLOP 0 and DETUNE 1, 8 and 16 |
 | Stealing | 17 keys held in turn on a 16-voice Rev2: which voice the 17th takes |
