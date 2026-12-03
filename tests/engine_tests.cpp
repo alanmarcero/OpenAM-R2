@@ -1696,6 +1696,30 @@ static void effectFacts()
         fx.process(L.data(), R.data(), 48000);
         CHECK(L == R && *std::max_element(L.begin(), L.end()) > 0.1f, "fx: Delay Mono's echo of a left impulse");
     }
+    /* DDL STEREO crosses its feedback: a left impulse repeats on the right after 145 ms (P1 50), then on the left; a
+     * centred one repeats in the centre */
+    {
+        auto run = [](bool centred, std::vector<float> &L, std::vector<float> &R) {
+            Fx fx;
+            fx.prepare(48000.0f);
+            fx.set(true, FX_DDL_STEREO, 127.0f, 50.0f, 64.0f, false, 3, 120.0f, 0.0f);
+            L.assign(48000 + 24000, 0.0f);
+            R.assign(L.size(), 0.0f);
+            L[48000] = 1.0f;
+            R[48000] = centred ? 1.0f : 0.0f;
+            fx.process(L.data(), R.data(), (int)L.size());
+        };
+        auto onset = [](const std::vector<float> &y) {
+            return (int)(std::find_if(y.begin() + 48000, y.end(), [](float x) { return std::fabs(x) > 0.01f; }) -
+                         y.begin()) - 48000;
+        };
+        std::vector<float> L, R;
+        run(false, L, R);
+        const int right = onset(R), left = onset(L);
+        run(true, L, R);
+        CHECK(std::abs(right - 6957) < 48 && std::abs(left - 2 * 6957) < 48 && L == R,
+              "fx: DDL Stereo's left impulse repeats on the right at %d and on the left at %d samples", right, left);
+    }
     /* echo times once the time settles: the measured free times (BBD Delay's within its wobble), and the synced note
      * values at 120 BPM, halved while over a second */
     {

@@ -217,14 +217,14 @@ private:
                 y = bbdLp[0];
                 dl[0][(size_t)dlW] = in + softT(y * fb);   /* estimate: a soft clip */
                 yl = yr = y;
-            } else if (type == FX_DDL_STEREO) {                     /* estimate: ping-pong, the first repeat left */
+            } else if (type == FX_DDL_STEREO) {                     /* estimate: cross-feedback (Razmo, maxter) */
                 float a = rd(dl[0], dlN, dlW, d), b = rd(dl[1], dlN, dlW, d);
                 bbdLp[0] += (a - bbdLp[0]) * eck;
                 bbdLp[1] += (b - bbdLp[1]) * eck;
                 a = bbdLp[0];
                 b = bbdLp[1];
-                dl[0][(size_t)dlW] = 0.5f * (x0 + x1) + b * fb;   /* estimate: a mono input */
-                dl[1][(size_t)dlW] = a * fb;
+                dl[0][(size_t)dlW] = x1 + b * fb;                  /* each side's first repeat on the other side */
+                dl[1][(size_t)dlW] = x0 + a * fb;
                 yl = a;
                 yr = b;
             } else {                                               /* estimate: BBD: dark and darker, saturating */
