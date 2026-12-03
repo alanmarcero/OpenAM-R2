@@ -1629,6 +1629,21 @@ static void effectFacts()
         CHECK(L[0] != noise[0] && std::equal(L.begin() + 600, L.end(), noise.begin() + 600),
               "fx: switched off, the effect still acts after its fade");
     }
+    /* switched off and on again before an echo is due, a delay never plays it */
+    {
+        Fx fx;
+        fx.prepare(48000.0f);
+        fx.set(true, FX_DELAY_MONO, 127.0f, 50.0f, 0.0f, false, 3, 120.0f, 0.0f);
+        std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
+        L[0] = R[0] = 1.0f;
+        fx.process(L.data(), R.data(), 4800);
+        fx.set(false, FX_DELAY_MONO, 127.0f, 50.0f, 0.0f, false, 3, 120.0f, 0.0f);
+        fx.process(L.data() + 4800, R.data() + 4800, 960);
+        fx.set(true, FX_DELAY_MONO, 127.0f, 50.0f, 0.0f, false, 3, 120.0f, 0.0f);
+        fx.process(L.data() + 5760, R.data() + 5760, 48000 - 5760);
+        CHECK(std::all_of(L.begin(), L.end(), [](float x) { return x == 0.0f; }),
+              "fx: an echo from before the effect was switched off still plays");
+    }
     /* MIX 0 is all dry and 127 all wet: noise through Reverb at 0 comes out as it went in, and an impulse through
      * Delay Mono at 127 is gone at its own time */
     {

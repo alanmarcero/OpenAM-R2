@@ -98,10 +98,8 @@ public:
                 xf -= kx;
                 if (xf <= 0.0f) {
                     xf = 0.0f;
-                    if (wantType != type) {
-                        type = wantType;
-                        clearState();
-                    }
+                    type = wantType;
+                    clearState();               /* estimate: off empties the lines too, so no old tail comes back */
                 }
             } else if (wantType == type && wantRun && xf < 1.0f) {
                 xf = minf(1.0f, xf + kx);
@@ -113,7 +111,7 @@ public:
             float x0 = L[i], x1 = R[i];
             if (!on) {                       /* off: the dry as it is */
                 tail *= 0.9999f;
-                continue;                    /* estimate: the lines keep their contents until it is on again */
+                continue;
             }
             float wl = x0, wr = x1;
             run(x0, x1, wl, wr);
