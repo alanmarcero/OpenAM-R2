@@ -3,7 +3,7 @@
 /* A layer's EFFECT: the Rev2's thirteen types, each with MIX and two parameters (the manual's table):
  *   DELAY MONO, DDL STEREO (ping-pong), BBD DELAY (dark, saturating, a little wobble): time, feedback; synced to
  *     the clock: the note values (halved while over a second, as the Rev2 does)
- *   CHORUS, PHASER HIGH / LOW / MST (six stages; MST in stereo), FLANGER 1 (through zero, high feedback) and
+ *   CHORUS, PHASER HIGH / LOW / MST (six stages, in stereo), FLANGER 1 (through zero, high feedback) and
  *     FLANGER 2: rate, depth
  *   REVERB: time, colour
  *   RING MOD (after Oberheim's): tuning; tracking (the lowest note sets the carrier, as a ratio)
@@ -293,7 +293,7 @@ private:
             if (lfoPh >= 1.0f)
                 lfoPh -= 1.0f;
             for (int c = 0; c < 2; c++) {
-                float ph = lfoPh + (type == FX_PHASER_MST && c ? 0.25f : 0.0f);   /* estimate: MST alone in stereo */
+                float ph = lfoPh + (c ? 0.25f : 0.0f);   /* estimate: all three in stereo (Razmo) */
                 float m = 0.5f + 0.5f * std::sin(2.0f * PI * ph);   /* estimate: a sine */
                 float fc = 180.0f * std::exp2(depth * 4.5f * m + (1.0f - depth) * 2.0f);   /* estimate: the sweep */
                 float t = tanW(clampf(PI * fc * isr, 0.0f, 1.2f)), a = (t - 1.0f) / (t + 1.0f);
@@ -368,17 +368,19 @@ private:
         case FX_RINGMOD: {
             /* estimate: P1 0 is a tremolo (jurfin): fixed, 4 Hz to 5.12 kHz; tracking, the lowest note times 1/64 at
              * P1 0, 1:1 at 128, then an octave each 32 */
+            bool tracking = sP2 >= 0.5f && trackHz > 0.0f;   /* P2 1 and up tracks (Edisyn) */
             float f;
-            if (sP2 >= 0.5f && trackHz > 0.0f)   /* P2 1 and up tracks (Edisyn) */
+            if (tracking)
                 f = trackHz * std::exp2((sP1 - 128.0f) / (sP1 < 128.0f ? 21.33f : 32.0f));
             else
                 f = 4.0f * std::exp2(sP1 / 255.0f * 10.32f);
             ringPh += f * isr;
             if (ringPh >= 1.0f)
                 ringPh -= ringPh >= 2.0f ? 2.0f : 1.0f;
-            float c = std::sin(2.0f * PI * ringPh);   /* estimate: a sine, the same on both sides */
+            float c = std::sin(2.0f * PI * ringPh);   /* estimate: a sine */
             yl = x0 * c;
-            yr = x1 * c;
+            /* estimate: some width with tracking off (Razmo): the right carrier 90 degrees ahead */
+            yr = x1 * (tracking ? c : std::sin(2.0f * PI * (ringPh + 0.25f)));
             break;
         }
         case FX_DISTORTION: {

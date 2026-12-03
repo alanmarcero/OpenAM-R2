@@ -2011,6 +2011,25 @@ static void effectFacts()
                   FXTYPE_NAME[type], worst);
         }
     }
+    /* the three phasers, and RING MOD with tracking off, widen a centred input; RING MOD tracking keeps it centred */
+    {
+        struct Width {
+            int type;
+            float p2;
+            bool wide;
+        };
+        for (const Width &w : {Width{FX_PHASER_HI, 127.0f, true}, Width{FX_PHASER_LO, 127.0f, true},
+                               Width{FX_PHASER_MST, 127.0f, true}, Width{FX_RINGMOD, 0.0f, true},
+                               Width{FX_RINGMOD, 127.0f, false}}) {
+            Fx fx;
+            fx.prepare(48000.0f);
+            fx.set(true, w.type, 127.0f, 100.0f, w.p2, false, 3, 120.0f, hzOf(60.0f));
+            std::vector<float> L = noise, R = noise;
+            fx.process(L.data(), R.data(), (int)L.size());
+            CHECK((L != R) == w.wide, "fx: %s at P2 %.0f %s a centred input", FXTYPE_NAME[w.type], w.p2,
+                  w.wide ? "keeps" : "widens");
+        }
+    }
     /* BBD DELAY at P2 127 loops without end: a 50 ms burst of 100 Hz keeps its level from the 1st repeat to the 10th
      * (within 1 dB), 187.6 ms apart at P1 0 */
     {
