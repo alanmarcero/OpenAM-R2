@@ -144,8 +144,10 @@ struct Wave {
         shape = shp;
         m = clampf(m, 0.0f, 1.0f);
         wSaw = wTri = wPul = dc = sw = 0.0f;
-        /* the pulse's width (measured: 25 -> 0.27, 50 -> 0.60, 75 -> 0.93, 99 -> 0.965) */
+        /* the added pulse's width (measured: 25 -> 0.27, 50 -> 0.60, 75 -> 0.93, 99 -> 0.965) */
+        /* estimate: a straight line through those points, so none below 5 and 0.965 from 78 */
         float w = clampf(-0.06f + 1.31f * m, 0.0f, 0.965f);
+        /* estimate: the steps' sizes and saw+tri's mix are REEVES's fits, within 10 to 20 % of its recordings */
         switch (shp) {
         case 1:                               /* SAW: + 0.34 x the pulse, its drop at 1 - w */
             wSaw = 1.0f;
@@ -171,9 +173,9 @@ struct Wave {
                 spos = w;
             }
             break;
-        case 4:                               /* PULSE: SHAPE MOD / 100, at least 0.01 (0 plays as 1) */
+        case 4:                               /* PULSE: SHAPE MOD / 100 */
             wPul = 1.0f;
-            pw = maxf(0.99f * m, 0.01f);
+            pw = maxf(0.99f * m, 0.01f);      /* estimate: at least 0.01, so 0 plays as 1 */
             dc = 2.0f * pw - 1.0f;
             break;
         default: break;
@@ -183,7 +185,7 @@ struct Wave {
     {
         float y = 0.0f;
         if (wSaw > 0.0f)
-            y += wSaw * (2.0f * ph - 1.0f);
+            y += wSaw * (2.0f * ph - 1.0f);   /* estimate: the saw rises */
         if (sw > 0.0f)
             y += sw * ((ph < spos ? 0.5f : -0.5f) - (spos - 0.5f));
         if (wTri > 0.0f)
@@ -234,6 +236,7 @@ struct Osc {
     inline float tick(const float *tab, const Wave &w, float inc, float reset, int &wrapped, float &wd)
     {
         float old = ph, p = old + inc;
+        /* estimate: an Off oscillator keeps running, so Osc 2 still syncs and Osc 1 still drives the sub */
         bool on = w.shape != 0;
         wrapped = 0;
         if (reset >= 0.0f) {                  /* synced: from where it got to straight back to the start */

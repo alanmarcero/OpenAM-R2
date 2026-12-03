@@ -57,6 +57,7 @@ std::vector<Field> makeFields(int all)
                      },
                      [sh, sm](const int16_t *L) { return L[sh] * 1000 + L[sm]; }});
     }
+    // estimate: '08 slop 5 sounds as Rev2 slop 10 (Sequential's conversion doubles the value)
     one(12, 5, L_SLOP, [](int b) { return 2 * b; });
     one(57, 43, L_E3_DEST, dest);
     for (int k = 0; k < 4; k++) {
