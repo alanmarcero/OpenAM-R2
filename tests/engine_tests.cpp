@@ -3051,6 +3051,65 @@ static void voiceFacts()
         CHECK(e.seqStep(0) == -1, "a program stored with Seq Play on starts its poly sequence (step %d)",
               e.seqStep(0) + 1);
     }
+    /* a program change while PLAY runs (Rev2 UG 1.2.4 p.46): PLAY goes on at its step, with the new sequence */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        Program next = e.program();
+        next.seq[0].note[2][0] = 62 + 2;
+        e.seqPlay(0, true);
+        run(e, 72000);                          /* (step 2) */
+        e.setProgram(next);
+        const int at = e.seqStep(0);
+        run(e, 24000);
+        const std::string notes = stepNotes(e, 1);
+        CHECK(at == 1 && notes == "62" && e.program().layer[0][L_SEQ_ON] == 1,
+              "a program change in step 2: PLAY is at step %d, step 3 plays %s and Seq On is %d, not 2, 62 and 1",
+              at + 1, notes.c_str(), e.program().layer[0][L_SEQ_ON]);
+    }
+    /* a STACK program while PLAY runs (Rev2 UG 1.2.4 p.46): both layers play, layer B at A's step */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        Program stack = e.program();
+        stack.prog[G_LAYER_MODE] = LM_STACK;
+        stack.layer[1][L_BPM] = 60;
+        stack.layer[1][L_DIVIDE] = DV_QUARTER;
+        stack.seq[1].length = PSEQ_STEPS;
+        e.seqPlay(0, true);
+        run(e, 72000);
+        e.setProgram(stack);
+        run(e, 48000);
+        CHECK(e.seqStep(0) == 2 && e.seqStep(1) == 2 && e.program().layer[1][L_SEQ_ON] == 1,
+              "a STACK program in step 2: a second later A plays step %d and B step %d, B's Seq On is %d, not 3, 3, 1",
+              e.seqStep(0) + 1, e.seqStep(1) + 1, e.program().layer[1][L_SEQ_ON]);
+    }
+    /* PLAY stops in a layer the new program plays no poly sequence on: B in SINGLE, and a gated A, which keeps its
+     * stored Seq On */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        Program stack = e.program();
+        stack.prog[G_LAYER_MODE] = LM_STACK;
+        stack.layer[1][L_AREL] = 0;
+        stack.seq[0].length = stack.seq[1].length = 1;
+        stack.seq[0].note[0][0] = stack.seq[1].note[0][0] = 62 + 2;
+        Program single = stack;
+        single.prog[G_LAYER_MODE] = LM_SINGLE;
+        single.layer[0][L_SEQ_TYPE] = ST_GATED;
+        single.layer[0][L_SEQ_ON] = 1;
+        e.setProgram(stack);
+        e.seqPlay(0, true);
+        e.seqPlay(1, true);
+        run(e, 12000);
+        const int voices = e.voicesSounding();
+        e.setProgram(single);
+        run(e, 4800);
+        CHECK(voices == 2 && e.voicesSounding() == 0 && e.seqStep(1) == -1 && e.program().layer[0][L_SEQ_ON] == 1,
+              "a STACK that plays, then SINGLE with A gated: %d voices, then %d; B at step %d and A's Seq On %d, not "
+              "2, 0, 0 (none) and 1",
+              voices, e.voicesSounding(), e.seqStep(1) + 1, e.program().layer[0][L_SEQ_ON]);
+    }
     /* SPLIT (Rev2 UG 1.2.4 p.9, p.66): keys below the split point play layer A, the others layer B */
     {
         Program p;

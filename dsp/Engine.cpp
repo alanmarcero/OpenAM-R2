@@ -170,9 +170,8 @@ void Engine::prepare(double sampleRate)
 
 void Engine::setProgram(const Program &p)
 {
-    for (int l = 0; l < 2; l++)
-        if (L_[l].playing)
-            seqPlay(l, false);                  /* (a new program: the poly sequencer stops; PLAY starts it) */
+    const Layer &run = L_[L_[1].playing ? 1 : 0];   /* (a layer PLAY runs on, if any) */
+    const bool running = run.playing;
     prog = p;   /* estimate: held keys, HOLD and a latched arp carry over */
     for (int l = 0; l < 2; l++) {
         L_[l].P = prog.layer[l];
@@ -180,6 +179,22 @@ void Engine::setProgram(const Program &p)
         if (prog.layer[l][L_SEQ_TYPE] == ST_POLY)
             prog.layer[l][L_SEQ_ON] = 0;
         L_[l].rec = false;
+    }
+    /* PLAY goes on (p.46). estimate: at its step and clock, which a layer that starts takes; only in a layer the
+     * program plays with a poly sequence */
+    for (int l = 0; l < 2; l++) {
+        Layer &ly = L_[l];
+        const bool play = running && prog.layer[l][L_SEQ_TYPE] == ST_POLY && layerActive(l);
+        if (play && !ly.playing) {
+            ly.pos = run.pos;
+            ly.stepIdx = run.stepIdx;
+            ly.pStep = run.pStep;
+        }
+        if (!play && ly.playing)
+            polyNotesOff(l);
+        if (play)
+            prog.layer[l][L_SEQ_ON] = 1;
+        ly.playing = play;
     }
 }
 void Engine::setParam(int l, int p, int v)

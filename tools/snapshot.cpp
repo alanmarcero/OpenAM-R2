@@ -406,6 +406,47 @@ int main(int argc, char **argv)
         check(bright > 1.5f * held && std::abs(back / held - 1.0f) < 0.02f,
               "CC 74 at 127 opens the filter, and CC 121 closes it again");
     }
+    auto record = [&](int l, int note) {   /* a one-step poly sequence on layer l, through RECORD */
+        proc.command(ReevesProcessor::C_RECORD, l, 0, 0, 1);
+        send({juce::MidiMessage::noteOn(1, note, (juce::uint8)100), juce::MidiMessage::noteOff(1, note)});
+        proc.command(ReevesProcessor::C_RECORD, l, 0, 0, 0);
+        send({});
+    };
+    {
+        /* a program change while PLAY runs (Rev2 UG 1.2.4 p.46): PLAY goes on, in both layers of a STACK */
+        proc.loadBasicProgram();
+        record(0, 48);
+        const int single = proc.writeProgram("PLAYSINGLE", 0).program;
+        proc.setProgValue(rv::G_LAYER_MODE, rv::LM_STACK);
+        record(1, 55);
+        const int stack = proc.writeProgram("PLAYSTACK", 0).program;
+        auto change = [&](int index) {   /* bank select and a program change, from MIDI */
+            send({juce::MidiMessage::controllerEvent(1, 0, 0), juce::MidiMessage::controllerEvent(1, 32, index / 128),
+                  juce::MidiMessage::programChange(1, index % 128)});
+            send({});
+        };
+        auto playing = [&](bool stacked) {   /* A plays, B when stacked, and the host's seq_on shows it */
+            return proc.seqStepNow[0].load() >= 0 && (proc.seqStepNow[1].load() >= 0) == stacked
+                   && host(0, rv::L_SEQ_ON) == 1 && host(1, rv::L_SEQ_ON) == (int)stacked;
+        };
+        proc.setCurrentProgram(single);
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 1);
+        send({});
+        change(stack);
+        const bool midiStack = playing(true);
+        change(single);
+        check(midiStack && playing(false),
+              "a MIDI program change while PLAY runs: a STACK plays both layers, then SINGLE layer A; seq_on follows");
+        proc.setCurrentProgram(stack);
+        send({});
+        const bool hostStack = playing(true);
+        proc.setCurrentProgram(single);
+        send({});
+        check(hostStack && playing(false),
+              "a host program change while PLAY runs: a STACK plays both layers, then SINGLE layer A; seq_on follows");
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 0);
+        send({});
+    }
     std::printf("host checks: %d failed\n", fails);
 
     if (num.size() > 2)                          /* (after the host checks, which leave layer A) */

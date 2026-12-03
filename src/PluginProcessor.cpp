@@ -177,12 +177,8 @@ void ReevesProcessor::command(Cmd c, int layer, int a, int b, int v)
 }
 
 /* ------------------------------------------------------------------------------- programs --- */
-void ReevesProcessor::applyProgram(const Program &p0, bool toHost)
+void ReevesProcessor::applyProgram(const Program &p, bool toHost)
 {
-    Program p = p0;
-    for (int l = 0; l < 2; l++)               /* (the poly sequencer's PLAY: off with a new program) */
-        if (p.layer[l][L_SEQ_TYPE] == ST_POLY)
-            p.layer[l][L_SEQ_ON] = 0;
     {
         juce::SpinLock::ScopedLockType lock(progLock);
         pending = p;
@@ -192,6 +188,8 @@ void ReevesProcessor::applyProgram(const Program &p0, bool toHost)
     if (toHost) {
         for (int l = 0; l < 2; l++)
             for (int i = 0; i < NLAYER; i++) {
+                if (i == L_SEQ_ON && p.layer[l][L_SEQ_TYPE] == ST_POLY)
+                    continue;   /* (the engine keeps PLAY; follow[] shows it) */
                 auto *q = lparam[l][i];
                 q->setValueNotifyingHost(q->convertTo0to1((float)p.layer[l][i]));
             }
@@ -489,14 +487,16 @@ void ReevesProcessor::setLayerParam(int l, int p, int v)
 
 void ReevesProcessor::setEngineProgram(const Program &p)
 {
-    engine.setProgram(p);
+    Program loaded = p;
+    loaded.prog[G_EDIT_B] = (int16_t)editLayer.load();   /* (SINGLE plays the edited layer, not the stored one) */
+    engine.setProgram(loaded);
     for (int l = 0; l < 2; l++)
         for (int i = 0; i < NLAYER; i++)
-            sentL[l][i] = p.layer[l][i];
+            sentL[l][i] = engine.program().layer[l][i];
     for (int i = 0; i < NPROGRAM; i++)
-        sentP[i] = p.prog[i];
-    sentP[G_EDIT_B] = (int16_t)editLayer.load();   /* (SINGLE plays the edited layer, not the stored one) */
-    engine.setProgramParam(G_EDIT_B, sentP[G_EDIT_B]);
+        sentP[i] = loaded.prog[i];
+    for (int l = 0; l < 2; l++)   /* (the host's seq_on takes the engine's PLAY, through the timer) */
+        follow[(size_t)(l * NLAYER + L_SEQ_ON)].store(sentL[l][L_SEQ_ON]);
     started = true;
 }
 
@@ -505,6 +505,8 @@ void ReevesProcessor::programChange(int pc)
 {
     const int index = (bankMsb * 128 + bankLsb) * 128 + pc;
     editLayer = 0;                              /* (now: the CCs after it edit layer A) */
+    for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
+        f.store(-1);
     if (index < NFACTORY)
         setEngineProgram(factory()[(size_t)index]);
     else {
@@ -512,8 +514,6 @@ void ReevesProcessor::programChange(int pc)
         if (lock.isLocked() && index - NFACTORY < (int)userPrograms.size())
             setEngineProgram(userPrograms[(size_t)(index - NFACTORY)].program);
     }
-    for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
-        f.store(-1);
     pcProgram.store(index);
     pcSeq.fetch_add(1);
 }
