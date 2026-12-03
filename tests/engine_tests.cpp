@@ -1686,15 +1686,16 @@ static void effectFacts()
     CHECK(throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 1.0f, false, 3, 110.0f) !=
               throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 1.0f, false, 3, 440.0f),
           "fx: Ring Mod at P2 1 does not track");
-    /* DELAY MONO: an impulse on the left alone echoes the same on both sides */
-    {
+    /* DELAY MONO and BBD DELAY: an impulse on the left alone echoes the same on both sides */
+    for (int type : {FX_DELAY_MONO, FX_BBD}) {
         Fx fx;
         fx.prepare(48000.0f);
-        fx.set(true, FX_DELAY_MONO, 127.0f, 50.0f, 0.0f, false, 3, 120.0f, 0.0f);
+        fx.set(true, type, 127.0f, 50.0f, 0.0f, false, 3, 120.0f, 0.0f);
         std::vector<float> L(48000, 0.0f), R(48000, 0.0f);
         L[0] = 1.0f;
         fx.process(L.data(), R.data(), 48000);
-        CHECK(L == R && *std::max_element(L.begin(), L.end()) > 0.1f, "fx: Delay Mono's echo of a left impulse");
+        CHECK(L == R && *std::max_element(L.begin(), L.end()) > 0.1f, "fx %s: the echo of a left impulse",
+              FXTYPE_NAME[type]);
     }
     /* DDL STEREO crosses its feedback: a left impulse repeats on the right after 145 ms (P1 50), then on the left; a
      * centred one repeats in the centre */

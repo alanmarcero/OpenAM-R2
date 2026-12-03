@@ -211,13 +211,16 @@ private:
             /* the echoes' tone, measured: a low-pass at about 7.5 kHz (mono), 5.6 kHz (DDL), 5.9 kHz (BBD) */
             /* estimate: in the loop, so each repeat is darker */
             const float eck = 1.0f - std::exp(-2.0f * PI * (type == FX_DELAY_MONO ? 7500.0f : type == FX_DDL_STEREO ? 5600.0f : 5900.0f) * isr);
-            if (type == FX_DELAY_MONO) {
+            if (type != FX_DDL_STEREO) {                           /* estimate: both centred (guyaguy, LPF83) */
                 float in = 0.5f * (x0 + x1), y = rd(dl[0], dlN, dlW, d);   /* estimate: a mono input */
                 bbdLp[0] += (y - bbdLp[0]) * eck;
                 y = bbdLp[0];
-                dl[0][(size_t)dlW] = in + softT(y * fb);   /* estimate: a soft clip */
+                if (type == FX_BBD)                                /* estimate: BBD: dark and darker, saturating */
+                    dl[0][(size_t)dlW] = softT((in + y * fb) * 0.9f) * 1.05f + 1e-9f * rndF(seed);
+                else
+                    dl[0][(size_t)dlW] = in + softT(y * fb);   /* estimate: a soft clip */
                 yl = yr = y;
-            } else if (type == FX_DDL_STEREO) {                     /* estimate: cross-feedback (Razmo, maxter) */
+            } else {                                               /* estimate: cross-feedback (Razmo, maxter) */
                 float a = rd(dl[0], dlN, dlW, d), b = rd(dl[1], dlN, dlW, d);
                 bbdLp[0] += (a - bbdLp[0]) * eck;
                 bbdLp[1] += (b - bbdLp[1]) * eck;
@@ -227,15 +230,6 @@ private:
                 dl[1][(size_t)dlW] = x0 + a * fb;
                 yl = a;
                 yr = b;
-            } else {                                               /* estimate: BBD: dark and darker, saturating */
-                float k = eck;
-                for (int c = 0; c < 2; c++) {   /* estimate: a line a side, the right 1.2 % longer */
-                    float y = rd(dl[c], dlN, dlW, d * (c ? 1.012f : 1.0f));
-                    bbdLp[c] += (y - bbdLp[c]) * k;
-                    float in = c ? x1 : x0;
-                    dl[c][(size_t)dlW] = softT((in + bbdLp[c] * fb) * 0.9f) * 1.05f + 1e-9f * rndF(seed);
-                    (c ? yr : yl) = bbdLp[c];
-                }
             }
             dlW = (dlW + 1) & (dlN - 1);
             break;
