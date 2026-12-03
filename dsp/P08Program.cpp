@@ -61,7 +61,8 @@ std::vector<Field> makeFields(int all)
     one(12, 5, L_SLOP, [](int b) { return 2 * b; });
     one(57, 43, L_E3_DEST, dest);
     for (int k = 0; k < 4; k++) {
-        // frequency 151-166 follows the clock; the Rev2's division is frequency / 9, so step s is 9 (s - 151) + 4
+        // frequency 151-166 follows the clock
+        // estimate: the Rev2's division is frequency / 9 (Edisyn's reading), so step s is 9 (s - 151) + 4
         int at = 37 + 5 * k, q = L_LFO1 + k * LFO_N;
         f.push_back({at, 166, {q + LFO_FREQ, q + LFO_CLK},
                      [q](int b, int16_t *L) {
