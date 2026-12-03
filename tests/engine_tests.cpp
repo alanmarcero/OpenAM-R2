@@ -404,14 +404,14 @@ static void oscillatorFacts()
         Program p;
         programInit(p);
         p.layer[0][L_O1_SHAPE] = SH_PULSE;
-        p.layer[0][L_O1_SHMOD] = 50;
+        p.layer[0][L_O1_SHMOD] = 10;
         p.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
         p.layer[0][L_MOD1 + MOD_AMT] = 127 - 60;
         p.layer[0][L_MOD1 + MOD_DST] = MD_OSC1_SHAPE;
         const float rev2 = noteRms(p, 48);
         p.fromP08 = true;
         const float p08 = noteRms(p, 48);
-        CHECK(rev2 > 0.002f && p08 < 0.0002f, "pulse 50, DC -60 to its shape: rms %.4f, '08 mode %.5f", rev2, p08);
+        CHECK(rev2 > 0.002f && p08 < 0.0002f, "pulse 10, DC -60 to its shape: rms %.4f, '08 mode %.5f", rev2, p08);
     }
     /* OSC MIX: 0 plays only Osc 1, 127 only Osc 2 (Rev2 UG p.22) */
     {
@@ -1622,6 +1622,45 @@ static void modulationFacts()
         const int noise = wheelTo(5), cutoff = wheelTo(9), lfo1 = wheelTo(19);
         CHECK(noise == MD_NOISE && cutoff == MD_CUTOFF && lfo1 == MD_LFO1_AMT, "'08 mod wheel to 5, 9, 19: %d, %d, %d",
               noise, cutoff, lfo1);
+    }
+    /* shape at a quarter step a unit: DC at +100 to Osc 1 Shape on a pulse at 50 plays as SHAPE MOD 75 */
+    {
+        Program pulse = tri;
+        pulse.layer[0][L_O1_SHAPE] = SH_PULSE;
+        pulse.layer[0][L_O1_SHMOD] = 50;
+        Program knob = pulse;
+        knob.layer[0][L_O1_SHMOD] = 75;
+        const std::vector<float> moved = heldStereo(withSlot(pulse, MS_DC, 100, MD_OSC1_SHAPE), {57});
+        const std::vector<float> set = heldStereo(knob, {57});
+        float diff = 0.0f;
+        for (size_t i = 0; i < set.size(); i++)
+            diff = std::max(diff, std::fabs(moved[i] - set[i]));
+        CHECK(diff < 1e-6f, "DC +100 to Osc 1 Shape on a pulse at 50 differs from SHAPE MOD 75 by %.3g", diff);
+    }
+    /* '08 mode: a pulse at 50 under LFO 1, a triangle at 127 on Osc 1 Shape, never goes silent */
+    {
+        Program p = tri;
+        p.fromP08 = true;
+        p.layer[0][L_O1_SHAPE] = SH_PULSE;
+        p.layer[0][L_O1_SHMOD] = 50;
+        int16_t *Q = p.layer[0] + L_LFO1;
+        Q[LFO_FREQ] = 90;                        /* (two cycles or more in the test) */
+        Q[LFO_SHAPE] = LS_TRI;
+        Q[LFO_AMT] = 127;
+        Q[LFO_DEST] = MD_OSC1_SHAPE;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(57, 1.0f);
+        run(e, 4800);
+        float quiet = 1.0f, loud = 0.0f;
+        for (int w = 0; w < 50; w++) {           /* (5 ms windows over 0.25 s) */
+            const float rms = run(e, 240).rms;
+            quiet = std::min(quiet, rms);
+            loud = std::max(loud, rms);
+        }
+        CHECK(loud > 0.01f && quiet > 0.1f * loud,
+              "'08 pulse at 50, LFO triangle 127 on its shape: 5 ms rms %.4f to %.4f", quiet, loud);
     }
 }
 

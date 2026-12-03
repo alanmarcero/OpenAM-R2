@@ -1242,8 +1242,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float inc1 = minf(hzOf(clampf(n1, 0.0f, 120.0f)) * isr, 0.45f);
     float inc2 = minf(hzOf(clampf(n2, 0.0f, 120.0f)) * isr, 0.45f);
     Wave w1, w2;
-    float m1 = (float)P[L_O1_SHMOD] + d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE];   /* estimate: a step a unit */
-    float m2 = (float)P[L_O2_SHMOD] + d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE];
+    /* estimate: a quarter step a unit; a full step sweeps many factory pulses past their silent ends */
+    float m1 = (float)P[L_O1_SHMOD] + 0.25f * (d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE]);
+    float m2 = (float)P[L_O2_SHMOD] + 0.25f * (d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE]);
     /* '08 mode: SHAPE MOD reaches only the pulse; widths 0 and 99 are silent */
     auto shapeOf = [this](int sh, float &m) {
         if (!prog.fromP08)
