@@ -73,6 +73,29 @@ static float pitchHz(Engine &e, double sr)
     return n > 1 ? (float)(n - 1) * (float)sr / (float)(last - first) : 0.0f;
 }
 
+/* Filter Test's filter alone: its pitch is the cutoff */
+static Program filterTest()
+{
+    Program p;
+    programInit(p);
+    p.layer[0][L_O1_SHAPE] = SH_OFF;
+    p.layer[0][L_RESO] = 127;
+    p.layer[0][L_CUTOFF] = 24;
+    p.layer[0][L_KEYAMT] = 64;
+    p.layer[0][L_NOISE] = 2;
+    return p;
+}
+
+static float noteHz(const Program &p, int note, float vel = 1.0f)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.noteOn(note, vel);
+    run(e, 24000);
+    return pitchHz(e, 48000.0);
+}
+
 int main()
 {
     /* every factory program, three rates */
@@ -328,14 +351,7 @@ int main()
     for (int note : {36, 60, 84}) {
         Engine e;
         e.prepare(44100.0);
-        Program p;
-        programInit(p);
-        p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
-        p.layer[0][L_RESO] = 127;
-        p.layer[0][L_CUTOFF] = 24;
-        p.layer[0][L_KEYAMT] = 64;
-        p.layer[0][L_NOISE] = 2;
-        e.setProgram(p);
+        e.setProgram(filterTest());
         e.noteOn(note, 1.0f);
         run(e, 44100);
         float hz = pitchHz(e, 44100.0);
@@ -365,21 +381,13 @@ int main()
     }
     /* modulation depths: an octave each */
     {
-        auto hz = [](const Program &p, int note) {
-            Engine e;
-            e.prepare(48000.0);
-            e.setProgram(p);
-            e.noteOn(note, 1.0f);
-            run(e, 24000);
-            return pitchHz(e, 48000.0);
-        };
         auto dc = [](Program p, int amt, int dst) {
             p.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
             p.layer[0][L_MOD1 + MOD_AMT] = (int16_t)(127 + amt);
             p.layer[0][L_MOD1 + MOD_DST] = (int16_t)dst;
             return p;
         };
-        Program tri, sing;
+        Program tri, sing = filterTest();
         programInit(tri);
         tri.layer[0][L_O1_SHAPE] = SH_TRI;
         Program lfo = tri, seq = tri;
@@ -394,20 +402,44 @@ int main()
         seq.layer[0][L_SEQ_D1] = MD_OSC1_FREQ;
         for (auto &s : seq.seq[0].gated[0])
             s = 24;
-        programInit(sing);                       /* (Filter Test) */
-        sing.layer[0][L_O1_SHAPE] = SH_OFF;
-        sing.layer[0][L_RESO] = 127;
-        sing.layer[0][L_CUTOFF] = 24;
-        sing.layer[0][L_KEYAMT] = 64;
-        sing.layer[0][L_NOISE] = 2;
         const char *what[4] = {"matrix 24 to pitch", "LFO 96 to pitch", "sequencer 24 to pitch", "matrix 12 to cutoff"};
-        float got[4] = {hz(dc(tri, 24, MD_OSC1_FREQ), 57), hz(lfo, 57), hz(seq, 57), hz(dc(sing, 12, MD_CUTOFF), 57)};
-        float want[4] = {440.0f, 440.0f, 440.0f, hz(sing, 69)};
+        float got[4] = {noteHz(dc(tri, 24, MD_OSC1_FREQ), 57), noteHz(lfo, 57), noteHz(seq, 57),
+                        noteHz(dc(sing, 12, MD_CUTOFF), 57)};
+        float want[4] = {440.0f, 440.0f, 440.0f, noteHz(sing, 69)};
         for (int i = 0; i < 4; i++) {
             float cents = 1200.0f * std::log2(got[i] / want[i]);
             std::printf("  %s: %+.1f cents from an octave\n", what[i], cents);
             CHECK(std::fabs(cents) < 5.0f, "%s: %.1f Hz, not %.1f", what[i], got[i], want[i]);
         }
+    }
+    /* VELOCITY adds to the VCA and filter amounts */
+    {
+        auto level = [](int amount, float vel) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_AENV_AMT] = (int16_t)amount;
+            p.layer[0][L_AVEL] = 127;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(69, vel);
+            run(e, 4800);
+            return run(e, 4800).rms;
+        };
+        float alone = level(0, 1.0f), half = level(0, 0.5f), full = level(127, 1.0f), soft = level(127, 0.3f);
+        Program flat = filterTest();
+        flat.layer[0][L_FENV_AMT] = 127 + 12;
+        flat.layer[0][L_FSUS] = 127;
+        Program deep = flat;
+        deep.layer[0][L_FVEL] = 12;
+        float semis = 12.0f * std::log2(noteHz(deep, 57) / noteHz(flat, 57));
+        std::printf("  VCA amount 0: rms %.4f, %.4f at half velocity; 127: %.4f, %.4f at 0.3; filter %+.2f semitones\n",
+                    alone, half, full, soft, semis);
+        CHECK(alone > 0.01f && std::fabs(alone / half - 2.0f) < 0.05f, "VCA amount 0 by velocity: rms %.4f, %.4f",
+              alone, half);
+        CHECK(std::fabs(full / soft - 1.0f) < 0.01f, "VCA amount 127 with velocity: rms %.4f, %.4f", full, soft);
+        CHECK(std::fabs(semis - 11.52f) < 0.3f, "filter amount 12, VELOCITY 12: %+.2f semitones, not 11.52", semis);
     }
     /* envelope times: ATTACK to full level, DECAY and RELEASE to -40 dB */
     {

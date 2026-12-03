@@ -94,6 +94,11 @@ inline float attSec(float v) { return logInterp(ATT_V, ATT_SEC, 17, v); }
 static const float AREL_V[6] = {0.0f, 23.0f, 40.0f, 64.0f, 96.0f, 127.0f};
 static const float AREL_SEC[6] = {0.04f, 0.095f, 0.249f, 0.758f, 2.469f, 37.0f};
 inline float relSec(float v) { return logInterp(AREL_V, AREL_SEC, 6, v); }
+/* VELOCITY adds to an envelope amount, away from zero (estimate) */
+inline float velAmt(float amt, int velocity, float vel)
+{
+    return clampf(amt + (amt < 0.0f ? -1.0f : 1.0f) * (float)velocity * vel, -127.0f, 127.0f);
+}
 /* the 4-pole's resonance (0..1) as the feedback of f4, from the Rev2's measured Q: 0.6 at 20 %, 1.4 at 40 %,
  * 2.75 at 50 %, on a log scale towards 25 near the top, singing on its own only at the very top. (Q is a 2-pole
  * section's after a neutral one: the gain at the cutoff 0.707 Q; the four stages give 0.25 (1 + 4k) / (1 - k)
@@ -1054,9 +1059,8 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     }
     /* ENV 3 */
     {
-        float vs = 1.0f - (float)P[L_E3_VEL] / 127.0f * (1.0f - v.vel);
-        float amt = clampf((float)(P[L_E3_AMT] - 127) + old[MD_ENV3_AMT] + old[MD_ENV_AMT], -127.0f, 127.0f);
-        d[P[L_E3_DEST]] += src[MS_ENV3] * amt * vs;
+        float amt = velAmt((float)(P[L_E3_AMT] - 127) + old[MD_ENV3_AMT] + old[MD_ENV_AMT], P[L_E3_VEL], v.vel);
+        d[P[L_E3_DEST]] += src[MS_ENV3] * amt;
     }
     /* the eight slots */
     for (int k = 0; k < 8; k++) {
@@ -1217,7 +1221,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     for (int i = 0; i < 3; i++)
         envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
     /* the filter: cutoff in its units (0..164 over ten octaves from 20 Hz) */
-    float famt = clampf((float)(P[L_FENV_AMT] - 127) + d[MD_FENV_AMT] + d[MD_ENV_AMT], -127.0f, 127.0f);
+    float famt = velAmt((float)(P[L_FENV_AMT] - 127) + d[MD_FENV_AMT] + d[MD_ENV_AMT], P[L_FVEL], v.vel);
     /* the knobs themselves eased over about 20 ms: a phone, a controller or a host's automation sends them in steps
      * (the phone page every 35 ms and more), and a filter jumping several semitones at once crackles */
     {
@@ -1227,13 +1231,12 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.kCut += (((float)P[L_CUTOFF] - 24.43f - 15.487f) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
-    float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 120.0f) + v.vel * (float)P[L_FVEL] * 0.6f;   /* a semitone a unit */
+    float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 120.0f);   /* a semitone a unit */
     float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f;
     float envOct = famt * (0.96f / 12.0f);   /* (measured: 0.96 semitone a step, 127 opens it 121.9) */
     float reso = clampf(v.kRes + d[MD_RESO], 0.0f, 127.0f) / 127.0f;
     bool pole4 = P[L_POLE4] != 0;
     /* the amplifier */
-    float avs = 1.0f - (float)P[L_AVEL] / 127.0f * (1.0f - v.vel);
     float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN;
     /* the pan */
     float pan;
@@ -1257,7 +1260,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     tgt[SM_ENV] = envOct;
     tgt[SM_RES] = pole4 ? reso4(reso) : reso2(reso);   /* (the 4-pole's feedback, or the 2-pole's damping) */
     tgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + d[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f * 4.0f;   /* octaves */
-    tgt[SM_AMT] = clampf((float)P[L_AENV_AMT] + d[MD_AENV_AMT] + d[MD_ENV_AMT], 0.0f, 127.0f) / 127.0f * avs;
+    tgt[SM_AMT] =
+        clampf((float)P[L_AENV_AMT] + d[MD_AENV_AMT] + d[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
     tgt[SM_BASE] = clampf((float)P[L_VCA_LEVEL] / 127.0f + d[MD_VCA] / 127.0f, 0.0f, 1.0f);
     tgt[SM_PGM] = pgm;
     tgt[SM_PAN] = pan;
