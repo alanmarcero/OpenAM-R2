@@ -2962,6 +2962,156 @@ static void voiceFacts()
         CHECK(e.seqStep(0) == -1, "a program stored with Seq Play on starts its poly sequence (step %d)",
               e.seqStep(0) + 1);
     }
+    /* SPLIT (Rev2 UG 1.2.4 p.9, p.66): keys below the split point play layer A, the others layer B */
+    {
+        Program p;
+        programInit(p);
+        p.prog[G_LAYER_MODE] = LM_SPLIT;
+        p.prog[G_SPLIT_POINT] = 60;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(59, 1.0f);
+        const int below = e.voiceLayer(0);
+        e.noteOn(60, 1.0f);
+        CHECK(below == 0 && e.voiceLayer(12) == 1 && e.voicesSounding() == 2,
+              "split at 60: key 59 on voice 1 of layer %d, key 60 on voice 13 of layer %d, %d voices", below,
+              e.voiceLayer(12), e.voicesSounding());
+    }
+    /* voice halves (P08 manual 1.3 p.23): in STACK, layer A plays voices 1-12 and layer B voices 13-24 */
+    {
+        Program p;
+        programInit(p);
+        p.prog[G_LAYER_MODE] = LM_STACK;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        for (int n = 48; n < 62; n++)
+            e.noteOn(n, 1.0f);
+        std::string layers;
+        for (int v = 0; v < MAXV; v++)
+            layers += std::to_string(e.voiceLayer(v));
+        CHECK(layers == "000000000000111111111111", "14 keys in STACK: the voices' layers are %s", layers.c_str());
+    }
+    /* '08 split point and keyboard mode (P08 manual 1.3 p.49): bytes 118 and 119 */
+    {
+        uint8_t raw[P08_BYTES] = {};
+        raw[118] = 127;
+        raw[119] = 2;
+        Program p;
+        p08ToProgram(raw, p);
+        CHECK(p.prog[G_SPLIT_POINT] == 127 && p.prog[G_LAYER_MODE] == LM_SPLIT,
+              "'08 bytes 118 = 127 and 119 = 2: split point %d and layer mode %d, not 127 and SPLIT",
+              p.prog[G_SPLIT_POINT], p.prog[G_LAYER_MODE]);
+    }
+    /* voices (Rev2 UG 1.2.4 p.7): 16 voices sound 16 of 17 keys */
+    {
+        Engine e;
+        e.prepare(48000.0);
+        e.setVoices(16);
+        for (int n = 48; n < 65; n++)
+            e.noteOn(n, 1.0f);
+        run(e, 4800);
+        CHECK(e.voicesSounding() == 16, "16 voices and 17 keys: %d voices sound", e.voicesSounding());
+    }
+    /* Key Mode (Rev2 UG 1.2.4 p.56, p.66): in UNISON, Low, Hi and Last pick the note; with UNISON off, each key
+     * gets a voice */
+    {
+        auto plays = [](int mode) {
+            Engine e;
+            stepSetUp(e, {{L_UNISON, 1}, {L_KEY_MODE, mode}});
+            e.noteOn(60, 1.0f);
+            e.noteOn(64, 1.0f);
+            e.noteOn(62, 1.0f);
+            return stepNotes(e, 1);
+        };
+        const std::string low = plays(KM_LOW), high = plays(KM_HIGH), last = plays(KM_LAST);
+        CHECK(low == "60" && high == "64" && last == "62",
+              "keys 60, 64 and 62 in UNISON: Low plays %s, Hi %s and Last %s, not 60, 64 and 62", low.c_str(),
+              high.c_str(), last.c_str());
+        Engine e;
+        stepSetUp(e, {{L_KEY_MODE, KM_HIGH}});
+        e.noteOn(60, 1.0f);
+        e.noteOn(64, 1.0f);
+        CHECK(e.voicesSounding() == 2, "Key Mode Hi with UNISON off: 2 keys sound %d voices", e.voicesSounding());
+    }
+    /* retrigger (Rev2 UG 1.2.4 p.56; P08 manual 1.3 p.20): in UNISON, a key that takes over starts the envelopes
+     * again in LowR, not in Low */
+    {
+        auto level = [](int mode) {
+            Engine e;
+            stepSetUp(e, {{L_UNISON, 1}, {L_KEY_MODE, mode}, {L_ADEC, 31}, {L_ASUS, 0}});
+            e.noteOn(64, 1.0f);
+            run(e, 48000);
+            e.noteOn(60, 1.0f);
+            run(e, 480);
+            return e.voiceLevel(0);
+        };
+        const float low = level(KM_LOW), lowR = level(KM_LOW_R);
+        CHECK(lowR > 0.5f && low < 0.05f, "a lower key after the decay: amp level %.2f in LowR and %.2f in Low", lowR,
+              low);
+    }
+    /* '08 Key Mode (P08 manual 1.3 p.20): byte 96 */
+    {
+        std::string modes;
+        for (int b = 0; b < 6; b++) {
+            uint8_t raw[P08_BYTES] = {};
+            raw[96] = (uint8_t)b;
+            Program p;
+            p08ToProgram(raw, p);
+            modes += std::string(b ? ", " : "") + LAYER[L_KEY_MODE].choice[p.layer[0][L_KEY_MODE]];
+        }
+        CHECK(modes == "Low, Low Retrig, High, High Retrig, Last, Last Retrig", "'08 byte 96 = 0-5 loads %s",
+              modes.c_str());
+    }
+    /* UNISON is mono (Rev2 UG 1.2.4 p.54): two keys at Unison Mode 3 sound 4 voices */
+    {
+        Engine e;
+        stepSetUp(e, {{L_UNISON, 1}, {L_UNI_MODE, 3}});
+        e.noteOn(60, 1.0f);
+        e.noteOn(64, 1.0f);
+        CHECK(e.voicesSounding() == 4, "UNISON at Unison Mode 3 with 2 keys: %d voices, not 4", e.voicesSounding());
+    }
+    /* Unison Detune (Rev2 UG 1.2.4 p.65): 0-16 */
+    {
+        Engine e;
+        e.setParam(0, L_UNI_DETUNE, 20);
+        CHECK(e.program().layer[0][L_UNI_DETUNE] == 16, "Unison Detune 20 stores %d, not 16",
+              e.program().layer[0][L_UNI_DETUNE]);
+    }
+    /* '08 Unison Mode (P08 manual 1.3 p.20): byte 95 = 0 is one voice; 2, 3 and 4 detune more and more */
+    {
+        auto load = [](int b) {
+            uint8_t raw[P08_BYTES] = {};
+            raw[95] = (uint8_t)b;
+            raw[99] = 1;                           /* (UNISON on) */
+            Program p;
+            p08ToProgram(raw, p);
+            return p;
+        };
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(load(0));
+        e.noteOn(60, 1.0f);
+        const int d2 = load(2).layer[0][L_UNI_DETUNE], d3 = load(3).layer[0][L_UNI_DETUNE],
+                  d4 = load(4).layer[0][L_UNI_DETUNE];
+        CHECK(e.voicesSounding() == 1 && d2 < d3 && d3 < d4,
+              "'08 unison: byte 95 = 0 sounds %d voices; 2, 3 and 4 give detunes %d, %d and %d",
+              e.voicesSounding(), d2, d3, d4);
+    }
+    /* CHORD (Rev2 UG 1.2.4 p.55): UNISON keeps the chord held, then one key plays all of it */
+    {
+        Engine e;
+        stepSetUp(e, {{L_UNISON, 1}, {L_UNI_MODE, UNI_CHORD}});
+        for (int n : {48, 52, 55})
+            e.noteOn(n, 1.0f);
+        e.unisonChord(0);
+        for (int n : {48, 52, 55})
+            e.noteOff(n);
+        run(e, 4800);
+        e.noteOn(50, 1.0f);
+        CHECK(e.voicesSounding() == 3, "a 3-note chord memory: key 50 sounds %d voices, not 3", e.voicesSounding());
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
