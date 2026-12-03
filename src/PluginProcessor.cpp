@@ -884,7 +884,7 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
     midiCc.restoreState(state);
     state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
     program = (int)state.getProperty("program", 0);
-    uiScale = (float)(double)state.getProperty("uiScale", 0.9);
+    uiScale = (float)(double)state.getProperty("uiScale", 0.75);
     uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
     editLayer = (int)state.getProperty("editLayer", 0);
     apvts.replaceState(state);

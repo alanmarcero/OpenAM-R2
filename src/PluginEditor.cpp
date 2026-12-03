@@ -15,17 +15,15 @@ namespace
 {
 const juce::Rectangle<float> GLASS(230.3f, 23.2f, 30.9f, 27.7f);   /* the display's screen (face mm) */
 
-/* a right-click (or ctrl-click on the Mac) on a control: the host's own menu for its parameter (MIDI learn, automation
- * and the like); the value never changes. true: the click was the menu's. */
-static bool hostMenu(juce::Component &c, const juce::MouseEvent &e, juce::RangedAudioParameter *p)
+/* a right-click (or ctrl-click on the Mac) on a control: the MIDI CC menu for its parameter; the value never changes.
+ * true: the click is the menu's. */
+static bool ccMenu(juce::Component &c, const juce::MouseEvent &e, juce::RangedAudioParameter *p)
 {
     if (!e.mods.isPopupMenu())
         return false;
     if (p != nullptr)
-        if (auto *ed = c.findParentComponentOfClass<juce::AudioProcessorEditor>())
-            if (auto *host = ed->getHostContext())
-                if (auto menu = host->getContextMenuForParameter(p))
-                    menu->showNativeMenu(ed->getMouseXYRelative());
+        if (auto *panel = c.findParentComponentOfClass<Panel>())
+            panel->proc.midiCc.showMenu(p->paramID, c);
     return true;
 }
 
@@ -96,7 +94,7 @@ public:
     {
         menuClick = e.mods.isPopupMenu();
         if (menuClick) {
-            hostMenu(*this, e, endless ? nullptr : target());
+            ccMenu(*this, e, endless ? nullptr : target());
             return;
         }
         startY = e.position.y;
@@ -206,7 +204,7 @@ public:
 };
 
 /* ------------------------------------------------------------------------------ a button --- */
-class Btn : public Part, public Panel::Live
+class Btn : public Part, public Panel::Live, private juce::Timer
 {
 public:
     Btn(juce::Point<float> at, bool isWide, std::function<void()> press, std::function<bool()> on)
@@ -217,7 +215,10 @@ public:
     }
     const juce::Point<float> c;
     const bool wide;
-    float labelDrop = 8.9f;                      /* (its label's cap top under its centre) */
+    /* its label: its cap top from the button's centre, aligned left, centred or right (-1, 0, 1) */
+    juce::Point<float> labelAt{0.0f, 8.9f};
+    int labelAlign = 0;
+    bool repeats = false;                        /* (held, it presses again: PREV and NEXT) */
     void paintMm(juce::Graphics &g) override { drawButtonState(g, c, wide, lit, down, isMouseOver()); }
     void poll() override
     {
@@ -230,21 +231,29 @@ public:
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the host's menu) */
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (hostMenu(*this, e, param ? param() : nullptr))
+        if (ccMenu(*this, e, param ? param() : nullptr))
             return;
         down = true;
         repaint();
         if (onPress)
             onPress();
+        if (repeats)
+            startTimer(350);                     /* estimate: the first repeat, as a held key's */
         poll();
     }
     void mouseUp(const juce::MouseEvent &) override
     {
+        stopTimer();
         down = false;
         repaint();
     }
 
 private:
+    void timerCallback() override
+    {
+        startTimer(110);                         /* estimate: then about nine a second */
+        onPress();
+    }
     std::function<void()> onPress;
     std::function<bool()> isOn;
     bool lit = false, down = false;
@@ -292,7 +301,7 @@ public:
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the host's menu) */
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (hostMenu(*this, e, param ? param() : nullptr))
+        if (ccMenu(*this, e, param ? param() : nullptr))
             return;
         if (!pick)
             return;
@@ -669,7 +678,7 @@ std::vector<Panel::Entry> Panel::entries() const
         {
             Entry e;
             e.label = "Window Size";
-            e.lo = 5;
+            e.lo = 4;
             e.hi = 16;
             e.get = [self] { return (int)std::lround(self->proc.uiScale.load() * 10.0f); };
             e.set = [self](int v) {
@@ -1023,10 +1032,18 @@ void Panel::build()
     {
         button(179.4f, 36.5f, true, "MISC PARAMS", [this] { openPage(page == P_MISC ? P_HOME : P_MISC); },
                [this] { return page == P_MISC; })
-            ->labelDrop = 5.8f;
+            ->labelAt.y = 5.8f;
         encoder(212.35f, 22.5f, "PARAMETER", [this](int d) { parameterTurn(d); });
         encoder(212.35f, 50.2f, "VALUE", [this](int d) { valueTurn(d); });
         oledView = add<Oled>(*this);
+        /* PREV and NEXT under the display, their names beside them (capitals centred on the buttons) */
+        for (int d : {-1, 1}) {
+            auto *b = button(245.75f + 5.45f * (float)d, 57.6f, false, d < 0 ? "PREV" : "NEXT",
+                             [this, d] { stepProgram(d); }, [] { return false; });
+            b->labelAt = {5.0f * (float)d, -1.325f};
+            b->labelAlign = -d;
+            b->repeats = true;
+        }
         encoder(279.55f, 22.5f, "PROGRAM", [this](int d) { stepProgram(d); });
         encoder(279.55f, 50.2f, "BANK", [this](int d) {
             int cur = proc.getCurrentProgram(), n = proc.programCount();
@@ -1041,7 +1058,7 @@ void Panel::build()
     /* Write, Compare, Global; Split A|B, Stack A+B, Edit Layer B (their labels closer under them) */
     {
         auto program = [&](float x, float y, const char *label, std::function<void()> press, std::function<bool()> on) {
-            button(x, y, true, label, std::move(press), std::move(on))->labelDrop = 6.2f;
+            button(x, y, true, label, std::move(press), std::move(on))->labelAt.y = 6.2f;
         };
         program(307.25f, 25.2f, "Write", [this] { writeDialog(); }, [] { return false; });
         program(332.55f, 25.2f, "Compare", [this] { proc.setCompare(!proc.compare); }, [this] { return proc.compare; });
@@ -1385,7 +1402,7 @@ void Panel::paintBackground(juce::Graphics &g)
         if (auto *b = dynamic_cast<Btn *>(c)) {
             const auto role = b->label == b->label.toUpperCase() ? Role::label : Role::mixed;
             if (b->label.isNotEmpty())
-                drawPrint(g, b->label, role, b->c.translated(0.0f, b->labelDrop));
+                drawPrint(g, b->label, role, b->c + b->labelAt, b->labelAlign);
             drawButton(g, b->c, b->wide);
         }
         if (auto *l = dynamic_cast<Leds *>(c))
@@ -1432,22 +1449,22 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
     panel.setBounds(0, 0, ReevesPanel::W, ReevesPanel::H);
     zoom.setSections(ReevesPanel::zoomSections());   /* (the section zoom: a click on a section's name) */
     const double W = ReevesPanel::W, H = ReevesPanel::H;
-    /* the window: never larger than the screen it opens on (a MacBook Air too); the first time as large as the screen
-     * comfortably allows, after that as it was left */
+    /* the window: never larger than the screen it opens on (a MacBook Air too); the first time at 0.75 (it fits a
+     * 1440 x 900 screen), after that at its last size */
     auto area = juce::Rectangle<int>(0, 0, 1920, 1080);
     if (auto *d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         area = d->userArea;
     double fit = juce::jmin((area.getWidth() - 40) / W, (area.getHeight() - 90) / H);
-    fit = juce::jlimit(0.45, 1.6, fit);
+    fit = juce::jlimit(0.4, 1.6, fit);
     /* the size it was left at, read before the limits below resize the empty window (that resize would otherwise
      * overwrite it with the smallest size); a new instance: the size last used anywhere */
     const double keptScale = (double)proc.uiScale.load();
     const bool keptSet = proc.uiScaleSet;
     setResizable(true, true);
-    setResizeLimits((int)(W * 0.45), (int)(H * 0.45), (int)(W * juce::jmax(0.5, fit)), (int)(H * juce::jmax(0.5, fit)));
+    setResizeLimits((int)(W * 0.4), (int)(H * 0.4), (int)(W * juce::jmax(0.5, fit)), (int)(H * juce::jmax(0.5, fit)));
     getConstrainer()->setFixedAspectRatio(W / H);
-    double s = keptSet ? keptScale : winsize::last("OpenAM-R2", juce::jmin(fit, 1.0));
-    s = juce::jlimit(0.45, fit, s);
+    double s = keptSet ? keptScale : winsize::last("OpenAM-R2", 0.75);
+    s = juce::jlimit(0.4, fit, s);
     sized = true;
     setSize((int)std::lround(W * s), (int)std::lround(H * s));
     swtd::fitToScreen(*this);   /* never larger than the screen it opens on */

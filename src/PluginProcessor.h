@@ -75,8 +75,8 @@ public:
     std::atomic<bool> holdNow{false};
     juce::MidiKeyboardState keyboardState;
     juce::MidiMessageCollector uiMidi;          /* the editor's wheels */
-    std::atomic<float> uiScale{0.9f};
-    std::atomic<bool> uiScaleSet{false};         /* (a size chosen: else the window opens as large as the screen allows) */
+    std::atomic<float> uiScale{0.75f};
+    std::atomic<bool> uiScaleSet{false};         /* (a size chosen: else the window opens at 0.75) */
     std::atomic<int> editLayer{0};              /* EDIT LAYER B: the panel shows layer B */
 
     /* the program's name and its sequences and chord memories (the engine's live copy) */
