@@ -1715,7 +1715,7 @@ int main(int argc, char **argv)
         tri.layer[0][L_O1_SHAPE] = SH_TRI;
         Program lfo = tri, seq = tri;
         int16_t *Q = lfo.layer[0] + L_LFO1;
-        Q[LFO_FREQ] = 0;                         /* (the square holds 1 for 10 s) */
+        Q[LFO_FREQ] = 0;                         /* (the square holds 1 for 22 s) */
         Q[LFO_SHAPE] = LS_SQUARE;
         Q[LFO_AMT] = 96;
         Q[LFO_DEST] = MD_OSC1_FREQ;
