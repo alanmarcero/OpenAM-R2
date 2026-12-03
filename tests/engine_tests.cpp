@@ -1463,6 +1463,50 @@ static float echoOnsetMs(Engine &e, int note, float fromMs = 0.0f)
     return (float)(at - L.begin()) / 48.0f;
 }
 
+/* an effect's gain at each frequency (dB): a Goertzel filter on its response to an impulse at mix 127, sent once the
+ * delay time settles */
+static std::vector<float> gainsDb(int type, float p1, float p2, const std::vector<float> &hz)
+{
+    const double level = 0.001;
+    std::vector<float> click(96000 + 16384, 0.0f), db;
+    click[96000] = (float)level;
+    const std::vector<float> y = throughFx(click, type, 127.0f, p1, p2);
+    for (float f : hz) {
+        const double c = 2.0 * std::cos(2.0 * PI * f / 48000.0);
+        double s1 = 0.0, s2 = 0.0;
+        for (size_t i = 96000; i < y.size(); i++) {
+            const double s0 = y[i] + c * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        db.push_back(10.0f * (float)std::log10((s1 * s1 + s2 * s2 - c * s1 * s2) / (level * level)));
+    }
+    return db;
+}
+
+/* impulses 1024 samples apart through Chorus at mix 127: the delay each one meets on one side (samples) */
+static std::vector<float> chorusDelays(float p1, float p2, int seconds, bool right)
+{
+    Fx fx;
+    fx.prepare(48000.0f);
+    fx.set(true, FX_CHORUS, 127.0f, p1, p2, false, 3, 120.0f, 0.0f);
+    std::vector<float> delays, L(1024), R(1024);
+    for (int b = 0; b < seconds * 48000 / 1024; b++) {
+        std::fill(L.begin(), L.end(), 0.0f);
+        std::fill(R.begin(), R.end(), 0.0f);
+        L[0] = R[0] = 1.0f;
+        fx.process(L.data(), R.data(), 1024);
+        const std::vector<float> &y = right ? R : L;
+        double sum = 0.0, at = 0.0;
+        for (size_t i = 0; i < y.size(); i++) {
+            sum += y[i];
+            at += y[i] * (double)i;
+        }
+        delays.push_back((float)(at / sum));
+    }
+    return delays;
+}
+
 static void effectFacts()
 {
     /* thirteen types, stored 1-13 with 0 off, in the manual's order */
@@ -1727,6 +1771,155 @@ static void effectFacts()
         CHECK(high > low + 100.0f && std::fabs(high - alone) < 1.0f,
               "fx: Note Number to FX Param 1: notes 36 then 96 echo at %.1f and %.1f ms, 96 alone at %.1f", low, high,
               alone);
+    }
+    /* the echoes' tone, measured: a low-pass about 3 dB down at 7.5 kHz (Delay Mono), 5.6 kHz (DDL Stereo) and
+     * 5.9 kHz (BBD Delay), against 200 Hz */
+    {
+        struct Tone {
+            int type;
+            float hz;
+        };
+        for (const Tone &t : {Tone{FX_DELAY_MONO, 7500.0f}, Tone{FX_DDL_STEREO, 5600.0f}, Tone{FX_BBD, 5900.0f}}) {
+            const std::vector<float> db = gainsDb(t.type, 0.0f, 0.0f, {200.0f, t.hz});
+            CHECK(db[0] - db[1] > 2.0f && db[0] - db[1] < 4.0f, "fx %s: %.0f Hz echoes %.2f dB under 200 Hz",
+                  FXTYPE_NAME[t.type], t.hz, db[0] - db[1]);
+        }
+    }
+    /* CHORUS, measured: 0.045, 0.52, 1.84, 3.16 and 3.66 Hz at P1 0, 25, 50, 75 and 100 % (within 2 %) */
+    {
+        struct Rate {
+            int p1;
+            float hz;
+        };
+        for (const Rate &r : {Rate{0, 0.045f}, Rate{64, 0.52f}, Rate{128, 1.84f}, Rate{191, 3.16f}, Rate{255, 3.66f}}) {
+            const std::vector<float> d = chorusDelays((float)r.p1, 127.0f, 30, false);
+            const auto [lo, hi] = std::minmax_element(d.begin(), d.end());
+            const float mid = 0.5f * (*lo + *hi);
+            float first = 0.0f, last = 0.0f;
+            int crossings = 0;
+            for (size_t i = 1; i < d.size(); i++)
+                if ((d[i - 1] < mid) != (d[i] < mid)) {
+                    last = (float)i - (d[i] - mid) / (d[i] - d[i - 1]);
+                    if (crossings++ == 0)
+                        first = last;
+                }
+            const float hz = (float)(crossings - 1) * 0.5f * 48000.0f / 1024.0f / (last - first);
+            CHECK(std::fabs(hz / r.hz - 1.0f) < 0.02f, "fx: Chorus at P1 %d cycles at %.3f Hz, not %.3f", r.p1, hz,
+                  r.hz);
+        }
+    }
+    /* CHORUS, measured: a triangle, the sides 180 degrees apart, and a depth of 8.8 ms peak to peak at P2 127, half
+     * that at 64 (P1 0: a cycle in 22 s) */
+    {
+        const std::vector<float> left = chorusDelays(0.0f, 127.0f, 24, false);
+        const std::vector<float> right = chorusDelays(0.0f, 127.0f, 24, true);
+        float drift = 0.0f, steepest = 0.0f;
+        for (size_t i = 1; i < left.size(); i++) {
+            drift = std::max(drift, std::fabs(left[i] + right[i] - left[0] - right[0]));
+            steepest = std::max(steepest, std::fabs(left[i] - left[i - 1]));
+        }
+        int steady = 0;
+        for (size_t i = 1; i < left.size(); i++)
+            steady += std::fabs(left[i] - left[i - 1]) > 0.95f * steepest;
+        CHECK(drift < 2.0f && steady > 0.9f * (float)(left.size() - 1),
+              "fx: Chorus's sides %.2f samples from mirrored, %d of %zu steps at full slope", drift, steady,
+              left.size() - 1);
+        const std::vector<float> half = chorusDelays(0.0f, 64.0f, 24, false);
+        const auto [fullLo, fullHi] = std::minmax_element(left.begin(), left.end());
+        const auto [halfLo, halfHi] = std::minmax_element(half.begin(), half.end());
+        const float fullMs = (*fullHi - *fullLo) / 48.0f, halfMs = (*halfHi - *halfLo) / 48.0f;
+        CHECK(std::fabs(fullMs - 8.8f) < 0.1f && std::fabs(halfMs / fullMs - 64.0f / 127.0f) < 0.01f,
+              "fx: Chorus's depth %.2f ms at P2 127, %.2f ms at 64", fullMs, halfMs);
+    }
+    /* the phasers' six stages at P2 0, where the corner holds still: three notches in Phaser Low, and Phaser High's
+     * higher feedback raises its peaks */
+    {
+        std::vector<float> hz(300);
+        for (size_t k = 0; k < hz.size(); k++)
+            hz[k] = 30.0f * std::pow(500.0f, (float)k / 299.0f);
+        const std::vector<float> low = gainsDb(FX_PHASER_LO, 0.0f, 0.0f, hz);
+        const std::vector<float> high = gainsDb(FX_PHASER_HI, 0.0f, 0.0f, hz);
+        int notches = 0;
+        for (size_t k = 1; k + 1 < low.size(); k++)
+            notches += low[k] < -10.0f && low[k] < low[k - 1] && low[k] <= low[k + 1];
+        const float peakLow = *std::max_element(low.begin(), low.end());
+        const float peakHigh = *std::max_element(high.begin(), high.end());
+        CHECK(notches == 3 && peakHigh > peakLow + 3.0f,
+              "fx: Phaser Low has %d notches and peaks at %.1f dB, High at %.1f", notches, peakLow, peakHigh);
+    }
+    /* FLANGER 1 goes through zero: noise at P1 0 and P2 127 dips over 30 dB as the sweep passes its middle */
+    {
+        std::vector<float> in;
+        for (int k = 0; k < 30; k++)
+            in.insert(in.end(), noise.begin(), noise.end());
+        const std::vector<float> y = throughFx(in, FX_FLANGER1, 127.0f, 0.0f, 127.0f);
+        double all = 0.0, least = 1e9;
+        for (size_t w = 48000; w + 64 <= y.size(); w += 64) {
+            double e = 0.0;
+            for (size_t i = w; i < w + 64; i++)
+                e += (double)y[i] * y[i];
+            all += e;
+            least = std::min(least, e);
+        }
+        const float dip = 10.0f * (float)std::log10(all / (double)((y.size() - 48000) / 64) / least);
+        CHECK(dip > 30.0f, "fx: Flanger 1 dips %.1f dB under its average", dip);
+    }
+    /* REVERB: P1 sets the time; the tail lasts longer at 128 than at 0, and at 255 than at 128 */
+    {
+        /* (the last 10 ms within 40 dB of the loudest) */
+        auto tailMs = [](float p1) {
+            std::vector<float> click(48000 * 12, 0.0f);
+            click[0] = 1.0f;
+            const std::vector<float> y = throughFx(click, FX_REVERB, 127.0f, p1, 100.0f);
+            std::vector<float> rms(y.size() / 480);
+            for (size_t w = 0; w < rms.size(); w++) {
+                double e = 0.0;
+                for (size_t i = w * 480; i < w * 480 + 480; i++)
+                    e += (double)y[i] * y[i];
+                rms[w] = (float)std::sqrt(e / 480.0);
+            }
+            const float top = *std::max_element(rms.begin(), rms.end());
+            const auto last = std::find_if(rms.rbegin(), rms.rend(), [top](float r) { return r > 0.01f * top; });
+            return (float)(rms.rend() - last) * 10.0f;
+        };
+        const float t0 = tailMs(0.0f), t128 = tailMs(128.0f), t255 = tailMs(255.0f);
+        CHECK(t0 < t128 && t128 < t255, "fx: Reverb tails of %.0f, %.0f and %.0f ms at P1 0, 128 and 255", t0, t128,
+              t255);
+    }
+    /* RING MOD with tracking on (P2 127): the carrier follows the lowest key held, 1:1 at P1 128 and 2:1 at 160 (the
+     * engine's output is its dry through an effect at that pitch) */
+    {
+        auto render = [](int p1, bool on) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_FX_ON] = on;
+            p.layer[0][L_FX_TYPE] = FX_RINGMOD;
+            p.layer[0][L_FX_MIX] = 127;
+            p.layer[0][L_FX_P1] = (int16_t)p1;
+            p.layer[0][L_FX_P2] = 127;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(48, 1.0f);
+            e.noteOn(60, 1.0f);
+            std::vector<float> L(24000), R(24000);
+            e.render(L.data(), R.data(), 24000);
+            return L;
+        };
+        const std::vector<float> dry = render(128, false), unison = render(128, true), octave = render(160, true);
+        const float lowest = hzOf(48.0f);
+        const std::vector<float> want1 = throughFx(dry, FX_RINGMOD, 127.0f, 128.0f, 127.0f, false, 3, lowest);
+        const std::vector<float> want2 = throughFx(dry, FX_RINGMOD, 127.0f, 128.0f, 127.0f, false, 3, 2.0f * lowest);
+        float worst = 0.0f;
+        for (size_t i = 0; i < dry.size(); i++)
+            worst = std::max({worst, std::fabs(unison[i] - want1[i]), std::fabs(octave[i] - want2[i])});
+        CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off the lowest key's pitch (by up to %.6f)", worst);
+    }
+    /* HP FILTER at P1 128 and P2 0: 5 kHz passes within 1 dB, 50 Hz falls over 20 dB */
+    {
+        const std::vector<float> db = gainsDb(FX_HPF, 128.0f, 0.0f, {5000.0f, 50.0f});
+        CHECK(std::fabs(db[0]) < 1.0f && db[1] < -20.0f, "fx: HP Filter at 5 kHz %.1f dB, at 50 Hz %.1f dB", db[0],
+              db[1]);
     }
 }
 
