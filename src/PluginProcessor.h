@@ -129,7 +129,7 @@ private:
     juce::RangedAudioParameter *lparam[2][rv::NLAYER] = {};
     juce::RangedAudioParameter *pparam[rv::NPROGRAM] = {};
     int16_t sentL[2][rv::NLAYER] = {}, sentP[rv::NPROGRAM] = {};
-    int hostSeen = 0, editSeen = 0;             /* what syncEditLayer saw last: the host's edit_b, editLayer */
+    int hostSeen = 0, editSeen = 0;             /* edit_b and editLayer at the last sendParams */
     int sentVoices = -1;
     bool started = false;
     int program = 0;
@@ -178,7 +178,6 @@ private:
     void programChange(int pc);
     void timerCallback() override;
     void sendParams();
-    void syncEditLayer();
     void setLayerParam(int l, int p, int v);
     void dataEntry(int cc, int v);
     void nrpnIn(int number, int v, int step);

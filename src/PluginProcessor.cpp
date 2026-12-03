@@ -455,12 +455,7 @@ void ReevesProcessor::sendParams()
             sentP[i] = (int16_t)v;
         }
     }
-    syncEditLayer();
-}
-
-/* EDIT LAYER: the host's edit_b moves editLayer unless editLayer moved too; edit_b and the engine follow editLayer */
-void ReevesProcessor::syncEditLayer()
-{
+    /* EDIT LAYER: a new edit_b moves editLayer unless editLayer moved too; edit_b and the engine follow editLayer */
     auto &f = follow[(size_t)(2 * NLAYER + G_EDIT_B)];
     const int host = progValue(G_EDIT_B), asked = f.load();
     int seen = editSeen;
