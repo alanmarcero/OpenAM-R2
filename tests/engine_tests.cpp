@@ -1629,6 +1629,29 @@ static void effectFacts()
         CHECK(L[0] != noise[0] && std::equal(L.begin() + 600, L.end(), noise.begin() + 600),
               "fx: switched off, the effect still acts after its fade");
     }
+    /* a new program empties the effect: an echo due after it never plays */
+    {
+        const Program p = quarterEcho();
+        float loudest[2] = {};
+        for (int change = 0; change < 2; change++) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            std::vector<float> L(48000), R(48000);
+            e.render(L.data(), R.data(), 48000);
+            e.noteOn(60, 1.0f);
+            e.render(L.data(), R.data(), 480);
+            e.noteOff(60);
+            e.render(L.data(), R.data(), 4800);
+            if (change)
+                e.setProgram(p);
+            e.render(L.data(), R.data(), 48000);
+            for (float x : L)
+                loudest[change] = std::max(loudest[change], std::fabs(x));
+        }
+        CHECK(loudest[0] > 0.01f && loudest[1] < 1e-4f,
+              "fx: a quarter's echo plays at %.4f, and %.4f after a new program", loudest[0], loudest[1]);
+    }
     /* switched off and on again before an echo is due, a delay never plays it */
     {
         Fx fx;

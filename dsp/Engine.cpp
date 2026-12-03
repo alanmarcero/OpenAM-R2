@@ -172,7 +172,8 @@ void Engine::setProgram(const Program &p)
             seqPlay(l, false);                  /* (a new program: the poly sequencer stops; PLAY starts it) */
     prog = p;
     for (int l = 0; l < 2; l++) {
-        L_[l].P = prog.layer[l];   /* estimate: the effect keeps its tail */
+        L_[l].P = prog.layer[l];
+        L_[l].fx.flush();                       /* estimate: a new program empties the effect (the research) */
         if (prog.layer[l][L_SEQ_TYPE] == ST_POLY)
             prog.layer[l][L_SEQ_ON] = 0;
         L_[l].rec = false;

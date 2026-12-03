@@ -86,6 +86,7 @@ public:
         }
     }
     float tailLevel() const { return tail; }
+    void flush() { flushing = init; }       /* fade out, empty the lines, fade back in (a new effect is empty) */
 
     void process(float *L, float *R, int n)
     {
@@ -94,11 +95,12 @@ public:
         for (int i = 0; i < n; i++) {
             /* a new type or off fades out, then the new type fades in; a silent effect changes type at once */
             bool wantRun = wantOn;
-            if (wantType != type || (!wantRun && xf > 0.0f)) {
+            if (wantType != type || flushing || (!wantRun && xf > 0.0f)) {
                 xf -= kx;
                 if (xf <= 0.0f) {
                     xf = 0.0f;
                     type = wantType;
+                    flushing = false;
                     clearState();               /* estimate: off empties the lines too, so no old tail comes back */
                 }
             } else if (wantType == type && wantRun && xf < 1.0f) {
@@ -140,7 +142,7 @@ private:
     static constexpr float DLY_BEATS[11] = {0.25f, 0.375f, 1.0f / 3.0f, 0.5f, 0.75f, 2.0f / 3.0f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
 
     float sr = 44100.0f;
-    bool init = false, wantOn = false, on = false, synced = false;
+    bool init = false, wantOn = false, on = false, synced = false, flushing = false;
     int wantType = FX_DDL_STEREO, type = FX_DDL_STEREO, syncTime = 3;
     float tMix = 0, tP1 = 0, tP2 = 0, sMix = 0, sP1 = 0, sP2 = 0, xf = 0, bpm = 120, trackHz = 0, tail = 0;
     float dlTime[2] = {0.25f, 0.25f};     /* the delay's time, gliding (seconds) */
