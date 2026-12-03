@@ -827,7 +827,20 @@ static void filterFacts()
     }
 }
 
-static void envelopeFacts() {}
+static void envelopeFacts()
+{
+    /* '08 LFO shapes 1 and 2: a reverse sawtooth and a sawtooth */
+    {
+        uint8_t raw[P08_BYTES] = {};
+        raw[38] = 1;                               /* (LFO 1 shape) */
+        raw[43] = 2;                               /* (LFO 2 shape) */
+        Program p;
+        p08ToProgram(raw, p);
+        int a = p.layer[0][L_LFO1 + LFO_SHAPE], b = p.layer[0][L_LFO1 + LFO_N + LFO_SHAPE];
+        CHECK(a == LS_REVSAW && b == LS_SAW, "'08 LFO shapes 1 and 2 load as %s and %s", LFOSHAPE_NAME[a],
+              LFOSHAPE_NAME[b]);
+    }
+}
 
 static void modulationFacts() {}
 

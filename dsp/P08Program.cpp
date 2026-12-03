@@ -69,7 +69,11 @@ std::vector<Field> makeFields(int all)
                          L[q + LFO_CLK] = (int16_t)(b > 150);
                      },
                      [q](const int16_t *L) { return L[q + LFO_CLK] ? 1000 + L[q + LFO_FREQ] / 9 : (int)L[q + LFO_FREQ]; }});
-        one(at + 1, 4, q + LFO_SHAPE, [](int b) { return b == 1 ? LS_SAW : b == 2 ? LS_REVSAW : b; });
+        // shape: triangle, reverse sawtooth, sawtooth, square, random
+        one(at + 1, 4, q + LFO_SHAPE, [](int b) {
+            static const int S[5] = {LS_TRI, LS_REVSAW, LS_SAW, LS_SQUARE, LS_RANDOM};
+            return S[std::min(b, 4)];
+        });
         one(at + 2, 127, q + LFO_AMT, same);
         one(at + 3, 43, q + LFO_DEST, dest);
         one(at + 4, 1, q + LFO_KEY, same);
