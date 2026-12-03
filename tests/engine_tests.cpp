@@ -1418,6 +1418,18 @@ static void envelopeFacts()
 
 static void modulationFacts() {}
 
+/* a mono signal through one effect at 48 kHz: the left output */
+static std::vector<float> throughFx(std::vector<float> in, int type, float mix, float p1, float p2, bool synced = false,
+                                    int syncTime = 3, float trackHz = 0.0f)
+{
+    Fx fx;
+    fx.prepare(48000.0f);
+    fx.set(true, type, mix, p1, p2, synced, syncTime, 120.0f, trackHz);
+    std::vector<float> R = in;
+    fx.process(in.data(), R.data(), (int)in.size());
+    return in;
+}
+
 static void effectFacts()
 {
     /* thirteen types, stored 1-13 with 0 off, in the manual's order */
@@ -1480,6 +1492,82 @@ static void effectFacts()
         }
         CHECK(reach == 0, "'08: %d destinations reach the effect", reach);
     }
+    /* one effect a layer, after its voices: in SPLIT at 60, layer A's Delay Mono leaves layer B's note 72 alone; in
+     * SINGLE, layer B's effect is not heard; a route past FX Mix 127 or P2 0 stops there */
+    {
+        auto render = [](const Program &p, std::initializer_list<int> notes) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            for (int n : notes)
+                e.noteOn(n, 1.0f);
+            std::vector<float> L(48000), R(48000);
+            e.render(L.data(), R.data(), 48000);
+            return L;
+        };
+        Program split = basic;
+        split.prog[G_LAYER_MODE] = LM_SPLIT;
+        split.prog[G_SPLIT_POINT] = 60;
+        Program delayA = split;
+        delayA.layer[0][L_FX_ON] = 1;
+        delayA.layer[0][L_FX_TYPE] = FX_DELAY_MONO;
+        delayA.layer[0][L_FX_MIX] = 127;
+        CHECK(render(delayA, {72}) == render(split, {72}) && render(delayA, {48}) != render(split, {48}),
+              "fx: in SPLIT, layer A's effect plays on the wrong side");
+        Program distortB = basic;
+        distortB.layer[1][L_FX_ON] = 1;
+        distortB.layer[1][L_FX_TYPE] = FX_DISTORTION;
+        distortB.layer[1][L_FX_MIX] = 127;
+        CHECK(render(distortB, {48, 55, 60, 64}) == render(basic, {48, 55, 60, 64}),
+              "fx: in SINGLE, layer B's effect is heard");
+        Program plain = basic;
+        plain.layer[0][L_FX_ON] = 1;
+        plain.layer[0][L_FX_TYPE] = FX_DELAY_MONO;
+        plain.layer[0][L_FX_MIX] = 127;
+        plain.layer[0][L_FX_P2] = 0;
+        Program routed = plain;
+        int16_t *mod1 = routed.layer[0] + L_MOD1, *mod2 = mod1 + MOD_N;
+        routed.layer[0][L_FX_MIX] = 100;
+        mod1[MOD_SRC] = mod2[MOD_SRC] = MS_DC;
+        mod1[MOD_AMT] = 254;                   /* (+127: an amount's 0 is 127) */
+        mod1[MOD_DST] = MD_FX_MIX;
+        mod2[MOD_AMT] = 0;                     /* (-127) */
+        mod2[MOD_DST] = MD_FX_P2;
+        CHECK(render(routed, {60}) == render(plain, {60}), "fx: a route goes on past the end of FX Mix or P2");
+    }
+    std::vector<float> noise(48000);
+    uint32_t seed = 1;
+    for (float &x : noise)
+        x = 0.25f * rndF(seed);
+    /* switched off, the effect passes the layer as it is once its 12 ms fade ends */
+    {
+        std::vector<float> L = noise, R = noise;
+        Fx fx;
+        fx.prepare(48000.0f);
+        fx.set(true, FX_CHORUS, 64.0f, 100.0f, 100.0f, false, 3, 120.0f, 0.0f);
+        fx.process(L.data(), R.data(), 48000);
+        fx.set(false, FX_CHORUS, 64.0f, 100.0f, 100.0f, false, 3, 120.0f, 0.0f);
+        L = R = noise;
+        fx.process(L.data(), R.data(), 48000);
+        CHECK(L[0] != noise[0] && std::equal(L.begin() + 600, L.end(), noise.begin() + 600),
+              "fx: switched off, the effect still acts after its fade");
+    }
+    /* MIX 0 is all dry and 127 all wet: noise through Reverb at 0 comes out as it went in, and an impulse through
+     * Delay Mono at 127 is gone at its own time */
+    {
+        std::vector<float> click(4800, 0.0f);
+        click[0] = 1.0f;
+        CHECK(throughFx(noise, FX_REVERB, 0.0f, 200.0f, 100.0f) == noise, "fx: mix 0 changes the dry");
+        CHECK(throughFx(click, FX_DELAY_MONO, 127.0f, 50.0f, 0.0f)[0] == 0.0f, "fx: mix 127 keeps some dry");
+    }
+    /* CLOCK SYNC acts on the delays alone: Reverb, Chorus and Ring Mod sound the same with it on */
+    for (int type : {FX_REVERB, FX_CHORUS, FX_RINGMOD})
+        CHECK(throughFx(noise, type, 127.0f, 100.0f, 100.0f, true) == throughFx(noise, type, 127.0f, 100.0f, 100.0f),
+              "fx %s: CLOCK SYNC changes it", FXTYPE_NAME[type]);
+    /* RING MOD with tracking off (P2 0): the same carrier whatever the lowest note */
+    CHECK(throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 0.0f, false, 3, 110.0f) ==
+              throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 0.0f, false, 3, 440.0f),
+          "fx: Ring Mod with tracking off follows the note");
 }
 
 static void voiceFacts() {}
