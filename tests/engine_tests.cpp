@@ -589,7 +589,76 @@ static void oscillatorFacts()
     }
 }
 
-static void filterFacts() {}
+/* holds a note 0.5 s, then returns the rms of the next 0.5 s */
+static float heldRms(const Program &p, int note)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.noteOn(note, 1.0f);
+    run(e, 24000);
+    return run(e, 24000).rms;
+}
+
+static void filterFacts()
+{
+    /* the ranges in the Rev2 guide and the '08 manual */
+    const struct {
+        int param, hi;
+    } RANGE[] = {{L_CUTOFF, 164}, {L_RESO, 127},       {L_FENV_AMT, 254}, {L_KEYAMT, 127},    {L_AUDIOMOD, 127},
+                 {L_POLE4, 1},    {L_PAN_SPREAD, 127}, {L_AENV_AMT, 127}, {L_VCA_LEVEL, 127}, {L_PGM_VOL, 127}};
+    for (const auto &r : RANGE)
+        CHECK(LAYER[r.param].lo == 0 && LAYER[r.param].hi == r.hi, "%s: %d to %d, not 0 to %d", LAYER[r.param].name,
+              LAYER[r.param].lo, LAYER[r.param].hi, r.hi);
+    const float filterTestHz = noteHz(filterTest(), 60);
+
+    /* a CUTOFF step is a semitone ('08 manual p.45): Nuthin'ButFilter's 12 and 36 sing an octave under and over 24 */
+    {
+        Program under = filterTest(), over = filterTest();
+        under.layer[0][L_CUTOFF] = 12;
+        over.layer[0][L_CUTOFF] = 36;
+        const float down = 1200.0f * std::log2(filterTestHz / noteHz(under, 60));
+        const float up = 1200.0f * std::log2(noteHz(over, 60) / filterTestHz);
+        CHECK(std::fabs(down - 1200.0f) < 12.0f && std::fabs(up - 1200.0f) < 12.0f,
+              "CUTOFF 12 and 36: %.1f cents under and %.1f over 24, not 1200", down, up);
+    }
+
+    /* KEY AMOUNT 32 tracks half a semitone a key (Rev2 guide p.24) */
+    {
+        Program half = filterTest();
+        half.layer[0][L_KEYAMT] = 32;
+        half.layer[0][L_CUTOFF] = 60;
+        const float cents = 1200.0f * std::log2(noteHz(half, 72) / noteHz(half, 48));
+        CHECK(std::fabs(cents - 1200.0f) < 12.0f, "KEY AMOUNT 32: keys 48 and 72 sing %.1f cents apart, not 1200",
+              cents);
+    }
+
+    /* the 2-pole does not self-oscillate (Rev2 guide p.23): RESONANCE 127 less than doubles Filter Test's noise */
+    {
+        Program full = filterTest();
+        full.layer[0][L_POLE4] = 0;
+        Program none = full;
+        none.layer[0][L_RESO] = 0;
+        const float ratio = heldRms(full, 60) / heldRms(none, 60);
+        CHECK(ratio < 2.0f, "2-pole: RESONANCE 127 plays %.2f times as loud as 0", ratio);
+    }
+
+    /* 24 dB an octave in 4-pole, 12 in 2-pole (Rev2 guide p.23): 12 CUTOFF steps down take that off a tone far above */
+    {
+        Program high4;
+        programInit(high4);
+        high4.layer[0][L_O1_SHAPE] = SH_TRI;
+        high4.layer[0][L_CUTOFF] = 69;
+        Program low4 = high4;
+        low4.layer[0][L_CUTOFF] = 57;
+        Program high2 = high4, low2 = low4;
+        high2.layer[0][L_POLE4] = low2.layer[0][L_POLE4] = 0;
+        const float drop4 = 20.0f * std::log10(heldRms(high4, 69) / heldRms(low4, 69));
+        const float drop2 = 20.0f * std::log10(heldRms(high2, 69) / heldRms(low2, 69));
+        CHECK(std::fabs(drop4 - 24.0f) < 3.0f, "4-pole: CUTOFF 69 to 57 takes %.1f dB off 440 Hz, not 24", drop4);
+        CHECK(std::fabs(drop2 - 12.0f) < 3.0f, "2-pole: CUTOFF 69 to 57 takes %.1f dB off 440 Hz, not 12", drop2);
+    }
+}
 
 static void envelopeFacts() {}
 
