@@ -14,11 +14,11 @@
 /* the '08 bank in presets/ */
 constexpr int NFACTORY = 128;
 
-class ReevesProcessor : public juce::AudioProcessor
+class ReevesProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     ReevesProcessor();
-    ~ReevesProcessor() override = default;
+    ~ReevesProcessor() override { stopTimer(); }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -126,6 +126,10 @@ private:
     mutable juce::SpinLock progLock;
     rv::Program pending, live;                  /* (live: the engine's sequences and chords, for the editor and saves) */
     std::atomic<bool> pendingSet{false};
+    /* a program change: the engine takes it at once, the timer sets the host's parameters */
+    std::atomic<int> pcProgram{-1};
+    std::atomic<uint32_t> pcSeq{0}, pcDone{0};
+    int bankMsb = 0, bankLsb = 0;
     rv::Program editKept;                       /* COMPARE's: the edit, while the stored one plays */
 
     struct Command {
@@ -137,6 +141,9 @@ private:
     void handleMidi(const juce::MidiMessage &m);
     void keysUp();
     void applyProgram(const rv::Program &p, bool toHost);
+    void setEngineProgram(const rv::Program &p);
+    void programChange(int pc);
+    void timerCallback() override;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static void programToXml(const rv::Program &p, juce::XmlElement &x);
     static bool programFromXml(const juce::XmlElement &x, rv::Program &p);

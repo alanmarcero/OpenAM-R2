@@ -87,6 +87,7 @@ ReevesProcessor::ReevesProcessor()
     loadUserPrograms();
     live = factory()[0];
     applyProgram(factory()[0], true);
+    startTimerHz(30);
 }
 
 
@@ -283,7 +284,7 @@ bool ReevesProcessor::programFromXml(const juce::XmlElement &x, Program &p)
 
 void ReevesProcessor::loadUserPrograms()
 {
-    userPrograms.clear();
+    std::vector<Program> list;
     userGroup.clear();
     auto folder = programFolder();
     auto load = [&](const juce::File &dir, const juce::String &group) {
@@ -294,7 +295,7 @@ void ReevesProcessor::loadUserPrograms()
                 if (xml->hasTagName("REEVESPROGRAM")) {
                     Program p;
                     if (programFromXml(*xml, p)) {
-                        userPrograms.push_back(p);
+                        list.push_back(p);
                         userGroup.push_back(group);
                     }
                 }
@@ -304,6 +305,8 @@ void ReevesProcessor::loadUserPrograms()
     dirs.sort();
     for (auto &d : dirs)
         load(d, d.getFileName());
+    juce::SpinLock::ScopedLockType lock(progLock);   /* (the audio thread reads it on a program change) */
+    userPrograms.swap(list);
 }
 
 int ReevesProcessor::importRev2(const juce::File &syx)
@@ -380,6 +383,42 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int)
 
 void ReevesProcessor::keysUp() { keyNote.fill(-1); }
 
+void ReevesProcessor::setEngineProgram(const Program &p)
+{
+    engine.setProgram(p);
+    for (int l = 0; l < 2; l++)
+        for (int i = 0; i < NLAYER; i++)
+            sentL[l][i] = p.layer[l][i];
+    for (int i = 0; i < NPROGRAM; i++)
+        sentP[i] = p.prog[i];
+    started = true;
+}
+
+/* bank select counts in 128s: bank 0 is the factory bank */
+void ReevesProcessor::programChange(int pc)
+{
+    const int index = (bankMsb * 128 + bankLsb) * 128 + pc;
+    if (index < NFACTORY)
+        setEngineProgram(factory()[(size_t)index]);
+    else {
+        juce::SpinLock::ScopedTryLockType lock(progLock);   /* (if the list is locked, the timer sets it) */
+        if (lock.isLocked() && index - NFACTORY < (int)userPrograms.size())
+            setEngineProgram(userPrograms[(size_t)(index - NFACTORY)]);
+    }
+    pcProgram.store(index);
+    pcSeq.fetch_add(1);
+}
+
+/* the host's parameters and display take a program change */
+void ReevesProcessor::timerCallback()
+{
+    const uint32_t seq = pcSeq.load();
+    const int index = pcProgram.exchange(-1);
+    if (index >= 0 && index < programCount())
+        setCurrentProgram(index);
+    pcDone.store(seq);
+}
+
 void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
 {
     if (m.isNoteOn() || m.isNoteOff()) {
@@ -399,10 +438,14 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         engine.pressure((float)m.getAfterTouchValue() / 127.0f);
     else if (m.isSustainPedalOn() || m.isSustainPedalOff())
         engine.sustain(m.isSustainPedalOn());
+    else if (m.isProgramChange())
+        programChange(m.getProgramChangeNumber());
     else if (m.isController()) {
         int cc = m.getControllerNumber();
         float v = (float)m.getControllerValue() / 127.0f;
         switch (cc) {
+        case 0: bankMsb = m.getControllerValue(); break;
+        case 32: bankLsb = m.getControllerValue(); break;
         case 1: engine.modWheel(v); break;
         case 2: engine.breath(v); break;
         case 4: engine.foot(v); break;
@@ -442,16 +485,11 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
             juce::SpinLock::ScopedLockType lock(progLock);
             p = pending;
         }
-        engine.setProgram(p);
-        for (int l = 0; l < 2; l++)
-            for (int i = 0; i < NLAYER; i++)
-                sentL[l][i] = p.layer[l][i];
-        for (int i = 0; i < NPROGRAM; i++)
-            sentP[i] = p.prog[i];
-        started = true;
+        setEngineProgram(p);
     }
-    /* the parameters, when they change */
-    for (int l = 0; l < 2; l++)
+    /* the parameters, when they change (not while the host still has the old program's) */
+    const bool pcWaiting = pcSeq.load() != pcDone.load();
+    for (int l = 0; l < 2 && !pcWaiting; l++)
         for (int i = 0; i < NLAYER; i++) {
             int v = (int)std::lround(lparam[l][i]->convertFrom0to1(lparam[l][i]->getValue()));
             if (v != sentL[l][i]) {
@@ -461,7 +499,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
                 sentL[l][i] = (int16_t)v;
             }
         }
-    for (int i = 0; i < NPROGRAM; i++) {
+    for (int i = 0; i < NPROGRAM && !pcWaiting; i++) {
         int v = progValue(i);
         if (v != sentP[i]) {
             engine.setProgramParam(i, v);
