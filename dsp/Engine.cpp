@@ -1258,7 +1258,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN;   /* estimate: linear; UNISON keeps each voice's level */
     /* the pan */
     float pan;
-    if (P[L_PAN_MODE] == 0)
+    if (P[L_PAN_MODE] == 0)   /* estimate: Alternate holds PAN SPREAD plus the modulation to 0-127 */
         pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + d[MD_PAN], 0.0f, 127.0f) / 127.0f;
     else
         pan = v.panSlot * (float)P[L_PAN_SPREAD] / 127.0f + d[MD_PAN] / 127.0f;
