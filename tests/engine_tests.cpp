@@ -574,6 +574,18 @@ static void oscillatorFacts()
               "Fixed Rate: halfway at %.3f s (12 semitones), %.3f s (24)", t12, t24);
         CHECK(legato > 0.1f, "Fixed Rate A, legato: halfway through 24 semitones at %.3f s", legato);
     }
+    /* the basic program's oscillators and glide: layer B ("Basic Program B") of the Rev2's factory bank 2, program
+     * 10 (a test vector, docs/SYSEX.md) */
+    if (!rev2Bank.empty()) {
+        const auto bank = rev2ReadSyx(rev2Bank.data(), rev2Bank.size());
+        Program basic;
+        programInit(basic);
+        const int16_t *got = basic.layer[0], *want = bank.at(2 * 128 + 10).program.layer[1];
+        /* (the oscillator and glide fields run from L_O1_FREQ to L_GLIDE_MODE) */
+        const bool same = std::equal(got + L_O1_FREQ, got + L_CUTOFF, want + L_O1_FREQ) &&
+                          got[L_PB_RANGE] == want[L_PB_RANGE];
+        CHECK(same, "the basic program's oscillator or glide settings differ from the Rev2's (factory 2-10, layer B)");
+    }
 }
 
 static void filterFacts() {}
