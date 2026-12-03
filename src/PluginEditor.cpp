@@ -283,9 +283,12 @@ public:
     void mouseUp(const juce::MouseEvent &) override
     {
         stopTimer();
+        if (down && onRelease)                   /* (not after the CC menu) */
+            onRelease();
         down = false;
         repaint();
     }
+    std::function<void()> onRelease;             /* (RECORD: the hold ends) */
 
 private:
     void timerCallback() override
@@ -1584,7 +1587,8 @@ void Panel::build()
                    proc.command(ReevesProcessor::C_RECORD, layer(), 0, 0, proc.recording[layer()].load() ? 0 : 1);
                    openPage(P_POLYREC);
                },
-               [this] { return page == P_STEPS || proc.recording[layer()].load(); });
+               [this] { return page == P_STEPS || proc.recording[layer()].load() || proc.recHold.load(); })
+            ->onRelease = [this] { proc.command(ReevesProcessor::C_RECORD_UP); };
     }
     /* EFFECT */
     button(295.6f, 82.9f, false, "ON/OFF", toggle(L_FX_ON), isOn(L_FX_ON))->param = P(L_FX_ON);
@@ -1778,13 +1782,15 @@ void Panel::build()
         auto *b = add<Btn>(c, false, std::move(press), std::move(on));
         b->label = name;
         b->labelAt.y = CELL_LABEL;
+        return b;
     };
     rec(0, 2, "RECORD",
         [this] {
             proc.command(ReevesProcessor::C_RECORD, layer(), 0, 0, proc.recording[layer()].load() ? 0 : 1);
             openPage(P_POLYREC);
         },
-        [this] { return proc.recording[layer()].load(); });
+        [this] { return proc.recording[layer()].load() || proc.recHold.load(); })
+        ->onRelease = [this] { proc.command(ReevesProcessor::C_RECORD_UP); };
     rec(1, 2, "BACK", [this] { proc.command(ReevesProcessor::C_BACK, layer()); }, [] { return false; });
     rec(0, 3, "REST", [this] { proc.command(ReevesProcessor::C_REST, layer()); }, [] { return false; });
     rec(1, 3, "TIE", [this] { proc.command(ReevesProcessor::C_TIE, layer()); }, [] { return false; });

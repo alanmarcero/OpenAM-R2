@@ -643,6 +643,36 @@ int main(int argc, char **argv)
                     rv::NAME_LEN - 1);
         check(inside, "the longest names stay inside the display's glass at 1, 0.75, 0.5 and 0.4");
     }
+    {
+        /* FRONT's and EDIT's RECORD keys (Rev2 UG 1.2.4 p.48) */
+        const int l = panel->layer();
+        proc.loadBasicProgram();
+        record(l, 48);
+        bool held = true, toggles = true;
+        for (const int v : {0, 3}) {
+            panel->showView(v);
+            juce::Component *key = nullptr;
+            for (auto *c : panel->getChildren())
+                if (c->getComponentID() == "RECORD" && c->isVisible())
+                    key = c;
+            proc.command(ReevesProcessor::C_PLAY, l, 0, 0, 1);
+            key->mouseDown(mouseAt(*key, 0.0f, false));
+            block({});
+            const bool down = proc.recHold.load();
+            key->mouseUp(mouseAt(*key, 0.0f, false));
+            block({});
+            held = held && down && !proc.recHold.load();
+            proc.command(ReevesProcessor::C_PLAY, l, 0, 0, 0);
+            press(*key, false, {});
+            block({});
+            const bool on = proc.recording[l].load();
+            press(*key, false, {});
+            block({});
+            toggles = toggles && on && !proc.recording[l].load();
+        }
+        check(held, "while PLAY runs, FRONT's and EDIT's RECORD hold only while they are down");
+        check(toggles, "with PLAY off, a click on RECORD turns recording on, and the next click turns it off");
+    }
     std::printf("host and editor checks: %d failed\n", fails);
     /* (the checks undone: the parameters, the program, the layer, the LFO, mod slot, track and step picked, the
      * display's line) */

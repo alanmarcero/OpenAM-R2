@@ -783,6 +783,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
                 recHold = c.v != 0 && engine.seqPlaying();
                 engine.seqRecord(c.layer, c.v != 0);
                 break;
+            case C_RECORD_UP: recHold = false; break;   /* (the panel's RECORD key comes up) */
             case C_REST: engine.seqRest(c.layer); break;
             case C_TIE: engine.seqTie(c.layer); break;
             case C_BACK: engine.seqBack(c.layer); break;

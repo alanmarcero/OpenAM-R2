@@ -60,7 +60,7 @@ public:
     void setProgValue(int p, int v);
 
     /* the panel's commands to the engine (any thread; done at the next block) */
-    enum Cmd { C_PLAY, C_RECORD, C_REST, C_TIE, C_BACK, C_HOLD, C_CHORD, C_GSTEP, C_PANIC };
+    enum Cmd { C_PLAY, C_RECORD, C_RECORD_UP, C_REST, C_TIE, C_BACK, C_HOLD, C_CHORD, C_GSTEP, C_PANIC };
     void command(Cmd c, int layer = 0, int a = 0, int b = 0, int v = 0);
 
     /* what the engine shows (the editor's LEDs and display) */
