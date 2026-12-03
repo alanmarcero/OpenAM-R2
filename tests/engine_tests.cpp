@@ -1571,6 +1571,19 @@ static void modulationFacts()
         CHECK(std::fabs(still - 220.0f) < 0.5f && std::fabs(semis - 3.75f) < 0.04f,
               "Mod Wheel +30 to LFO 1 Amount: %.1f Hz at 0, %+.2f semitones at full", still, semis);
     }
+    /* '08 destinations 6-43 are one higher on the Rev2 (Sub Osc at 6): the mod wheel's 5, 9 and 19 */
+    {
+        auto wheelTo = [](uint8_t b) {
+            uint8_t raw[P08_BYTES] = {};
+            raw[82] = b;                           /* (the mod wheel's destination) */
+            Program p;
+            p08ToProgram(raw, p);
+            return (int)p.layer[0][L_MW_DST];
+        };
+        const int noise = wheelTo(5), cutoff = wheelTo(9), lfo1 = wheelTo(19);
+        CHECK(noise == MD_NOISE && cutoff == MD_CUTOFF && lfo1 == MD_LFO1_AMT, "'08 mod wheel to 5, 9, 19: %d, %d, %d",
+              noise, cutoff, lfo1);
+    }
 }
 
 /* a mono signal through one effect at 48 kHz: the left output */
