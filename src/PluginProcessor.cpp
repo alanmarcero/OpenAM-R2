@@ -624,8 +624,10 @@ void ReevesProcessor::nrpnIn(int number, int v, int step)
     if (number == 4190 || number == 16383) {      /* Layer A/B Switch, Seq Rec On/Off */
         if (step == 0 && number == 4190)
             editLayer = v != 0;
-        else if (step == 0)
+        else if (step == 0) {   /* estimate: while PLAY runs, on holds RECORD and off lets it go */
+            recHold = v != 0 && engine.seqPlaying();
             engine.seqRecord(edit, v != 0);
+        }
         return;
     }
     int layer = number >= 2048 && number < 4096 ? 1 : 0;
@@ -672,7 +674,11 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         if (played >= 0)
             engine.noteOff(played);
         played = m.getNoteNumber() + 12 * transpose;
-        if (m.isNoteOff() || played < 0 || played > 127)
+        /* p.48: RECORD held, the key transposes the sequences. estimate: it is silent and counts after TRANSPOSE */
+        const bool holdKey = m.isNoteOn() && recHold.load();
+        if (holdKey)
+            engine.seqTranspose(played);
+        if (m.isNoteOff() || played < 0 || played > 127 || holdKey)
             played = -1;
         else   /* (velocity from MIDI skips the global velocity curve: Sequential support, one source) */
             engine.noteOn(played, m.getFloatVelocity());
@@ -773,7 +779,10 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         auto run = [&](const Command &c) {
             switch (c.c) {
             case C_PLAY: engine.seqPlay(c.layer, c.v != 0); break;
-            case C_RECORD: engine.seqRecord(c.layer, c.v != 0); break;
+            case C_RECORD:   /* (while PLAY runs, v is the button: 1 down, 0 up) */
+                recHold = c.v != 0 && engine.seqPlaying();
+                engine.seqRecord(c.layer, c.v != 0);
+                break;
             case C_REST: engine.seqRest(c.layer); break;
             case C_TIE: engine.seqTie(c.layer); break;
             case C_BACK: engine.seqBack(c.layer); break;

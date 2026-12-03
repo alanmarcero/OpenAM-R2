@@ -471,6 +471,52 @@ int main(int argc, char **argv)
         check(hostOff && host(0, rv::L_ARP_ON) == 1,
               "PLAY off from the host's seq_on turns the arp off; a recall turns it on");
     }
+    {
+        /* RECORD held while PLAY runs (Rev2 UG 1.2.4 p.48): a key transposes the sequence from middle C */
+        proc.loadBasicProgram();
+        proc.setValue(0, rv::L_O1_SHAPE, rv::SH_TRI);
+        proc.setValue(0, rv::L_AREL, 0);
+        proc.setValue(0, rv::L_BPM, 30);
+        proc.setValue(0, rv::L_DIVIDE, rv::DV_QUARTER);
+        ccs({{99, 127}, {98, 127}, {6, 0}, {38, 1}});   /* (NRPN 16383 on with PLAY off: RECORD, so the key records) */
+        send({juce::MidiMessage::noteOn(1, 48, (juce::uint8)100), juce::MidiMessage::noteOff(1, 48)});
+        ccs({{38, 0}});
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 1);
+        send({});
+        auto stepNote = [&] {   /* the next step's note, from its zero crossings; it returns once the note dies away */
+            while (!proc.beatLed[0].load())   /* (a quarter-note step starts with the beat) */
+                block({});
+            constexpr int blocks = 90;   /* (0.96 s of the step's 1 s gate) */
+            int crossings = 0;
+            float last = 0.0f;
+            for (int b = 0; b < blocks; b++) {
+                block({});
+                for (int i = 0; i < 512; i++) {
+                    crossings += (buf.getSample(0, i) >= 0.0f) != (last >= 0.0f);
+                    last = buf.getSample(0, i);
+                }
+            }
+            while (proc.beatLed[0].load() || buf.getMagnitude(0, 512) > 1e-5f)
+                block({});
+            return (int)std::lround(69.0 + 12.0 * std::log2(crossings * 48000.0 / (2.0 * blocks * 512) / 440.0));
+        };
+        const int start = stepNote();
+        record(0, 55);
+        send({juce::MidiMessage::noteOn(1, 67, (juce::uint8)100), juce::MidiMessage::noteOff(1, 67)});
+        const int panel = stepNote();
+        ccs({{99, 127}, {98, 127}, {6, 0}, {38, 1}});
+        send({juce::MidiMessage::noteOn(1, 64, (juce::uint8)100), juce::MidiMessage::noteOff(1, 64)});
+        const float held = buf.getMagnitude(0, 512);   /* (the gate is shut: only the key could sound) */
+        ccs({{38, 0}});
+        send({juce::MidiMessage::noteOn(1, 72, (juce::uint8)100), juce::MidiMessage::noteOff(1, 72)});
+        const int nrpn = stepNote();
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 0);
+        send({});
+        check(start == 48 && panel == 43,
+              "RECORD down, key 55 and RECORD up from the panel move the sequence's 48 to 43; a key after does not");
+        check(nrpn == 52 && held < 1e-4f,
+              "NRPN 16383 on, key 64 and off move the sequence to 52, and the key is silent; a key after does not");
+    }
     std::printf("host checks: %d failed\n", fails);
 
     if (num.size() > 2)                          /* (after the host checks, which leave layer A) */

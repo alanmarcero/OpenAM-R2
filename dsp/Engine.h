@@ -69,11 +69,13 @@ public:
     /* the panel's buttons that act on the engine */
     void seqPlay(int layer, bool on);            /* the poly sequencer's PLAY */
     void seqRecord(int layer, bool on);          /* RECORD: notes played go into the poly sequence */
+    void seqTranspose(int note);                 /* RECORD held and a key: the playing sequences transpose (p.48) */
     void seqRest(int layer);                     /* while recording: a rest, the next step */
     void seqTie(int layer);                      /* a tie */
     void seqBack(int layer);                     /* a step back */
     int seqRecStep(int layer) const { return L_[layer].recStep; }
     bool seqRecording(int layer) const { return L_[layer].rec; }
+    bool seqPlaying() const { return L_[0].playing || L_[1].playing; }
     void hold(bool on);
     bool holding() const { return holdOn; }
     void unisonChord(int layer);                 /* UNISON pressed with keys held and CHORD set: the chord kept */
@@ -153,6 +155,7 @@ private:
         /* the poly sequencer */
         bool playing = false, rec = false;
         int pStep = -1, recStep = 0, recHeld = 0;
+        int shift = 0;                           /* semitones: the transpose (p.48) */
         bool recFresh = true;
         uint8_t sounding[PSEQ_NOTES] = {};       /* notes the sequencer started (note + 2, 0 none) */
         /* the gated sequencer */

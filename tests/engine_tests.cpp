@@ -3043,6 +3043,82 @@ static void voiceFacts()
               "RECORD and key 50 while the sequence plays: step 1 holds %d and the length is %d, not 48 and 1",
               e.seqData(0).note[0][0] - 2, e.seqData(0).length);
     }
+    /* RECORD held and a key while PLAY runs (Rev2 UG 1.2.4 p.48): from the next step, the sequence moves by the key's
+     * interval from middle C */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        Program p = e.program();
+        p.seq[0].note[0][0] = 48 + 2;
+        p.seq[0].length = 1;
+        e.setProgram(p);
+        e.seqPlay(0, true);
+        e.seqTranspose(50);
+        const std::string notes = stepNotes(e, 2);
+        CHECK(notes == "48 38", "key 50 transposes a sequence of 48: the steps play %s, not 48 38", notes.c_str());
+    }
+    /* a transpose lasts while PLAY runs (estimate): a program change keeps it, and PLAY off ends it */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        Program p = e.program();
+        p.seq[0].note[0][0] = 48 + 2;
+        p.seq[0].length = 1;
+        e.setProgram(p);
+        e.seqPlay(0, true);
+        e.seqTranspose(64);
+        e.setProgram(p);
+        const std::string kept = stepNotes(e, 2);
+        e.seqPlay(0, false);
+        e.seqPlay(0, true);
+        const std::string after = stepNotes(e, 1);
+        CHECK(kept == "48 52" && after == "48",
+              "a transpose by key 64: %s after a program change, %s after PLAY off and on, not 48 52 and 48",
+              kept.c_str(), after.c_str());
+    }
+    /* in a STACK (estimate): a layer that a program change starts takes the transpose, and a key moves both layers */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        Program p = e.program();
+        p.seq[0].note[0][0] = 48 + 2;
+        p.seq[0].length = 1;
+        e.setProgram(p);
+        e.seqPlay(0, true);
+        e.seqTranspose(62);
+        Program stack = p;
+        stack.prog[G_LAYER_MODE] = LM_STACK;
+        stack.layer[0][L_PGM_VOL] = 0;          /* (layer B alone is heard) */
+        stack.layer[1][L_O1_SHAPE] = SH_TRI;
+        stack.layer[1][L_AREL] = 0;
+        stack.layer[1][L_BPM] = 60;
+        stack.layer[1][L_DIVIDE] = DV_QUARTER;
+        stack.seq[1] = p.seq[0];
+        e.setProgram(stack);
+        run(e, 48000);
+        const std::string taken = stepNotes(e, 1);
+        run(e, 24000);
+        e.seqTranspose(64);
+        run(e, 24000);
+        const std::string moved = stepNotes(e, 1);
+        CHECK(taken == "50" && moved == "52",
+              "a STACK after key 62 moved SINGLE: layer B plays %s, and after key 64 %s, not 50 and 52", taken.c_str(),
+              moved.c_str());
+    }
+    /* a note the transpose takes past 127 does not play (estimate) */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        Program p = e.program();
+        p.seq[0].note[0][0] = 100 + 2;
+        p.seq[0].length = 1;
+        e.setProgram(p);
+        e.seqPlay(0, true);
+        e.seqTranspose(100);
+        run(e, 60000);                          /* (the next step) */
+        CHECK(e.voicesSounding() == 0, "note 100 transposed by 40 sounds %d voices a step later, not 0",
+              e.voicesSounding());
+    }
     /* program recall (Rev2 UG 1.2.4 p.46): a program does not start its poly sequence; PLAY does */
     {
         Engine e;

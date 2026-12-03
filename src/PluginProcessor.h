@@ -69,6 +69,7 @@ public:
     std::atomic<int> seqStepNow[2] = {};
     std::atomic<int> recStepNow[2] = {};
     std::atomic<bool> recording[2] = {};
+    std::atomic<bool> recHold{false};           /* RECORD held while PLAY runs: a key transposes (RECORD lights) */
     std::atomic<bool> beatLed[2] = {};
     std::atomic<float> bpmNow{120.0f};
     std::atomic<float> lfoNow[2][4] = {};

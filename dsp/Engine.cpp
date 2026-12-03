@@ -180,8 +180,8 @@ void Engine::setProgram(const Program &p)
             prog.layer[l][L_SEQ_ON] = 0;
         L_[l].rec = false;
     }
-    /* PLAY goes on (p.46). estimate: at its step and clock, which a layer that starts takes; only in a layer the
-     * program plays with a poly sequence */
+    /* PLAY goes on (p.46). estimate: at its step, clock and transpose, which a layer that starts takes; only in a
+     * layer the program plays with a poly sequence */
     for (int l = 0; l < 2; l++) {
         Layer &ly = L_[l];
         const bool play = running && prog.layer[l][L_SEQ_TYPE] == ST_POLY && layerActive(l);
@@ -189,6 +189,7 @@ void Engine::setProgram(const Program &p)
             ly.pos = run.pos;
             ly.stepIdx = run.stepIdx;
             ly.pStep = run.pStep;
+            ly.shift = run.shift;
         }
         if (!play && ly.playing)
             polyNotesOff(l);
@@ -727,6 +728,7 @@ void Engine::seqPlay(int l, bool on)
     prog.layer[l][L_SEQ_ON] = on ? 1 : 0;
     if (on) {
         ly.pStep = -1;
+        ly.shift = 0;   /* estimate: a transpose lasts until PLAY stops; a program change keeps it */
         if (!(hostSync && hostPlaying)) {
             ly.pos = 0.0;
             ly.stepIdx = 0;
@@ -754,6 +756,12 @@ void Engine::seqRecord(int l, bool on)
             for (auto &n : st)
                 n = PN_REST;
     }
+}
+void Engine::seqTranspose(int note)
+{
+    for (auto &ly : L_)   /* estimate: each layer that plays (a STACK's two layers make one sound) */
+        if (ly.playing)
+            ly.shift = note - 60;   /* (from middle C) */
 }
 void Engine::seqRest(int l)
 {
@@ -1014,11 +1022,13 @@ void Engine::polyStep(int l)
     for (int k = 0; k < PSEQ_NOTES; k++)
         if (st[k] >= 2 && (pick < 0 || !(low || high) || (low && st[k] < st[pick]) || (high && st[k] > st[pick])))
             pick = k;
-    for (int k = 0; k < PSEQ_NOTES; k++)
-        if (st[k] >= 2 && (!ly.P[L_UNISON] || k == pick)) {
-            playNote(l, K_SEQ + k, st[k] - 2, s.vel[ly.pStep][k] / 127.0f);   /* estimate: the stored velocity */
+    for (int k = 0; k < PSEQ_NOTES; k++) {
+        const int note = st[k] - 2 + ly.shift;   /* estimate: a note out of 0-127 does not play */
+        if (st[k] >= 2 && (!ly.P[L_UNISON] || k == pick) && note >= 0 && note <= 127) {
+            playNote(l, K_SEQ + k, note, s.vel[ly.pStep][k] / 127.0f);   /* estimate: the stored velocity */
             ly.sounding[k] = st[k];
         }
+    }
 }
 void Engine::polyNotesOff(int l)
 {
