@@ -265,9 +265,26 @@ int main(int argc, char **argv)
         check(proc.seqCopy(0).gated[0][1] == rv::GSEQ_REST, "NRPN 193 (127) makes step 2 of gated track 1 a rest");
         ccs({{101, 127}, {100, 127}, {6, 0}, {38, 5}});
         check(proc.seqCopy(0).gated[0][1] == rv::GSEQ_REST, "after the RPN null, data entry changes nothing");
-        ccs({{7, 64}});
-        check(std::abs(proc.apvts.getRawParameterValue("volume")->load() - 64.0f / 127.0f) < 1e-3f,
-              "CC 7 sets the master volume; the host follows");
+    }
+    {
+        proc.loadBasicProgram();
+        const float vol = proc.apvts.getRawParameterValue("volume")->load();
+        auto level = [&](const juce::MidiMessage &msg) {   /* a held note's peak, after 20 blocks to settle */
+            send({msg});
+            float peak = 0.0f;
+            for (int b = 0; b < 40; b++)
+                if (const float m = block({}); b >= 20)
+                    peak = juce::jmax(peak, m);
+            return peak;
+        };
+        const float full = level(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100));
+        const float part = level(juce::MidiMessage::controllerEvent(1, 7, 64));
+        const float back = level(juce::MidiMessage::controllerEvent(1, 121, 0));
+        send({juce::MidiMessage::noteOff(1, 60)});
+        check(std::abs(part / full - 64.0f * 64.0f / (127.0f * 127.0f)) < 0.02f && std::abs(back / full - 1.0f) < 0.02f
+                  && proc.apvts.getRawParameterValue("volume")->load() == vol,
+              "CC 7 at 64 scales a note by (64/127)^2 and CC 121 restores it; the master volume stays");
+        proc.setCurrentProgram(prog);
     }
     std::printf("host checks: %d failed\n", fails);
 

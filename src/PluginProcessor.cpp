@@ -510,11 +510,6 @@ void ReevesProcessor::timerCallback()
         q->setValueNotifyingHost(q->convertTo0to1((float)v));
         follow[k].compare_exchange_strong(v, -1);
     }
-    float vol = ccVolume.load();
-    if (vol >= 0.0f) {
-        apvts.getParameter("volume")->setValueNotifyingHost(vol);
-        ccVolume.compare_exchange_strong(vol, -1.0f);
-    }
     juce::File play;
     bool saved = false;
     while (sysexFifo.getNumReady() > 0) {
@@ -683,7 +678,7 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         case 1: engine.modWheel(v); break;
         case 2: engine.breath(v); break;
         case 4: engine.foot(v); break;
-        case 7: ccVolume.store(v); break;
+        case 7: midiVolume.store(v); break;
         case 11: engine.expression(v); break;
         case 120:
             engine.panic();
@@ -693,11 +688,15 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
             engine.allOff();
             keysUp();
             break;
-        case 121:
+        case 121:                                 /* the guide: every controller to 0, MIDI volume to full */
             engine.bend(0.0f);
             engine.modWheel(0.0f);
             engine.pressure(0.0f);
+            engine.breath(0.0f);
+            engine.foot(0.0f);
+            engine.expression(0.0f);
             engine.sustain(false);
+            midiVolume.store(1.0f);
             break;
         default:
             if (const int n = ccNrpn(cc); n >= 0) {   /* the chart, on the layer the panel edits */
@@ -735,8 +734,8 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     }
     transpose = (int)std::lround(apvts.getRawParameterValue("transpose")->load());
     engine.setQuality(apvts.getRawParameterValue("quality")->load() > 0.5f ? 1 : 0);
-    const float cv = ccVolume.load(std::memory_order_relaxed);
-    engine.setVolume(cv >= 0.0f ? cv : midiCc.valueFor(volumeRaw));
+    /* CC 7 scales MASTER VOLUME (the guide); estimate: its gain is its square (volumeGain squares the product) */
+    engine.setVolume(midiCc.valueFor(volumeRaw) * midiVolume.load(std::memory_order_relaxed));
 
     /* the panel's commands */
     {

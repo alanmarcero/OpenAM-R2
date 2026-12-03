@@ -146,7 +146,7 @@ private:
     std::atomic<float> *lraw[2][rv::NLAYER] = {}, *praw[rv::NPROGRAM] = {}, *volumeRaw = nullptr;
     /* a value from MIDI until the host's parameter has it (-1: none): the layers', then the program's */
     std::array<std::atomic<int>, 2 * rv::NLAYER + rv::NPROGRAM> follow;
-    std::atomic<float> ccVolume{-1.0f};
+    std::atomic<float> midiVolume{1.0f};        /* CC 7, 0..1: scales MASTER VOLUME */
     int nrpnMsb = 0, nrpn = -1, dataMsb = 0;   /* the NRPN being received (-1: none) */
     /* MIDI-input SysEx, up to a Rev2 program dump */
     struct Sysex {
