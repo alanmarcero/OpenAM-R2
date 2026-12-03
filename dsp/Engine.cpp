@@ -1309,6 +1309,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     if (sr > 160000.0f)
         os = 1;
     const float fos = sr * (float)os, wmax = 0.42f * fos;
+    const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);   /* (CUTOFF 164) */
     const float wk = 2.0f * PI / fos;
     /* a filter step: the Curtis 4-pole (four OTA stages, the resonance taken from the last, averaged over two
      * samples; each stage's transconductor saturates, as the chip's do: the resonance rounds off and the stages slew
@@ -1379,8 +1380,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         /* the low-pass, oversampled */
         float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v;
         float fm = 1.0f + cur[SM_AM] * (w1.shape != SH_OFF ? 0.5f * (o1 + 1.0f) : 1.0f);
-        /* CUTOFF 164 is fully open (Rev2 guide p.24); estimate: the bottom, 7.07 Hz */
-        float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, (164.0f - cut20) / 12.0f)) * fm, wmax);
+        /* CUTOFF 164 is fully open (Rev2 guide p.24), AUDIO MOD included; estimate: the bottom, 7.07 Hz */
+        float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)) * fm, hzTop);
         float res = cur[SM_RES], y;
         if (pole4) {
             /* (the cutoff as a one-pole's coefficient; tuned a little up as the explicit stages lag) */

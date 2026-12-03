@@ -648,17 +648,21 @@ static void filterFacts()
               "CUTOFF 12 and 36: %.1f cents under and %.1f over 24, not 1200", down, up);
     }
 
-    /* CUTOFF 164 is fully open (Rev2 guide p.24): a full positive filter envelope leaves a saw's level as it is */
+    /* CUTOFF 164 is fully open (Rev2 guide p.24): a full positive filter envelope, or AUDIO MOD, leaves a saw's level
+     * as it is */
     {
         Program open;
         programInit(open);
         open.layer[0][L_O1_SHAPE] = SH_SAW;
-        Program env = open;
+        Program env = open, fm = open;
         env.layer[0][L_FENV_AMT] = 127 + 127;
         env.layer[0][L_FSUS] = 127;
+        fm.layer[0][L_AUDIOMOD] = 127;
         const float change = heldRms(env, 96) / heldRms(open, 96) - 1.0f;
-        CHECK(std::fabs(change) < 1e-4f, "CUTOFF 164: filter ENV AMOUNT +127 changes a saw's level %+.3f %%",
-              100.0f * change);
+        const float fmChange = heldRms(fm, 96) / heldRms(open, 96) - 1.0f;
+        CHECK(std::fabs(change) < 1e-4f && std::fabs(fmChange) < 1e-4f,
+              "CUTOFF 164: filter ENV AMOUNT +127 changes a saw's level %+.3f %%, AUDIO MOD 127 %+.3f %%",
+              100.0f * change, 100.0f * fmChange);
     }
 
     /* KEY AMOUNT 32 tracks half a semitone a key (Rev2 guide p.24) */
