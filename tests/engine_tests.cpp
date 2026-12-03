@@ -1141,17 +1141,20 @@ static void envelopeFacts()
         CHECK(strikes[0] >= 12 && strikes[1] == 0, "gated: %zu strikes in 2 s after the key in Normal, %zu in No Gate",
               strikes[0], strikes[1]);
     }
-    /* free LFO rates: FREQ 0 is the Rev2 manual's 0.022 Hz; 20, 100 and 150 are Dafonk's measured 0.400, 14.51 and
-     * 250.6 Hz */
+    /* free LFO rates: on a Rev2 program, FREQ 0 is its guide's 0.022 Hz, 90 the '08's 8.176 Hz, and 20, 100 and 150
+     * Dafonk's 0.400, 14.51 and 250.6 Hz. On an '08 program, 0, 90, 120 and 150 follow its manual: 0.033, 8.176,
+     * 46.25 and 261.63 Hz */
     {
-        const int freq[4] = {0, 20, 100, 150};
-        const float hz[4] = {0.022f, 0.400f, 14.51f, 250.6f};
-        for (int i = 0; i < 4; i++) {
+        const int freq[9] = {0, 20, 90, 100, 150, 0, 90, 120, 150};
+        const float hz[9] = {0.022f, 0.400f, 8.176f, 14.51f, 250.6f, 0.033f, 8.176f, 46.25f, 261.63f};
+        for (int i = 0; i < 9; i++) {
             Program p;
             programInit(p);
+            p.fromP08 = i >= 5;
             p.layer[0][L_LFO1 + LFO_FREQ] = (int16_t)freq[i];
             float got = lfoRate(p, 0, 2.0f);
-            CHECK(std::fabs(got / hz[i] - 1.0f) < 0.01f, "LFO FREQ %d: %.4f Hz, not %.4f", freq[i], got, hz[i]);
+            CHECK(std::fabs(got / hz[i] - 1.0f) < 0.01f, "LFO FREQ %d%s: %.4f Hz, not %.4f", freq[i],
+                  p.fromP08 ? " ('08)" : "", got, hz[i]);
         }
     }
     /* synced LFOs at 120 BPM in 16ths: 32 Steps (FREQ 0) take 4 s, 2/3 Step (81) 83.3 ms, 1/16 Step (135) 7.8 ms;
@@ -1170,16 +1173,16 @@ static void envelopeFacts()
                   DIVIDE_NAME[divide[i]], got, period[i]);
         }
     }
-    /* CLK SYNC is each LFO's own: LFO 1 synced at 1 Step (8 Hz in 16ths at 120 BPM), LFO 2 free at FREQ 100 */
+    /* CLK SYNC is each LFO's own: LFO 1 synced at 1 Step (8 Hz in 16ths at 120 BPM), LFO 2 free at FREQ 150 */
     {
         Program p;
         programInit(p);
         p.layer[0][L_LFO1 + LFO_CLK] = 1;
         p.layer[0][L_LFO1 + LFO_FREQ] = 76;
-        p.layer[0][L_LFO1 + LFO_N + LFO_FREQ] = 100;
+        p.layer[0][L_LFO1 + LFO_N + LFO_FREQ] = 150;
         float synced = lfoRate(p, 0, 2.0f), free = lfoRate(p, 1, 2.0f);
-        CHECK(std::fabs(synced / 8.0f - 1.0f) < 0.01f && std::fabs(free / 14.51f - 1.0f) < 0.01f,
-              "LFO 1 synced at 1 Step: %.3f Hz, not 8; LFO 2 free at FREQ 100: %.3f Hz, not 14.51", synced, free);
+        CHECK(std::fabs(synced / 8.0f - 1.0f) < 0.01f && std::fabs(free / 250.6f - 1.0f) < 0.01f,
+              "LFO 1 synced at 1 Step: %.3f Hz, not 8; LFO 2 free at FREQ 150: %.3f Hz, not 250.6", synced, free);
     }
     /* the synced LFO divisions, as the '08 manual and the Rev2's OS name them */
     {
@@ -1272,8 +1275,8 @@ static void envelopeFacts()
         CHECK(std::fabs(e.voiceLevel(0) - e.voiceLevel(1)) > 0.01f, "Random on VCA Decay: two voices at %.4f and %.4f",
               e.voiceLevel(0), e.voiceLevel(1));
     }
-    /* KEY SYNC starts a voice's LFO at phase 0: with a 1.5 Hz Square on VCA Attack (slow while high), a note at
-     * 0.4 s (phase 0.6, low) attacks slowly with KEY SYNC on and at once with it off */
+    /* KEY SYNC starts a voice's LFO at phase 0: with a Square on VCA Attack (slow while high), a note in the layer's
+     * low half attacks slowly with KEY SYNC on and at once with it off */
     {
         float level[2];
         for (int sync = 0; sync < 2; sync++) {
@@ -1287,16 +1290,19 @@ static void envelopeFacts()
             Engine e;
             e.prepare(48000.0);
             e.setProgram(p);
-            run(e, 19200);
+            float L[CH], R[CH];
+            e.render(L, R, CH);                    /* (the first chunk sets lfoValue) */
+            for (int c = 0; c < 48000 * 10 / CH && e.lfoValue(0, 0) > 0.5f; c++)
+                e.render(L, R, CH);
             e.noteOn(60, 1.0f);
             run(e, 480);
             level[sync] = e.voiceLevel(0);
         }
-        CHECK(level[0] > 0.9f && level[1] < 0.5f, "a note at LFO phase 0.6: level %.3f 10 ms in, %.3f with KEY SYNC",
+        CHECK(level[0] > 0.9f && level[1] < 0.5f, "a note in the LFO's low half: level %.3f 10 ms in, %.3f with KEY SYNC",
               level[0], level[1]);
     }
     /* KEY SYNC in UNISON (Last Retrigger): a legato key keeps the LFO's phase, a key after all are up restarts it. A
-     * 0.4 Hz Square puts OSC 1 an octave up for the first 1.25 s of its cycle. */
+     * synced 4 s Square (32 Steps in 16ths at 120 BPM) puts OSC 1 an octave up for the first 2 s of its cycle. */
     {
         Program p;
         programInit(p);
@@ -1304,15 +1310,17 @@ static void envelopeFacts()
         p.layer[0][L_UNISON] = 1;
         p.layer[0][L_KEY_MODE] = KM_LAST_R;
         p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SQUARE;
-        p.layer[0][L_LFO1 + LFO_FREQ] = 20;
+        p.layer[0][L_LFO1 + LFO_CLK] = 1;
+        p.layer[0][L_LFO1 + LFO_FREQ] = 0;
         p.layer[0][L_LFO1 + LFO_AMT] = 96;
         p.layer[0][L_LFO1 + LFO_DEST] = MD_OSC1_FREQ;
         p.layer[0][L_LFO1 + LFO_KEY] = 1;
         Engine e;
         e.prepare(48000.0);
         e.setProgram(p);
+        e.host(false, 0.0, 120.0, true);
         e.noteOn(57, 1.0f);
-        run(e, 62400);                             /* (1.3 s: the Square's low half) */
+        run(e, 100800);                            /* (2.1 s: the Square's low half) */
         e.noteOn(69, 1.0f);
         float legato = pitchHz(e, 48000.0);
         e.noteOff(57);

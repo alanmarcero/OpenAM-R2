@@ -1044,16 +1044,17 @@ float Engine::lfoHz(const Layer &ly, int k, float extra) const
     if (Q[LFO_CLK])
         return ly.bpmNow / 60.0f / (float)lfoCycle(ly, k);
     float v = clampf((float)Q[LFO_FREQ] + extra, 0.0f, 150.0f);
-    /* the Rev2's rates, measured (a user's recordings): above 100 about a semitone a step, below it irregular; 0 is
-     * the manual's 0.022 Hz */
-    static const float R[9] = {0.0f, 20.0f, 40.0f, 60.0f, 80.0f, 100.0f, 120.0f, 134.0f, 150.0f};
-    /* estimate: the same on an '08, but 0.05 Hz at 0 (its manual: 0.033 Hz at 0, 8.18 Hz at 90, 261.6 Hz at 150);
-     * between the points a straight line on a log scale */
-    const float HZ[9] = {prog.fromP08 ? 0.05f : 0.022f, 0.400f, 1.500f, 3.400f, 5.791f, 14.51f, 46.05f, 102.1f, 250.6f};
-    int i = 0;
-    while (i < 7 && v > R[i + 1])
-        i++;
-    return HZ[i] * std::pow(HZ[i + 1] / HZ[i], (v - R[i]) / (R[i + 1] - R[i]));
+    /* the '08 manual: 0.033 Hz at 0, 8.18 Hz at 90, then a semitone a step to 261.6 Hz at 150 */
+    /* estimate: from 20 to 80, Dafonk's recordings of a Rev2 (known through REEVES) */
+    static const float R08[7] = {0.0f, 20.0f, 40.0f, 60.0f, 80.0f, 90.0f, 150.0f};
+    static const float HZ08[7] = {0.033f, 0.400f, 1.500f, 3.400f, 5.791f, 8.176f, 261.63f};
+    if (prog.fromP08)
+        return logInterp(R08, HZ08, 7, v);
+    /* the Rev2 guide: 0.022 Hz at 0 */
+    /* estimate: from 20, Dafonk's recordings (known through REEVES), with the '08's 8.18 Hz at 90 */
+    static const float R2[10] = {0.0f, 20.0f, 40.0f, 60.0f, 80.0f, 90.0f, 100.0f, 120.0f, 134.0f, 150.0f};
+    static const float HZ2[10] = {0.022f, 0.400f, 1.500f, 3.400f, 5.791f, 8.176f, 14.51f, 46.05f, 102.1f, 250.6f};
+    return logInterp(R2, HZ2, 10, v);
 }
 
 static inline float lfoShape(int sh, float ph, float held)
