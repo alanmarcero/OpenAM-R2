@@ -2567,6 +2567,20 @@ static void voiceFacts()
               "layer B slot 6, steps 63 and 64: the bytes past the 2046 load notes %d and %d", p.seq[1].note[62][5] - 2,
               p.seq[1].note[63][5] - 2);
     }
+    /* chord storage (the factory bank: 'Chord Stab Maj7' holds 0, 4, 7, 11): bytes 126-129, 127 an empty slot */
+    {
+        std::vector<uint8_t> raw(2046, 0);
+        raw[124] = 16;
+        raw[127] = 4; raw[128] = 7; raw[129] = 11;
+        raw[1024 + 127] = 12; raw[1024 + 128] = raw[1024 + 129] = 127;
+        Program p;
+        rev2ToProgram(raw.data(), p);
+        const int8_t *a = p.chord[0], *b = p.chord[1];
+        CHECK(p.layer[0][L_UNI_MODE] == UNI_CHORD && a[0] == 0 && a[1] == 4 && a[2] == 7 && a[3] == 11 && a[4] == -1,
+              "chord bytes 0, 4, 7, 11 load %d %d %d %d %d", a[0], a[1], a[2], a[3], a[4]);
+        CHECK(b[0] == 0 && b[1] == 12 && b[2] == -1 && b[3] == -1, "chord bytes 0, 12, 127, 127 load %d %d %d %d", b[0],
+              b[1], b[2], b[3]);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */

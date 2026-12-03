@@ -15,7 +15,7 @@ constexpr int LAYER_B = 1024;
 int clampTo(int p, int v) { return std::clamp(v, LAYER[p].lo, LAYER[p].hi); }
 
 /* a layer: where the Rev2 keeps each parameter in its 1024 bytes (layer B has 1022: the dump ends there) */
-void layerFrom(const uint8_t *b, int bytes, int16_t *L, SeqData &s)
+void layerFrom(const uint8_t *b, int bytes, int16_t *L, SeqData &s, int8_t *chord)
 {
     auto set = [&](int p, int v) { L[p] = (int16_t)clampTo(p, v); };
     set(L_O1_FREQ, b[0]);
@@ -96,6 +96,8 @@ void layerFrom(const uint8_t *b, int bytes, int16_t *L, SeqData &s)
     set(L_KEY_MODE, b[122]);
     set(L_UNISON, b[123]);
     set(L_UNI_MODE, b[124] == 16 ? UNI_CHORD : b[124]);
+    for (int i = 0; i < 4; i++)                  /* the chord: up to 4 notes, above the first (127: none) */
+        chord[i] = (int8_t)(b[126 + i] == 127 ? -1 : b[126 + i] - b[126]);
     set(L_BPM, b[130]);
     set(L_DIVIDE, b[131]);
     set(L_ARP_MODE, b[132]);
@@ -143,7 +145,7 @@ void rev2ToProgram(const uint8_t *raw, Program &p)
 {
     programInit(p);
     for (int l = 0; l < 2; l++)
-        layerFrom(raw + (l ? LAYER_B : 0), l ? RAW - LAYER_B : LAYER_B, p.layer[l], p.seq[l]);
+        layerFrom(raw + (l ? LAYER_B : 0), l ? RAW - LAYER_B : LAYER_B, p.layer[l], p.seq[l], p.chord[l]);
     p.prog[G_LAYER_MODE] = (int16_t)std::clamp((int)raw[231], PROGRAM[G_LAYER_MODE].lo, PROGRAM[G_LAYER_MODE].hi);
     p.prog[G_SPLIT_POINT] = (int16_t)std::clamp((int)raw[232], PROGRAM[G_SPLIT_POINT].lo, PROGRAM[G_SPLIT_POINT].hi);
     char name[NAME_LEN] = {};
