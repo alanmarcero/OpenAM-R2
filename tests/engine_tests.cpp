@@ -2792,6 +2792,114 @@ static void voiceFacts()
               "the basic program's unison: %d, mode %d, detune %d, key mode %d, chord %d", A[L_UNISON], A[L_UNI_MODE],
               A[L_UNI_DETUNE], A[L_KEY_MODE], p.chord[0][0]);
     }
+    /* a rest on track 1 only (P08 manual 1.3 pp.26-27): 127 on another track is 0 */
+    {
+        Engine e;
+        e.setGatedStep(0, 0, 0, GSEQ_REST);
+        e.setGatedStep(0, 1, 0, GSEQ_REST);
+        CHECK(e.seqData(0).gated[0][0] == GSEQ_REST && e.seqData(0).gated[1][0] == 0,
+              "127 on tracks 1 and 2 stores %d and %d, not a rest and 0", e.seqData(0).gated[0][0],
+              e.seqData(0).gated[1][0]);
+    }
+    /* destinations (Rev2 UG 1.2.4 p.94): tracks 1 and 3 take the modulation destinations, 2 and 4 add Slew */
+    CHECK(LAYER[L_SEQ_D1].hi == MD_FX_P2 && LAYER[L_SEQ_D3].hi == MD_FX_P2 && LAYER[L_SEQ_D2].hi == MD_SLEW
+              && LAYER[L_SEQ_D4].hi == MD_SLEW,
+          "gated destinations top out at %d, %d, %d and %d, not 52, 53, 52 and 53", LAYER[L_SEQ_D1].hi,
+          LAYER[L_SEQ_D2].hi, LAYER[L_SEQ_D3].hi, LAYER[L_SEQ_D4].hi);
+    /* slew (Rev2 UG 1.2.4 pp.51-52): track 2 at 20 brings track 1's pitch to its step sooner than at 100 */
+    {
+        auto twoSteps = [](int slew) {
+            Engine e;
+            stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}, {L_SEQ_D1, MD_OSC1_FREQ}, {L_SEQ_D2, MD_SLEW}});
+            e.setGatedStep(0, 0, 1, 48);
+            e.setGatedStep(0, 1, 0, slew);
+            e.setGatedStep(0, 1, 1, slew);
+            e.noteOn(48, 1.0f);
+            return stepNotes(e, 2);
+        };
+        const std::string fast = twoSteps(20), slow = twoSteps(100);
+        const int slowNote = std::stoi(slow.substr(slow.find(' ') + 1));
+        CHECK(fast == "48 72" && slowNote < 70, "a +24 semitone step: slewed at 20 plays %s, at 100 %s", fast.c_str(),
+              slow.c_str());
+    }
+    /* Normal and No Reset (Rev2 UG 1.2.4 p.52): a key played again starts at step 1, or goes on to the next step */
+    {
+        auto again = [](int mode) {
+            Engine e;
+            stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}, {L_SEQ_MODE, mode}});
+            e.noteOn(48, 1.0f);
+            run(e, 4 * 48000 + 24000);
+            const int before = e.seqStep(0);
+            e.noteOff(48);
+            e.noteOn(48, 1.0f);
+            return std::array<int, 2>{before, e.seqStep(0)};
+        };
+        const std::array<int, 2> normal = again(GS_NORMAL), noReset = again(GS_NORESET);
+        CHECK(normal[1] == 0 && noReset[1] == noReset[0] + 1,
+              "a key again at step %d: Normal plays step %d (not 1); at step %d, No Reset plays step %d", normal[0] + 1,
+              normal[1] + 1, noReset[0] + 1, noReset[1] + 1);
+    }
+    /* No Gate (Rev2 UG 1.2.4 p.53): the steps do not gate the envelopes */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}, {L_SEQ_MODE, GS_NOGATE}});
+        e.noteOn(48, 1.0f);
+        run(e, 48000 + 36000);
+        CHECK(e.voiceLevel(0) > 0.9f, "No Gate: the amp envelope at %.2f in a step's second half", e.voiceLevel(0));
+    }
+    /* Key Step (Rev2 UG 1.2.4 p.53): each new key steps the sequence, the clock does not */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}, {L_SEQ_MODE, GS_KEYSTEP}});
+        e.noteOn(48, 1.0f);
+        const int first = e.seqStep(0);
+        run(e, 2 * 48000);
+        const int held = e.seqStep(0);
+        e.noteOn(52, 1.0f);
+        CHECK(held == first && e.seqStep(0) == first + 1,
+              "Key Step: step %d at the first key, %d after 2 s held, %d at the second key", first + 1, held + 1,
+              e.seqStep(0) + 1);
+    }
+    /* the step gate (Rev2 UG 1.2.4 p.50; P08 manual 1.3 p.25): Normal gates the envelopes for each step's first half */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}, {L_BPM, 120}, {L_DIVIDE, DV_16}});
+        e.noteOn(48, 1.0f);
+        run(e, 4500);
+        const float late = e.voiceLevel(0);
+        run(e, 3000);
+        CHECK(late < 0.05f && e.voiceLevel(0) > 0.9f,
+              "the step gate: amp envelope %.2f late in a 6000-sample step, %.2f early in the next", late,
+              e.voiceLevel(0));
+    }
+    /* when it runs (Rev2 UG 1.2.4 p.50): only while a key is held */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}, {L_SEQ_ON, 1}});
+        e.noteOn(48, 1.0f);
+        run(e, 72000);
+        const int held = e.seqStep(0);
+        e.noteOff(48);
+        CHECK(held == 1 && e.seqStep(0) == -1, "the gated sequence at step %d after 1.5 s, at %d with the key up",
+              held + 1, e.seqStep(0) + 1);
+    }
+    /* '08 gated on (P08 manual 1.3 p.49): byte 101 = 1 runs the gated sequence while a key is held */
+    {
+        uint8_t raw[P08_BYTES] = {};
+        raw[91] = 120;
+        raw[92] = DV_16;
+        raw[101] = 1;
+        Program p;
+        p08ToProgram(raw, p);
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.host(false, 0.0, 120.0, false);
+        e.noteOn(48, 1.0f);
+        run(e, 26000);
+        CHECK(e.seqStep(0) == 4, "'08 byte 101 = 1: the gated sequence is at step %d after 0.54 s, not 5",
+              e.seqStep(0) + 1);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
