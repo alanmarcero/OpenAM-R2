@@ -1030,12 +1030,12 @@ void Engine::gatedStep(int l, bool fromKey)
 }
 
 /* --------------------------------------------------------------- modulation --- */
-/* estimate: a synced cycle in quarter notes, division FREQ / 9 (as Edisyn reads the Rev2), in steps of CLOCK DIVIDE,
- * or of a quarter note in '08 mode (one report each) */
+/* a synced cycle in quarter notes, in steps of CLOCK DIVIDE: the sequencer's step, as the '08 manual says */
+/* estimate: division FREQ / 9 (as Edisyn reads the Rev2) */
 double Engine::lfoCycle(const Layer &ly, int k) const
 {
     const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
-    return LFO_SYNC_STEPS[std::min(Q[LFO_FREQ] / 9, 15)] / (prog.fromP08 ? 1.0f : DIV_SPB[ly.P[L_DIVIDE]]);
+    return LFO_SYNC_STEPS[std::min(Q[LFO_FREQ] / 9, 15)] / DIV_SPB[ly.P[L_DIVIDE]];
 }
 float Engine::lfoHz(const Layer &ly, int k, float extra) const
 {

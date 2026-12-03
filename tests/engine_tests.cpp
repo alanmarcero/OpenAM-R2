@@ -1555,7 +1555,7 @@ int main(int argc, char **argv)
         std::printf("  synced LFO at 120 BPM: 1 Step %.4f s (16ths), %.4f s (quarters), 1/2 Step %.4f s\n", a, b, c);
         CHECK(std::fabs(a - 0.125f) < 0.001f && std::fabs(b - 0.5f) < 0.001f && std::fabs(c - 0.0625f) < 0.001f,
               "synced LFO periods %.4f %.4f %.4f s", a, b, c);
-        CHECK(std::fabs(d - 0.5f) < 0.001f, "'08 mode: a synced 1 Step takes %.4f s, not a quarter", d);
+        CHECK(std::fabs(d - 0.125f) < 0.001f, "'08 mode: a synced 1 Step in 16ths takes %.4f s, not 0.125", d);
     }
     /* '08 mode: shape, pulse ends, noise and the A glide modes */
     {
