@@ -1298,8 +1298,8 @@ static void envelopeFacts()
             run(e, 480);
             level[sync] = e.voiceLevel(0);
         }
-        CHECK(level[0] > 0.9f && level[1] < 0.5f, "a note in the LFO's low half: level %.3f 10 ms in, %.3f with KEY SYNC",
-              level[0], level[1]);
+        CHECK(level[0] > 0.9f && level[1] < 0.5f,
+              "a note in the LFO's low half: level %.3f 10 ms in, %.3f with KEY SYNC", level[0], level[1]);
     }
     /* KEY SYNC in UNISON (Last Retrigger): a legato key keeps the LFO's phase, a key after all are up restarts it. A
      * synced 4 s Square (32 Steps in 16ths at 120 BPM) puts OSC 1 an octave up for the first 2 s of its cycle. */
