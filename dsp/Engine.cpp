@@ -561,7 +561,8 @@ void Engine::unisonUpdate(int l, bool strike)
         for (int i = 0; i < n; i++)
             offs[i] = 0;
     }
-    float det = (float)P[L_UNI_DETUNE] * 3.0f;     /* estimate: 3 cents a step */
+    /* estimate: 3 cents a step, up to 48 cents at 16 (one user hears 16 as about OSC SLOP at 40 %) */
+    float det = (float)P[L_UNI_DETUNE] * 3.0f;
     bool chord = P[L_UNI_MODE] == UNI_CHORD;   /* estimate: a chord without detune */
     /* voices already on the unison: move them (legato) or strike again */
     /* estimate: with no strike (a key let go, or a legato key in the plain modes) the envelopes keep running */
