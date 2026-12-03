@@ -498,7 +498,8 @@ private:
 
 /* --------------------------------------------------------------------------- the poly roll --- */
 /* EDIT's poly sequence, read only: the shown layer's 64 steps of up to six notes on black glass, low notes down, a
- * note as bright as its velocity, a tied step holding the step before; past the sequence's length the steps are dim */
+ * note as bright as its velocity, a tied step holding the step before; past the sequence's length a faint veil and
+ * dim steps */
 class PolyRoll : public Part, public Panel::Live
 {
 public:
@@ -521,7 +522,7 @@ public:
         auto &proc = panel.proc;
         const int l = panel.layer();
         const auto s = proc.seqCopy(l);
-        /* the notes' span (two octaves at least, round its middle) */
+        /* the notes' span (two octaves at least, round its middle, a spare row above and below) */
         int lo = 127, hi = 0;
         for (const auto &st : s.note)
             for (const int n : st)
@@ -529,7 +530,7 @@ public:
                     lo = juce::jmin(lo, n - 2);
                     hi = juce::jmax(hi, n - 2);
                 }
-        const int span = juce::jmax(hi - lo + 1, 25), bottom = lo > hi ? 48 : (lo + hi - span + 1) / 2;
+        const int span = juce::jmax(hi - lo + 3, 25), bottom = lo > hi ? 48 : (lo + hi - span + 1) / 2;
         const float w = glass.getWidth() / (float)PSEQ_STEPS, h = glass.getHeight() / (float)span;
         const bool rec = proc.recording[l].load();
         const int now = rec ? proc.recStepNow[l].load() : proc.seqStepNow[l].load();
@@ -537,6 +538,10 @@ public:
             g.setColour(col::oled.withAlpha(0.16f));
             g.fillRect(juce::Rectangle<float>(glass.getX() + w * (float)(now % PSEQ_STEPS), glass.getY(), w,
                                               glass.getHeight()));
+        }
+        if (s.length > 0 && s.length < PSEQ_STEPS) {
+            g.setColour(col::oled.withAlpha(0.05f));
+            g.fillRect(glass.withTrimmedLeft(w * (float)s.length));
         }
         uint8_t notes[PSEQ_NOTES] = {}, vels[PSEQ_NOTES] = {};
         for (int i = 0; i < PSEQ_STEPS; i++) {
@@ -1707,6 +1712,8 @@ void Panel::buildEdit()
             k->labelDrop = CELL_LABEL;
             if (!list)
                 k->scale = bipolar ? Scale::bipolar : Scale::plain;
+            if (p == L_OSC_MIX)
+                k->scale = Scale::oscMix;
             k->ticks = juce::jmin(n, 11);
         }
         add<Readout>(*this, c, entry)->param = target;

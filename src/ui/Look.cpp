@@ -215,8 +215,10 @@ void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s, float size, int
             g.drawLine({at(-150.0f + step * (float)i, 5.5f), at(-150.0f + step * (float)i, 8.9f)}, 0.7f * size);
     const float half = STYLE[(int)Role::numeral].cap * 0.5f;
     if (s == Scale::oscMix) {
-        drawPrint(g, "1", Role::numeral, at(-126.0f, 10.9f).translated(0.0f, -half));
-        drawPrint(g, "2", Role::numeral, at(126.0f, 10.9f).translated(0.0f, -half));
+        /* the 1 and 2 past the scale's ends; on a small knob (EDIT's), at mid-height, clear of the label */
+        const float deg = size < 1.0f ? 100.0f : 126.0f, r = size < 1.0f ? 12.2f : 10.9f;
+        drawPrint(g, "1", Role::numeral, at(-deg, r).translated(0.0f, -half));
+        drawPrint(g, "2", Role::numeral, at(deg, r).translated(0.0f, -half));
     }
     if (s != Scale::bipolar)
         return;
