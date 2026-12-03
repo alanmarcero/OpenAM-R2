@@ -1987,7 +1987,11 @@ void Panel::paint(juce::Graphics &g)
     float full = sharp.full(sc);
     auto &image = background[view];
     float &made = backgroundScale[view];
-    if (sharp.remake(image, made, full)) {
+    const bool remake = sharp.remake(image, made, full);
+    /* (a resize drag stretches the last picture until the mouse button is up) */
+    pictureHeld = remake && image.isValid() && isShowing()
+                  && juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown();
+    if (remake && !pictureHeld) {
         made = full;
         image = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * full)),
                             juce::jmax(1, (int)std::ceil(H * full)), true);
@@ -1995,13 +1999,16 @@ void Panel::paint(juce::Graphics &g)
         bg.addTransform(juce::AffineTransform::scale(full));
         paintBackground(bg);
     }
-    /* (one pixel of the picture to a pixel of the screen: never stretched to fit) */
+    /* (one picture pixel to one screen pixel, except while held) */
     g.drawImageTransformed(image, juce::AffineTransform::scale(1.0f / made));
-    sharp.draw(g, sc, made, [this](juce::Graphics &zg, float) { paintBackground(zg); });
+    if (!pictureHeld)
+        sharp.draw(g, sc, made, [this](juce::Graphics &zg, float) { paintBackground(zg); });
 }
 
 void Panel::timerCallback()
 {
+    if (pictureHeld && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown())
+        repaint();
     for (auto *l : live)
         if (dynamic_cast<juce::Component *>(l)->isVisible())   /* (the other pages' parts wait) */
             l->poll();

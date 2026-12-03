@@ -86,6 +86,7 @@ private:
     std::vector<Live *> live;
     juce::Image background[4];               /* (each view's, made when first shown) */
     float backgroundScale[4] = {};
+    bool pictureHeld = false;
     std::vector<double> taps;
     juce::Component::SafePointer<juce::AlertWindow> dialog;
     template <class T, class... A> T *add(A &&...a);
