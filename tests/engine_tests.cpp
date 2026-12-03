@@ -95,8 +95,41 @@ static float noteHz(const Program &p, int note, float vel = 1.0f)
     return pitchHz(e, 48000.0);
 }
 
-int main()
+/* the factory banks that main's arguments name (Sequential's files stay out of the repo): none if missing */
+static std::vector<uint8_t> p08Bank, rev2Bank;
+
+static std::vector<uint8_t> fileBytes(const char *path)
 {
+    std::ifstream f(path, std::ios::binary);
+    return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+}
+
+/* each area's tests of documented facts, one function an area */
+static void oscillatorFacts() {}
+
+static void filterFacts() {}
+
+static void envelopeFacts() {}
+
+static void modulationFacts() {}
+
+static void effectFacts() {}
+
+static void voiceFacts() {}
+
+/* engine_tests ['08 factory bank] [Rev2 factory bank] */
+int main(int argc, char **argv)
+{
+    if (argc > 1)
+        p08Bank = fileBytes(argv[1]);
+    if (argc > 2)
+        rev2Bank = fileBytes(argv[2]);
+    oscillatorFacts();
+    filterFacts();
+    envelopeFacts();
+    modulationFacts();
+    effectFacts();
+    voiceFacts();
     Program basic;
     programInit(basic);
     /* the basic program, three rates */
