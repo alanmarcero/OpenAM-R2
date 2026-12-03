@@ -341,7 +341,7 @@ void Engine::layerKey(int l, int note, float vel, bool down)
 
 void Engine::playNote(int l, int key, int note, float vel)
 {
-    /* estimate: the arp's and the sequencer's notes with UNISON on, each a stack of its own */
+    /* estimate: with UNISON on, the arp's or the sequencer's note is a stack of its own */
     const int16_t *P = L_[l].P;
     int n = 1;
     float det = 0.0f;
@@ -990,8 +990,15 @@ void Engine::polyStep(int l)
             stopNote(l, K_SEQ + k);
             ly.sounding[k] = 0;
         }
+    /* UNISON is mono: one note a step (estimate: the one the key mode picks, Last the last slot's) */
+    const bool low = ly.P[L_KEY_MODE] == KM_LOW || ly.P[L_KEY_MODE] == KM_LOW_R;
+    const bool high = ly.P[L_KEY_MODE] == KM_HIGH || ly.P[L_KEY_MODE] == KM_HIGH_R;
+    int pick = -1;
     for (int k = 0; k < PSEQ_NOTES; k++)
-        if (st[k] >= 2) {
+        if (st[k] >= 2 && (pick < 0 || !(low || high) || (low && st[k] < st[pick]) || (high && st[k] > st[pick])))
+            pick = k;
+    for (int k = 0; k < PSEQ_NOTES; k++)
+        if (st[k] >= 2 && (!ly.P[L_UNISON] || k == pick)) {
             playNote(l, K_SEQ + k, st[k] - 2, s.vel[ly.pStep][k] / 127.0f);   /* estimate: the stored velocity */
             ly.sounding[k] = st[k];
         }

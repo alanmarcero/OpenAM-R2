@@ -3127,6 +3127,28 @@ static void voiceFacts()
         e.noteOn(50, 1.0f);
         CHECK(e.voicesSounding() == 3, "a 3-note chord memory: key 50 sounds %d voices, not 3", e.voicesSounding());
     }
+    /* UNISON is mono (Rev2 UG 1.2.4 p.54): a sequenced chord plays one stack, the note the key mode picks */
+    {
+        std::string notes;
+        int voices = 0;
+        for (int mode : {KM_LOW, KM_HIGH, KM_LAST}) {
+            Engine e;
+            stepSetUp(e, {{L_UNISON, 1}, {L_UNI_MODE, 3}, {L_KEY_MODE, mode}});
+            e.seqRecord(0, true);
+            for (int n : {48, 64, 55})
+                e.noteOn(n, 1.0f);
+            for (int n : {48, 64, 55})
+                e.noteOff(n);
+            e.seqRecord(0, false);
+            e.seqPlay(0, true);
+            notes += (notes.empty() ? "" : " ") + stepNotes(e, 1);
+            run(e, 4800);
+            voices = std::max(voices, e.voicesSounding());
+        }
+        CHECK(notes == "48 64 55" && voices == 4,
+              "a step of 48, 64, 55 in 4-voice UNISON: Low, High and Last play %s on %d voices, not 48 64 55 on 4",
+              notes.c_str(), voices);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
