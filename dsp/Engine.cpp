@@ -1073,8 +1073,7 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     const int16_t *P = ly.P;
     const float *old = v.dst;                    /* (the last chunk's: what modulates the modulation) */
     float d[NMODDST] = {};
-    /* the LFOs: AMOUNT is a quarter of a matrix amount (measured on pitch) */
-    /* estimate: the same on every other destination; AMOUNT sets the peak, not peak to peak */
+    /* the LFOs: AMOUNT is a quarter of a matrix amount (measured on pitch, estimated elsewhere) */
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
         float amt = clampf((float)Q[LFO_AMT] + old[MD_LFO1_AMT + k] + old[MD_LFO_AMT], 0.0f, 127.0f);
