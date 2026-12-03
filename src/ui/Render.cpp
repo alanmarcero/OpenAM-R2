@@ -61,56 +61,35 @@ const float LX = -0.70711f, LY = -0.70711f;   /* (the light's way across the fac
 const V3 BODY{0.0070f, 0.0070f, 0.0070f}, TOP{0.0116f, 0.0130f, 0.0144f}, CHROME{0.102f, 0.112f, 0.117f},
     SHINE{0.807f, 0.855f, 0.872f};
 
-/* the top: dark spun metal, a soft sheen offset toward the light, the light drawn out along the spinning's fine
- * rings into a faint bar through the middle */
-V3 top(float x, float y, float r, float sheen, int seed)
-{
-    const float gx = x / R_TOP + 0.35f, gy = y / R_TOP + 0.35f, d = juce::jmax(r, 1.0e-4f);
-    const float across = std::fabs(-y * LX + x * LY) / d, toward = (x * LX + y * LY) / d;
-    const float glow = std::exp(-(gx * gx + gy * gy) * 2.2f) * 0.018f;
-    const float bar = std::pow(1.0f - across, 4.0f) * (0.55f + 0.45f * toward) * 0.02f;
-    const float v = (glow + bar) * sheen * (0.9f + 0.2f * hash2((int)(r * 40.0f), seed, 7));
-    return {TOP.x + v, TOP.y + v, TOP.z + v * 1.03f};
-}
-
-/* the bevel: polished chrome, a little rounded, so its inner edge mirrors the room above and its outer edge the dark
- * face; bright toward the light, dark away from it, a hard highlight where it faces the light */
-V3 bevel(float x, float y, float r)
-{
-    const float lean = 0.55f + 0.5f * (r - R_TOP) / (R_RIM - R_TOP), cx = x / r, cy = y / r;
-    const V3 n{std::sin(lean) * cx, std::sin(lean) * cy, std::cos(lean)};
-    const float ne = dot3(n, EYE);
-    const V3 rf{2.0f * ne * n.x - EYE.x, 2.0f * ne * n.y - EYE.y, 2.0f * ne * n.z - EYE.z};
-    const float az = (rf.x * LX + rf.y * LY) / juce::jmax(1.0e-4f, std::hypot(rf.x, rf.y));
-    const float room = sstep(-0.9f, 0.45f, rf.z), toward = (0.5f + 0.5f * az) * (0.5f + 0.5f * az);
-    const float hot = std::pow(juce::jmax(0.0f, az), 24.0f) * sstep(-0.2f, 0.3f, rf.z);
-    const float k = (0.18f + 0.82f * toward) * (0.35f + 0.65f * room) * 1.6f;
-    const float s = 0.55f * toward * (0.4f + 0.6f * room) + hot;
-    return {CHROME.x * k + SHINE.x * s, CHROME.y * k + SHINE.y * s, CHROME.z * k + SHINE.z * s};
-}
-
-/* the body's wall and flare at height z: black plastic, each flute a rounded rib catching the light on its upper left
- * (the skirt's lip plain) */
-V3 body(float x, float y, float z, float phase)
-{
-    const float r = std::hypot(x, y), cx = x / r, cy = y / r, s = 1.0f - juce::jmin(1.0f, z / FLARE);
-    const V3 wall = nrm({cx, cy, 2.0f * (R_SKIRT - R_RIM) * s / FLARE});
-    const float f = std::sin(FLUTES * std::atan2(y, x) + phase) * 0.5f * sstep(0.3f, 1.0f, z);
-    const V3 n = nrm({wall.x - cy * f, wall.y + cx * f, wall.z});
-    const float k = 0.22f + 0.2f * n.z + juce::jmax(0.0f, dot3(n, LIGHT));
-    const float spec = std::pow(juce::jmax(0.0f, dot3(n, HALF)), 24.0f) * 0.14f;
-    return {BODY.x * k + spec, BODY.y * k + spec, BODY.z * k + spec * 1.02f};
-}
-
 struct Sample { V3 c; bool solid; };
 /* what the eye sees at (x, y) (mm from the knob's foot, on the face's plane) */
 Sample sample(float x, float y, float phase, float sheen, int seed)
 {
     const float ty = y + H * TILT, r = std::hypot(x, ty);
-    if (r <= R_TOP)
-        return {top(x, ty, r, sheen, seed), true};
-    if (r <= R_RIM)
-        return {bevel(x, ty, r), true};
+    if (r <= R_TOP) {
+        /* the top: dark spun metal, a soft sheen offset toward the light, the light drawn out along the spinning's
+         * fine rings into a faint bar through the middle */
+        const float gx = x / R_TOP + 0.35f, gy = ty / R_TOP + 0.35f, d = juce::jmax(r, 1.0e-4f);
+        const float across = std::fabs(-ty * LX + x * LY) / d, toward = (x * LX + ty * LY) / d;
+        const float glow = std::exp(-(gx * gx + gy * gy) * 2.2f) * 0.018f;
+        const float bar = std::pow(1.0f - across, 4.0f) * (0.55f + 0.45f * toward) * 0.02f;
+        const float v = (glow + bar) * sheen * (0.9f + 0.2f * hash2((int)(r * 40.0f), seed, 7));
+        return {{TOP.x + v, TOP.y + v, TOP.z + v * 1.03f}, true};
+    }
+    if (r <= R_RIM) {
+        /* the bevel: polished chrome, a little rounded, so its inner edge mirrors the room above and its outer edge
+         * the dark face; bright toward the light, dark away from it, a hard highlight where it faces the light */
+        const float lean = 0.55f + 0.5f * (r - R_TOP) / (R_RIM - R_TOP), cx = x / r, cy = ty / r;
+        const V3 n{std::sin(lean) * cx, std::sin(lean) * cy, std::cos(lean)};
+        const float ne = dot3(n, EYE);
+        const V3 rf{2.0f * ne * n.x - EYE.x, 2.0f * ne * n.y - EYE.y, 2.0f * ne * n.z - EYE.z};
+        const float az = (rf.x * LX + rf.y * LY) / juce::jmax(1.0e-4f, std::hypot(rf.x, rf.y));
+        const float room = sstep(-0.9f, 0.45f, rf.z), toward = (0.5f + 0.5f * az) * (0.5f + 0.5f * az);
+        const float hot = std::pow(juce::jmax(0.0f, az), 24.0f) * sstep(-0.2f, 0.3f, rf.z);
+        const float k = (0.18f + 0.82f * toward) * (0.35f + 0.65f * room) * 1.6f;
+        const float s = 0.55f * toward * (0.4f + 0.6f * room) + hot;
+        return {{CHROME.x * k + SHINE.x * s, CHROME.y * k + SHINE.y * s, CHROME.z * k + SHINE.z * s}, true};
+    }
     /* the line of sight goes from (x, yTop) to (x, y). Outside the skirt, it misses the knob */
     const float zTop = H - 0.7f, yTop = y + zTop * TILT;
     if (std::hypot(x, juce::jlimit(y, yTop, 0.0f)) > R_SKIRT)
@@ -131,15 +110,16 @@ Sample sample(float x, float y, float phase, float sheen, int seed)
         lo = inside ? z : lo;
         hi = inside ? hi : z;
     }
-    return {body(x, y + lo * TILT, lo, phase), true};
-}
-
-/* the knob's shadow on the face: soft, 1.5 mm down and to the right, and a dark seam round the skirt's foot */
-float shadowAt(float x, float y)
-{
-    const float drop = 0.55f * (1.0f - sstep(-1.5f, 1.5f, std::hypot(x - 1.06f, y - 1.06f) - R_SKIRT));
-    const float seam = 0.6f * (1.0f - sstep(0.0f, 0.6f, std::hypot(x, y) - R_SKIRT));
-    return 1.0f - (1.0f - drop) * (1.0f - seam);
+    /* the body's wall and flare at height lo: black plastic, each flute a rounded rib catching the light on its upper
+     * left (the skirt's lip plain) */
+    const float yb = y + lo * TILT;
+    const float rb = std::hypot(x, yb), cx = x / rb, cy = yb / rb, s = 1.0f - juce::jmin(1.0f, lo / FLARE);
+    const V3 wall = nrm({cx, cy, 2.0f * (R_SKIRT - R_RIM) * s / FLARE});
+    const float f = std::sin(FLUTES * std::atan2(yb, x) + phase) * 0.5f * sstep(0.3f, 1.0f, lo);
+    const V3 n = nrm({wall.x - cy * f, wall.y + cx * f, wall.z});
+    const float k = 0.22f + 0.2f * n.z + juce::jmax(0.0f, dot3(n, LIGHT));
+    const float spec = std::pow(juce::jmax(0.0f, dot3(n, HALF)), 24.0f) * 0.14f;
+    return {{BODY.x * k + spec, BODY.y * k + spec, BODY.z * k + spec * 1.02f}, true};
 }
 } // namespace
 
@@ -175,7 +155,13 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size)
                                         / size;
                         const auto s = sample(x, y, phase, sheen, seed);
                         if (!s.solid) {
-                            shadow += shadowAt(x, y);
+                            /* the knob's shadow on the face: soft, 1.5 mm down and to the right, and a dark seam
+                             * round the skirt's foot */
+                            const float drop =
+                                0.55f * (1.0f - sstep(-1.5f, 1.5f, std::hypot(x - 1.06f, y - 1.06f) - R_SKIRT));
+                            const float seam = 0.6f * (1.0f - sstep(0.0f, 0.6f, std::hypot(x, y) - R_SKIRT));
+                            const float dark = 1.0f - (1.0f - drop) * (1.0f - seam);
+                            shadow += dark;
                             continue;
                         }
                         acc = {acc.x + s.c.x, acc.y + s.c.y, acc.z + s.c.z};
