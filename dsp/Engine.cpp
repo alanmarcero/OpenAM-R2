@@ -1215,8 +1215,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float k1 = P[L_O1_KEY] ? v.p1 : 24.0f, k2 = P[L_O2_KEY] ? v.p2 : 24.0f;
     float n1 = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (v.dr1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
     float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
-    /* estimate: no lowest pitch; the highest is 0.45 of the sample rate */
-    float inc1 = minf(hzOf(n1) * isr, 0.45f), inc2 = minf(hzOf(n2) * isr, 0.45f);
+    /* estimate: MIDI note 0 to 120 (8.2 Hz to 8.4 kHz), and under 0.45 of the sample rate */
+    float inc1 = minf(hzOf(clampf(n1, 0.0f, 120.0f)) * isr, 0.45f);
+    float inc2 = minf(hzOf(clampf(n2, 0.0f, 120.0f)) * isr, 0.45f);
     Wave w1, w2;
     float m1 = (float)P[L_O1_SHMOD] + d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE];   /* estimate: a step a unit */
     float m2 = (float)P[L_O2_SHMOD] + d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE];
