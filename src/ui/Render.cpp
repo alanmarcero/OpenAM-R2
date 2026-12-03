@@ -13,12 +13,6 @@ namespace {
 struct V3 { float x, y, z; };
 inline V3 nrm(V3 v) { float l = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); return { v.x / l, v.y / l, v.z / l }; }
 inline float dot3(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline float hash2(int x, int y, int s)
-{
-    juce::uint32 h = (juce::uint32)x * 374761393u + (juce::uint32)y * 668265263u + (juce::uint32)s * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return (float)((h ^ (h >> 16)) & 0xffff) / 65535.0f;
-}
 inline juce::uint8 toSrgb(float v)
 {
     v = juce::jlimit(0.0f, 1.0f, v);
@@ -74,7 +68,7 @@ const V3 BODY = linear(rvui::col::knob), TOP = linear(rvui::col::knobTop), CHROM
 
 struct Sample { V3 c; bool solid; };
 /* what the eye sees at (x, y) (mm from the knob's foot, on the face's plane) */
-Sample sample(float x, float y, float phase, float sheen, int seed)
+Sample sample(float x, float y, float phase, float sheen, const float *rings)
 {
     const float ty = y + H * TILT, r = std::hypot(x, ty);
     if (r <= R_TOP) {
@@ -84,7 +78,7 @@ Sample sample(float x, float y, float phase, float sheen, int seed)
         const float across = std::fabs(-ty * LX + x * LY) / d, toward = (x * LX + ty * LY) / d;
         const float glow = std::exp(-(gx * gx + gy * gy) * 2.2f) * 0.018f;
         const float bar = std::pow(1.0f - across, 4.0f) * (0.55f + 0.45f * toward) * 0.02f;
-        const float v = (glow + bar) * sheen * (0.9f + 0.2f * hash2((int)(r * 40.0f), seed, 7));
+        const float v = (glow + bar) * sheen * (0.9f + 0.2f * rings[(int)(r * 40.0f)]);
         return {{TOP.x + v, TOP.y + v, TOP.z + v * 1.03f}, true};
     }
     if (r <= R_RIM) {
@@ -135,7 +129,7 @@ Sample sample(float x, float y, float phase, float sheen, int seed)
 } // namespace
 
 /* Each knob rendered on the face's own pixel grid (rvui::snapped's), with a few samples a pixel each way */
-void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size)
+void knobBody(juce::Graphics &g, juce::Point<float> c, float size)
 {
     using namespace juce;
     const float reach = (R_SKIRT + 4.2f) * size;   /* (the shadow's reach) */
@@ -148,8 +142,12 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size)
     const int w = (int)std::ceil((c.x + reach - rvui::X0) * dpm) - x0;
     const int h = (int)std::ceil((c.y + reach - rvui::Y0) * dpm) - y0;
     const int n = dpm >= 5.0f ? 2 : 3;
-    Random rnd(seed);
+    /* (seeded by its face position, not by the drawing order) */
+    Random rnd((int64)std::lround(c.x * 10.0f) * 100000 + std::lround(c.y * 10.0f));
     const float phase = rnd.nextFloat() * MathConstants<float>::twoPi, sheen = 0.85f + 0.3f * rnd.nextFloat();
+    std::vector<float> rings((size_t)(R_TOP * 40.0f) + 1);   /* (the top's spun rings, 40 a millimetre) */
+    for (auto &ring : rings)
+        ring = rnd.nextFloat();
     Image img(Image::ARGB, w, h, true);
     {
         Image::BitmapData bd(img, Image::BitmapData::writeOnly);
@@ -164,7 +162,7 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size)
                                         / size;
                         const float y = (((float)(y0 + py) + ((float)j + 0.5f) / (float)n) / dpm + rvui::Y0 - c.y)
                                         / size;
-                        const auto s = sample(x, y, phase, sheen, seed);
+                        const auto s = sample(x, y, phase, sheen, rings.data());
                         if (!s.solid) {
                             /* the knob's shadow on the face: soft, 1.5 mm down and to the right, and a dark seam
                              * round the skirt's foot */

@@ -1974,10 +1974,9 @@ void Panel::paintBackground(juce::Graphics &g)
         }
     }
     /* the knobs last: their shadows fall on the face and its print */
-    int seed = 1;
     for (auto *c : getChildren())
         if (auto *k = dynamic_cast<Knob *>(c); k != nullptr && k->isVisible())
-            rvart::knobBody(g, k->c, seed++, k->size);
+            rvart::knobBody(g, k->c, k->size);
 }
 
 void Panel::paint(juce::Graphics &g)

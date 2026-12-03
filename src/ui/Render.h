@@ -7,9 +7,9 @@
 
 namespace rvart {
 
-/* a knob standing at c (face millimetres), its shadow on the face; seed: its flutes' turn, its top's sheen; size: 1 the
- * panel's knob (EDIT's are smaller) */
-void knobBody(juce::Graphics &g, juce::Point<float> c, int seed, float size = 1.0f);
+/* a knob standing at c (face millimetres), its shadow on the face, its flutes' turn and its top's sheen from c; size: 1
+ * the panel's knob (EDIT's are smaller) */
+void knobBody(juce::Graphics &g, juce::Point<float> c, float size = 1.0f);
 /* a pot's pointer: the white line on its top, angle in radians (0 up, clockwise) */
 void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle, float size = 1.0f);
 
