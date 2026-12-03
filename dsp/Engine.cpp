@@ -172,7 +172,7 @@ void Engine::setProgram(const Program &p)
             seqPlay(l, false);                  /* (a new program: the poly sequencer stops; PLAY starts it) */
     prog = p;
     for (int l = 0; l < 2; l++) {
-        L_[l].P = prog.layer[l];
+        L_[l].P = prog.layer[l];   /* estimate: the effect keeps its tail */
         if (prog.layer[l][L_SEQ_TYPE] == ST_POLY)
             prog.layer[l][L_SEQ_ON] = 0;
         L_[l].rec = false;
@@ -797,7 +797,7 @@ void Engine::clockChunk(int l)
     Layer &ly = L_[l];
     const int16_t *P = ly.P;
     float dt = (float)CH / sr;
-    ly.bpmNow = hostSync ? (float)hostBpm : (float)P[L_BPM];
+    ly.bpmNow = hostSync ? (float)hostBpm : (float)P[L_BPM];   /* estimate: the host's tempo replaces MIDI clock */
     if (!(hostSync && hostPlaying))
         ly.pos += (double)(dt * ly.bpmNow / 60.0f);
     else
@@ -1541,19 +1541,20 @@ void Engine::chunk()
             na[l] = v.age;
             newest[l] = i;
         }
-        if (v.layer >= 0 && v.gate)
+        if (v.layer >= 0 && v.gate)   /* estimate: RING MOD tracks the lowest key held, not OSC 1 */
             trackLo[l] = minf(trackLo[l], (float)v.note);
     }
     /* the effects, each layer */
     for (int l = 0; l < 2; l++) {
         Layer &ly = L_[l];
         const int16_t *P = ly.P;
-        if (newest[l] >= 0) {
+        if (newest[l] >= 0) {   /* estimate: the newest voice's modulation, held when none sounds */
             const float *d = V[newest[l]].dst;
             ly.fxDst[0] = d[MD_FX_MIX];
             ly.fxDst[1] = d[MD_FX_P1];
             ly.fxDst[2] = d[MD_FX_P2];
         }
+        /* estimate: type 0 plays dry with the switch on, and P1 takes twice the modulation */
         ly.fx.set(P[L_FX_ON] != 0 && P[L_FX_TYPE] != FX_OFF, P[L_FX_TYPE], (float)P[L_FX_MIX] + ly.fxDst[0], (float)P[L_FX_P1] + ly.fxDst[1] * 2.0f,
                   (float)P[L_FX_P2] + ly.fxDst[2], P[L_FX_CLK] != 0, P[L_FX_SYNC], ly.bpmNow, trackLo[l] < 1e8f ? hzOf(trackLo[l]) : 0.0f);
         /* the layer's DC let go (8 Hz: a hard-driven filter or the sub never pushes the sum off the middle) */
