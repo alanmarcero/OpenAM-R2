@@ -658,6 +658,42 @@ static void filterFacts()
         CHECK(std::fabs(drop4 - 24.0f) < 3.0f, "4-pole: CUTOFF 69 to 57 takes %.1f dB off 440 Hz, not 24", drop4);
         CHECK(std::fabs(drop2 - 12.0f) < 3.0f, "2-pole: CUTOFF 69 to 57 takes %.1f dB off 440 Hz, not 12", drop2);
     }
+
+    /* filter VELOCITY scales the envelope and does not move the cutoff ('08 manual p.15) */
+    {
+        Program vel = filterTest();
+        vel.layer[0][L_FVEL] = 127;
+        vel.layer[0][L_FDEC] = 0;
+        vel.layer[0][L_FSUS] = 0;
+        const float cents = 1200.0f * std::log2(noteHz(vel, 60) / filterTestHz);
+        CHECK(std::fabs(cents) < 2.0f, "filter VELOCITY 127 after the envelope ends: %+.1f cents", cents);
+    }
+
+    /* AUDIO MOD takes oscillator 1 before OSC MIX (Rev2 guide p.24): at OSC MIX 127 a slow saw still moves the pitch */
+    {
+        Program fm = filterTest();
+        fm.layer[0][L_O1_SHAPE] = SH_SAW;
+        fm.layer[0][L_O1_KEY] = 0;
+        fm.layer[0][L_O1_FREQ] = 0;
+        fm.layer[0][L_OSC_MIX] = 127;
+        fm.layer[0][L_AUDIOMOD] = 127;
+        const float semis = 12.0f * std::log2(noteHz(fm, 60) / filterTestHz);
+        CHECK(std::fabs(semis) > 2.0f, "AUDIO MOD 127 at OSC MIX 127: Filter Test moves %+.2f semitones", semis);
+    }
+
+    /* PAN SPREAD 0 puts every voice in the centre (Rev2 guide p.28) */
+    {
+        Program centre;
+        programInit(centre);
+        centre.layer[0][L_PAN_SPREAD] = 0;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(centre);
+        chord(e, true);
+        std::vector<float> L(4800), R(4800);
+        e.render(L.data(), R.data(), 4800);
+        CHECK(L == R && *std::max_element(L.begin(), L.end()) > 0.01f, "PAN SPREAD 0: a chord's left and right differ");
+    }
 }
 
 static void envelopeFacts() {}
