@@ -846,8 +846,294 @@ static float lfoRate(Program p, int k, float seconds)
     return ((float)wraps + last - start) * 48000.0f / (float)(chunks * CH);
 }
 
+/* seconds until voice 0's VCA envelope rises to the level (or falls to it): -1 if not within the limit */
+static float secondsTo(Engine &e, float level, bool rising, float limit)
+{
+    float L[CH], R[CH];
+    for (int c = 0; c < (int)(limit * 48000.0f) / CH; c++) {
+        if ((e.voiceLevel(0) >= level) == rising)
+            return (float)(c * CH) / 48000.0f;
+        e.render(L, R, CH);
+    }
+    return -1.0f;
+}
+
+/* when the peak of each 5 ms rises through half the highest one, over the seconds */
+static std::vector<float> rises(Engine &e, float seconds)
+{
+    std::vector<float> peak((size_t)(seconds * 200.0f)), L(240), R(240), at;
+    for (float &pk : peak) {
+        e.render(L.data(), R.data(), 240);
+        for (float x : L)
+            pk = std::max(pk, std::fabs(x));
+    }
+    float half = 0.5f * *std::max_element(peak.begin(), peak.end());
+    for (size_t w = 1; w < peak.size(); w++)
+        if (peak[w - 1] < half && peak[w] >= half)
+            at.push_back((float)w * 0.005f);
+    return at;
+}
+
 static void envelopeFacts()
 {
+    /* ranges: the envelopes' stages and VELOCITY 0-127, ENV 3's destination 0-52, LFO AMOUNT 0-127, FREQ 0-150 */
+    {
+        const int stages[18] = {L_FDEL, L_FATT, L_FDEC, L_FSUS, L_FREL, L_FVEL, L_ADEL, L_AATT, L_ADEC,
+                                L_ASUS, L_AREL, L_AVEL, L_E3DEL, L_E3ATT, L_E3DEC, L_E3SUS, L_E3REL, L_E3_VEL};
+        for (int q : stages)
+            CHECK(LAYER[q].lo == 0 && LAYER[q].hi == 127, "%s: %d-%d, not 0-127", LAYER[q].name, LAYER[q].lo,
+                  LAYER[q].hi);
+        CHECK(LAYER[L_E3_DEST].lo == 0 && LAYER[L_E3_DEST].hi == 52, "%s: %d-%d, not 0-52", LAYER[L_E3_DEST].name,
+              LAYER[L_E3_DEST].lo, LAYER[L_E3_DEST].hi);
+        for (int k = 0; k < 4; k++) {
+            const ParamDef &amt = LAYER[L_LFO1 + k * LFO_N + LFO_AMT], &freq = LAYER[L_LFO1 + k * LFO_N + LFO_FREQ];
+            CHECK(amt.lo == 0 && amt.hi == 127 && freq.lo == 0 && freq.hi == 150, "%s %d-%d, %s %d-%d", amt.name,
+                  amt.lo, amt.hi, freq.name, freq.lo, freq.hi);
+        }
+    }
+    /* ATTACK, the time to full level: 3 ms at 0, 24.66 s at 127 */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_AATT] = 0;
+        Engine fast, slow;
+        fast.prepare(48000.0);
+        fast.setProgram(p);
+        fast.noteOn(60, 1.0f);
+        p.layer[0][L_AATT] = 127;
+        slow.prepare(48000.0);
+        slow.setProgram(p);
+        slow.noteOn(60, 1.0f);
+        float a = secondsTo(fast, 0.999f, true, 1.0f), b = secondsTo(slow, 0.999f, true, 30.0f);
+        CHECK(std::fabs(a - 0.003f) < 0.001f && std::fabs(b / 24.66f - 1.0f) < 0.05f,
+              "ATTACK 0 and 127: %.4f s and %.2f s, not 0.003 and 24.66", a, b);
+    }
+    /* the attack rises fast, then levels off: ATTACK 63 passes 60 % of full at half its 0.605 s */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_AATT] = 63;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        run(e, 14520);                             /* (0.3025 s) */
+        CHECK(e.voiceLevel(0) > 0.6f, "ATTACK 63 at half its time: %.3f of full", e.voiceLevel(0));
+    }
+    /* RELEASE, the time to -40 dB: 40 ms at 0, 37 s at 127 */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_AREL] = 0;
+        Engine fast, slow;
+        fast.prepare(48000.0);
+        fast.setProgram(p);
+        p.layer[0][L_AREL] = 127;
+        slow.prepare(48000.0);
+        slow.setProgram(p);
+        fast.noteOn(60, 1.0f);
+        slow.noteOn(60, 1.0f);
+        run(fast, 4800);
+        run(slow, 4800);
+        fast.noteOff(60);
+        slow.noteOff(60);
+        float a = secondsTo(fast, 0.01f, false, 1.0f), b = secondsTo(slow, 0.01f, false, 40.0f);
+        CHECK(std::fabs(a / 0.04f - 1.0f) < 0.05f && std::fabs(b / 37.0f - 1.0f) < 0.05f,
+              "RELEASE 0 and 127: %.4f s and %.2f s, not 0.040 and 37", a, b);
+    }
+    /* SUSTAIN 64 holds the level at 64/127 while the key is held */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_ASUS] = 64;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        run(e, 4800);
+        float early = e.voiceLevel(0);
+        run(e, 19200);
+        float late = e.voiceLevel(0);
+        CHECK(std::fabs(early - 64.0f / 127.0f) < 0.005f && std::fabs(late - early) < 0.001f,
+              "SUSTAIN 64: %.4f at 0.1 s, %.4f at 0.5 s, not %.4f", early, late, 64.0f / 127.0f);
+    }
+    /* the damper holds a key let go at its sustain level; lifted, the key falls 40 dB in its RELEASE time */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_AREL] = 40;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.sustain(true);
+        e.noteOn(60, 1.0f);
+        run(e, 4800);
+        e.noteOff(60);
+        run(e, 48000);
+        float held = e.voiceLevel(0);
+        e.sustain(false);
+        float fall = secondsTo(e, 0.01f, false, 1.0f);
+        CHECK(held > 0.99f && std::fabs(fall / 0.249f - 1.0f) < 0.05f,
+              "damper: level %.3f 1 s after key up, then -40 dB in %.3f s, not 0.249", held, fall);
+    }
+    /* stage times take modulation: DC at +60 on VCA Decay makes DECAY 31 fall 40 dB more slowly */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_ADEC] = 31;
+        p.layer[0][L_ASUS] = 0;
+        Engine plain, routed;
+        plain.prepare(48000.0);
+        plain.setProgram(p);
+        p.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
+        p.layer[0][L_MOD1 + MOD_DST] = MD_AENV_DEC;
+        p.layer[0][L_MOD1 + MOD_AMT] = 127 + 60;
+        routed.prepare(48000.0);
+        routed.setProgram(p);
+        plain.noteOn(60, 1.0f);
+        routed.noteOn(60, 1.0f);
+        run(plain, 480);
+        run(routed, 480);
+        float a = secondsTo(plain, 0.01f, false, 5.0f), b = secondsTo(routed, 0.01f, false, 5.0f);
+        CHECK(b > 2.0f * a, "DECAY 31 falls 40 dB in %.3f s, and in %.3f s with DC +60 on VCA Decay", a, b);
+    }
+    /* filter VELOCITY deepens a negative amount: -12 moves the Filter Test note 11.52 semitones down, 23.04 with
+     * VELOCITY 12 at full velocity */
+    {
+        Program flat = filterTest();
+        float base = noteHz(flat, 81);
+        flat.layer[0][L_FENV_AMT] = 127 - 12;
+        flat.layer[0][L_FSUS] = 127;
+        Program deep = flat;
+        deep.layer[0][L_FVEL] = 12;
+        float a = 12.0f * std::log2(noteHz(flat, 81) / base), b = 12.0f * std::log2(noteHz(deep, 81) / base);
+        CHECK(std::fabs(a + 11.52f) < 0.3f && std::fabs(b + 23.04f) < 0.3f,
+              "filter amount -12: %+.2f semitones, %+.2f with VELOCITY 12, not -11.52 and -23.04", a, b);
+    }
+    /* ENV 3 on OSC 1 pitch at SUSTAIN 127: amount +12 plays 6 semitones up, 12 with VELOCITY 12 at full velocity;
+     * -24 plays an octave down */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        p.layer[0][L_E3_DEST] = MD_OSC1_FREQ;
+        p.layer[0][L_E3SUS] = 127;
+        p.layer[0][L_E3_AMT] = 127 + 12;
+        Program vel = p, down = p;
+        vel.layer[0][L_E3_VEL] = 12;
+        down.layer[0][L_E3_AMT] = 127 - 24;
+        float a = 12.0f * std::log2(noteHz(p, 57) / 220.0f), b = 12.0f * std::log2(noteHz(vel, 57) / 220.0f),
+              c = 12.0f * std::log2(noteHz(down, 57) / 220.0f);
+        CHECK(std::fabs(a - 6.0f) < 0.05f && std::fabs(b - 12.0f) < 0.05f && std::fabs(c + 12.0f) < 0.05f,
+              "ENV 3 on pitch: +12 %+.2f, with VELOCITY 12 %+.2f, -24 %+.2f semitones, not +6, +12, -12", a, b, c);
+    }
+    /* REPEAT loops ENV 3 (here on the VCA level) while the key is held, its DELAY in each loop, and stops at key up */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_AENV_AMT] = 0;
+        p.layer[0][L_E3_DEST] = MD_VCA;
+        p.layer[0][L_E3_AMT] = 127 + 127;
+        p.layer[0][L_E3ATT] = 31;
+        p.layer[0][L_E3DEC] = 31;
+        p.layer[0][L_E3SUS] = 0;
+        p.layer[0][L_E3_REPEAT] = 1;
+        Engine e, d;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        p.layer[0][L_E3DEL] = 64;
+        d.prepare(48000.0);
+        d.setProgram(p);
+        e.noteOn(60, 1.0f);
+        d.noteOn(60, 1.0f);
+        std::vector<float> held = rises(e, 2.0f), delayed = rises(d, 4.0f);
+        e.noteOff(60);
+        size_t after = rises(e, 1.0f).size();
+        CHECK(held.size() >= 3 && after == 0, "REPEAT: %zu loops in 2 s held, %zu after key up", held.size(), after);
+        float longer = held.size() > 1 && delayed.size() > 1 ? delayed[1] - delayed[0] - (held[1] - held[0]) : 0.0f;
+        CHECK(std::fabs(longer - 1.0f) < 0.05f, "REPEAT with DELAY 64: each loop %.3f s longer, not 1", longer);
+    }
+    /* only ENV 3 repeats: with REPEAT on, the VCA envelope decays to SUSTAIN 0 once and stays there */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_ADEC] = 31;
+        p.layer[0][L_ASUS] = 0;
+        p.layer[0][L_E3_REPEAT] = 1;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        run(e, 24000);
+        float again = secondsTo(e, 0.5f, true, 2.0f);
+        CHECK(again < 0.0f, "REPEAT restarts the VCA envelope %.3f s after it decays", again);
+    }
+    /* KEY MODE acts only in UNISON: in poly, Low and High Retrigger play two overlapping notes the same */
+    {
+        const int modes[2] = {KM_LOW, KM_HIGH_R};
+        std::vector<float> out[2];
+        for (int m = 0; m < 2; m++) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_KEY_MODE] = (int16_t)modes[m];
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            std::vector<float> L(48000), R(48000);
+            e.noteOn(60, 1.0f);
+            e.render(L.data(), R.data(), 12000);
+            e.noteOn(64, 1.0f);
+            e.render(L.data() + 12000, R.data() + 12000, 24000);
+            e.noteOff(60);
+            e.render(L.data() + 36000, R.data() + 36000, 12000);
+            out[m] = L;
+        }
+        CHECK(out[0] == out[1], "poly: KEY MODE Low and High Retrigger play two notes differently");
+    }
+    /* in UNISON, Last Retrigger restarts the envelopes on a legato key; Last keeps them at the SUSTAIN level */
+    {
+        const int modes[2] = {KM_LAST, KM_LAST_R};
+        float level[2];
+        for (int m = 0; m < 2; m++) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_UNISON] = 1;
+            p.layer[0][L_KEY_MODE] = (int16_t)modes[m];
+            p.layer[0][L_AATT] = 63;
+            p.layer[0][L_ASUS] = 64;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(60, 1.0f);
+            run(e, 96000);
+            e.noteOn(64, 1.0f);
+            run(e, 14400);
+            level[m] = e.voiceLevel(0);
+        }
+        CHECK(std::fabs(level[0] - 64.0f / 127.0f) < 0.01f && level[1] > 0.6f,
+              "a legato key in UNISON: level %.3f under Last, %.3f under Last Retrigger", level[0], level[1]);
+    }
+    /* the gated sequencer's Normal mode strikes the envelopes each step; No Gate only at the key */
+    {
+        const int modes[2] = {GS_NORMAL, GS_NOGATE};
+        size_t strikes[2];
+        for (int m = 0; m < 2; m++) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_SEQ_ON] = 1;
+            p.layer[0][L_SEQ_TYPE] = ST_GATED;
+            p.layer[0][L_SEQ_MODE] = (int16_t)modes[m];
+            p.layer[0][L_ADEC] = 31;
+            p.layer[0][L_ASUS] = 0;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(60, 1.0f);
+            strikes[m] = rises(e, 2.0f).size();
+        }
+        CHECK(strikes[0] >= 12 && strikes[1] == 0, "gated: %zu strikes in 2 s after the key in Normal, %zu in No Gate",
+              strikes[0], strikes[1]);
+    }
     /* free LFO rates: FREQ 0 is the Rev2 manual's 0.022 Hz */
     {
         Program p;
