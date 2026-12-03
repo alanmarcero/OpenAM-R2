@@ -719,6 +719,8 @@ void Engine::seqPlay(int l, bool on)
 void Engine::seqRecord(int l, bool on)
 {
     Layer &ly = L_[l];
+    if (on && ly.playing)   /* (while PLAY runs, RECORD held with a key transposes) */
+        return;
     ly.rec = on;
     if (on) {   /* estimate: RECORD clears the sequence and starts at step 1 */
         ly.recStep = 0;

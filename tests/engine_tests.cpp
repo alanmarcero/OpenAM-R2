@@ -2954,6 +2954,22 @@ static void voiceFacts()
               "TIE at step 2 stores %d (a tie is %d) and goes to step %d; BACK goes to step %d, not 3, then 2",
               e.seqData(0).note[1][0], PN_TIE, afterTie + 1, e.seqRecStep(0) + 1);
     }
+    /* RECORD while the sequence plays (Rev2 UG 1.2.4 p.48: held with a key, it transposes): the sequence stays */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        e.seqRecord(0, true);
+        e.noteOn(48, 1.0f);
+        e.noteOff(48);
+        e.seqRecord(0, false);
+        e.seqPlay(0, true);
+        e.seqRecord(0, true);
+        e.noteOn(50, 1.0f);
+        e.noteOff(50);
+        CHECK(e.seqData(0).note[0][0] - 2 == 48 && e.seqData(0).length == 1,
+              "RECORD and key 50 while the sequence plays: step 1 holds %d and the length is %d, not 48 and 1",
+              e.seqData(0).note[0][0] - 2, e.seqData(0).length);
+    }
     /* program recall (Rev2 UG 1.2.4 p.46): a program does not start its poly sequence; PLAY does */
     {
         Engine e;
