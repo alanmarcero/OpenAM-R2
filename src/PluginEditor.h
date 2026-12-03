@@ -49,6 +49,7 @@ public:
     void touchGlobal(juce::RangedAudioParameter *);
     void entryMenu(juce::Rectangle<int> screen);    /* the current line's choices, as a menu */
     void programMenu(juce::Rectangle<int> screen);
+    void stepProgram(int d);                         /* the next or the previous program, wrapping at both ends */
     void writeDialog();
     void writtenMessage(const ReevesProcessor::Written &w, int slot);
     bool folderButton(int result);               /* Folder or Import...: true if handled */

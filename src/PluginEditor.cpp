@@ -316,10 +316,10 @@ public:
 } // namespace
 
 /* ---------------------------------------------------------------------------------- OLED --- */
-class Oled : public juce::Component, public Panel::Live
+class Oled : public Part, public Panel::Live
 {
 public:
-    explicit Oled(Panel &p) : panel(p) {}
+    explicit Oled(Panel &p) : panel(p) { place(GLASS); }
     void poll() override
     {
         juce::String s = signature();
@@ -328,91 +328,79 @@ public:
             repaint();
         }
     }
-    void paint(juce::Graphics &g) override
+    void paintMm(juce::Graphics &g) override
     {
         using namespace juce;
-        auto in = getLocalBounds().toFloat().reduced(8.0f, 6.0f);
         auto &proc = panel.proc;
         int l = panel.layer();
-        auto mono = [&](float h) { return font(Face::condensed, h); };
-        auto sans = [&](float h) { return font(Face::oled, h); };
-        /* the top line: the program, the layer, the tempo */
-        int prog = proc.getCurrentProgram();
-        String pn = proc.programNumber(prog);
-        g.setColour(col::oled);
-        g.setFont(mono(14.2f));
-        auto top = in.removeFromTop(15.0f);
-        g.drawText(pn + (l ? "  B" : "  A") + (proc.compare ? " CMP" : ""), top, Justification::centredLeft, false);
-        g.drawText(String((int)std::lround(proc.bpmNow.load())), top, Justification::centredRight, false);
-        in.removeFromTop(1.0f);
+        /* the text's area on the glass and its sizes (reference.md section 5) */
+        const float left = 234.1f, right = 259.8f, mid = 0.5f * (left + right), small = 2.62f, large = 3.4f;
         auto page = panel.page;
         if (page == Panel::P_HOME) {
-            g.setFont(sans(15.5f));
-            g.drawText(proc.programName(), in.removeFromTop(17.0f), Justification::centredLeft, true);
-            g.setColour(col::oledDim);
-            g.fillRect(in.removeFromTop(1.0f));
-            in.removeFromTop(3.0f);
+            /* the program and the layer, the tempo; the name, a rule; the parameter in hand and its value */
+            const String number = proc.programNumber(proc.getCurrentProgram()) + (l ? " B" : " A");
+            line(g, number + (proc.compare ? " CMP" : ""), Face::condensed, 3.3f, {left, 23.9f}, -1, col::oled, 19.5f);
+            line(g, String((int)std::lround(proc.bpmNow.load())), Face::bold, small, {right, 24.58f}, 1);
+            line(g, proc.programName(), Face::oled, small, {left, 28.9f}, -1);
             g.setColour(col::oled);
+            g.fillRect(snapped(g, {left, 33.0f, right - left, 0.3f}));
             String name, val;
             what(name, val);
-            g.setFont(sans(13.5f));
-            g.drawText(name, in.removeFromTop(16.0f), Justification::centred, true);
-            g.setFont(sans(val.length() > 9 ? 13.0f : 18.0f));
-            g.drawFittedText(val, in.toNearestInt(), Justification::centred, 1, 0.6f);
+            line(g, name, Face::oled, small, {mid, 36.4f}, 0);
+            line(g, val, Face::condensed, large, {mid, 42.7f}, 0);
             return;
         }
         if (page == Panel::P_STEPS) {
             auto s = proc.seqCopy(l);
             int t = panel.track;
-            g.setFont(sans(13.5f));
             int dd = proc.value(l, L_SEQ_D1 + t);
-            g.drawText("Track " + String(t + 1) + "  " + MODDST_NAME[dd], in.removeFromTop(16.0f), Justification::centredLeft, true);
-            auto bars = in.removeFromTop(in.getHeight() - 12.0f);
-            stepsArea = bars;
+            line(g, "Track " + String(t + 1) + "  " + MODDST_NAME[dd], Face::oled, small, {left, 23.9f}, -1);
+            const Rectangle<float> bars(left, 28.3f, right - left, 15.0f);
+            stepsArea = toPanel(bars) - getPosition().toFloat();
             float bw = bars.getWidth() / 16.0f;
             int playing = proc.seqStepNow[l].load();
             for (int i = 0; i < 16; i++) {
                 int v = s.gated[t][i];
-                auto b = Rectangle<float>(bars.getX() + bw * (float)i + 0.5f, bars.getY(), bw - 1.0f, bars.getHeight());
+                auto b = Rectangle<float>(bars.getX() + bw * (float)i + 0.15f, bars.getY(), bw - 0.3f, bars.getHeight());
                 if (v >= GSEQ_RESET) {
-                    g.setColour(col::oledDim);
-                    g.drawText("R", b, Justification::centred, false);
+                    line(g, "R", Face::oled, small, {b.getCentreX(), b.getBottom() - small}, 0, col::oledDim);
                     continue;
                 }
                 float hgt = b.getHeight() * (float)v / 125.0f;
                 g.setColour(i == panel.step ? col::oled : col::oled.withAlpha(0.55f));
-                g.fillRect(b.withTop(b.getBottom() - juce::jmax(1.0f, hgt)));
+                g.fillRect(b.withTop(b.getBottom() - juce::jmax(0.3f, hgt)));
                 if (playing >= 0 && (playing % 16) == i) {
                     g.setColour(col::oled);
-                    g.fillRect(b.withHeight(2.0f).withY(b.getBottom() + 1.0f));
+                    g.fillRect(b.withHeight(0.5f).withY(b.getBottom() + 0.5f));
                 }
             }
-            g.setFont(mono(13.5f));
             int v = s.gated[t][panel.step];
             String what = v == GSEQ_REST ? String("Rest") : v == GSEQ_RESET ? String("Reset") : String(v);
-            g.drawText("Step " + String(panel.step + 1) + ":  " + what, in, Justification::centredLeft, false);
+            line(g, "Step " + String(panel.step + 1) + ":  " + what, Face::oled, small, {left, 46.6f}, -1);
             return;
         }
         if (page == Panel::P_POLYREC) {
             auto s = proc.seqCopy(l);
             bool rec = proc.recording[l].load();
             int st = rec ? proc.recStepNow[l].load() : juce::jmax(0, proc.seqStepNow[l].load());
-            g.setFont(sans(14.2f));
-            g.drawText(String(rec ? "RECORD" : "POLY SEQ") + "  Step " + String(st + 1) + " / " + String(juce::jmax<int>(s.length, 1)),
-                       in.removeFromTop(17.0f), Justification::centredLeft, true);
-            g.setFont(mono(13.5f));
-            String notes;
+            const String steps = String(st + 1) + " / " + String(juce::jmax<int>(s.length, 1));
+            line(g, String(rec ? "RECORD" : "POLY SEQ") + "  Step " + steps, Face::oled, small, {left, 23.9f}, -1);
+            StringArray notes;
             static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
             int show = rec && st > 0 ? st - 1 : st;
             for (int k = 0; k < PSEQ_NOTES; k++) {
                 int n = s.note[show % PSEQ_STEPS][k];
                 if (n == PN_TIE && k == 0)
-                    notes = "tie";
-                else if (n >= 2)
-                    notes += String(N[(n - 2) % 12]) + String((n - 2) / 12 - 2) + " ";
+                    notes.add("tie");
+                if (n >= 2)
+                    notes.add(String(N[(n - 2) % 12]) + String((n - 2) / 12 - 2));
             }
-            g.drawText(rec ? "last: " : "now: ", in.removeFromTop(16.0f), Justification::centredLeft, false);
-            g.drawFittedText(notes.isEmpty() ? String("rest") : notes, in.toNearestInt(), Justification::centredTop, 2, 0.7f);
+            if (notes.isEmpty())
+                notes.add("rest");
+            line(g, rec ? "last:" : "now:", Face::oled, small, {left, 29.5f}, -1, col::oledDim);
+            /* (three notes a line) */
+            line(g, notes.joinIntoString(" ", 0, 3), Face::condensed, large, {mid, 35.0f}, 0);
+            line(g, notes.joinIntoString(" ", 3), Face::condensed, large, {mid, 41.0f}, 0);
             return;
         }
         /* a page of lines: the one in hand large, its neighbours small */
@@ -421,27 +409,28 @@ public:
             return;
         int it = juce::jlimit(0, (int)es.size() - 1, panel.item);
         static const char *const TITLE[] = {"", "MISC PARAMS", "MOD SLOT", "ARP", "SEQ", "", "GLOBAL", ""};
-        g.setFont(sans(12.8f));
-        g.setColour(col::oledDim);
-        g.drawText(String(TITLE[page]) + "  " + String(it + 1) + "/" + String((int)es.size()), in.removeFromTop(15.0f), Justification::centredLeft, false);
-        g.setColour(col::oled);
-        g.setFont(sans(14.9f));
-        g.drawText(es[(size_t)it].label, in.removeFromTop(17.0f), Justification::centredLeft, true);
+        const String title = String(TITLE[page]) + "  " + String(it + 1) + "/" + String((int)es.size());
+        line(g, title, Face::oled, small, {left, 23.9f}, -1, col::oledDim);
+        line(g, es[(size_t)it].label, Face::oled, small, {left, 28.9f}, -1);
         auto &e = es[(size_t)it];
         int v = e.get();
-        g.setFont(sans(23.0f));
-        g.drawFittedText(e.text ? e.text(v) : String(v), in.removeFromTop(30.0f).toNearestInt(), Justification::centred, 1, 0.6f);
-        if (it + 1 < (int)es.size()) {
-            g.setColour(col::oledDim);
-            g.setFont(sans(12.8f));
-            g.drawText(es[(size_t)it + 1].label, in, Justification::centredLeft, true);
-        }
+        String shown(v);
+        if (e.text)
+            shown = e.text(v);
+        line(g, shown, Face::condensed, 4.2f, {mid, 34.9f}, 0);
+        if (it + 1 < (int)es.size())
+            line(g, es[(size_t)it + 1].label, Face::oled, small, {left, 46.0f}, -1, col::oledDim);
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
         int d = w.deltaY > 0 ? 1 : w.deltaY < 0 ? -1 : 0;
-        if (d)
-            panel.valueTurn(d);
+        if (!d)
+            return;
+        if (panel.page == Panel::P_HOME) {
+            panel.stepProgram(d);   /* (the program page's wheel: the programs) */
+            return;
+        }
+        panel.valueTurn(d);
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
@@ -461,6 +450,27 @@ public:
     }
 
 private:
+    /* a line of the display's text: its ink's left, centre or right at at.x (align -1, 0, 1), its cap top at at.y;
+     * squeezed across to fit w; a faint glow round it */
+    static void line(juce::Graphics &g, const juce::String &t, Face f, float cap, juce::Point<float> at, int align,
+                     juce::Colour c = col::oled, float w = 25.7f)
+    {
+        juce::GlyphArrangement ga;
+        ga.addLineOfText(capFont(f, cap), t, 0.0f, 0.0f);
+        juce::Path p;
+        ga.createPath(p);
+        const auto b = p.getBounds();
+        const float squeeze = juce::jmin(1.0f, w / juce::jmax(b.getWidth(), 0.01f));
+        /* (the line's start and its baseline on whole pixels, as the panel's print) */
+        const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
+        const float x = at.x - b.getWidth() * squeeze * 0.5f * (float)(align + 1), y = at.y + cap;
+        const float ox = std::round((x - X0) * sc) / sc + X0, oy = std::round((y - Y0) * sc) / sc + Y0;
+        p.applyTransform(juce::AffineTransform::translation(-b.getX(), 0.0f).scaled(squeeze, 1.0f).translated(ox, oy));
+        g.setColour(c.withMultipliedAlpha(0.14f));
+        g.strokePath(p, juce::PathStrokeType(0.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour(c);
+        g.fillPath(p);
+    }
     void drawStep(juce::Point<float> p)
     {
         auto b = stepsArea;
@@ -479,7 +489,7 @@ private:
         }
         if (panel.shownParam < 0) {
             name = "OpenAM-R2";
-            val = juce::String(panel.proc.apvts.getRawParameterValue("voices")->load() > 0.5f ? "16 Voice" : "8 Voice");
+            val = panel.proc.apvts.getParameter("voices")->getCurrentValueAsText();
             return;
         }
         int l = panel.shownLayer, p = panel.shownParam;
@@ -863,6 +873,15 @@ bool Panel::folderButton(int result)
                         true);
 }
 
+void Panel::stepProgram(int d)
+{
+    const int n = proc.programCount();
+    proc.setCurrentProgram(((proc.getCurrentProgram() + d) % n + n) % n);
+    shownParam = -1;
+    shownGlobal = nullptr;
+    page = P_HOME;
+}
+
 void Panel::writeDialog()
 {
     auto *w = new juce::AlertWindow("WRITE", "Keep the sound as a program of your own:", juce::MessageBoxIconType::NoIcon, this);
@@ -1007,16 +1026,8 @@ void Panel::build()
             ->labelDrop = 5.8f;
         encoder(212.35f, 22.5f, "PARAMETER", [this](int d) { parameterTurn(d); });
         encoder(212.35f, 50.2f, "VALUE", [this](int d) { valueTurn(d); });
-        auto *o = add<Oled>(*this);
-        o->setBounds(toPanel(GLASS).getSmallestIntegerContainer());
-        oledView = o;
-        encoder(279.55f, 22.5f, "PROGRAM", [this](int d) {
-            int n = proc.programCount();
-            proc.setCurrentProgram(((proc.getCurrentProgram() + d) % n + n) % n);
-            shownParam = -1;
-            shownGlobal = nullptr;
-            page = P_HOME;
-        });
+        oledView = add<Oled>(*this);
+        encoder(279.55f, 22.5f, "PROGRAM", [this](int d) { stepProgram(d); });
         encoder(279.55f, 50.2f, "BANK", [this](int d) {
             int cur = proc.getCurrentProgram(), n = proc.programCount();
             if (d > 0 && cur < NFACTORY && n > NFACTORY)
@@ -1351,11 +1362,19 @@ void Panel::paintBackground(juce::Graphics &g)
         head.addTriangle(x - 0.75f, 103.8f, x + 0.75f, 103.8f, x, 105.9f);
         g.fillPath(head);
     }
-    /* the display's window: an opening in the face, the black glass flush in it */
+    /* the display's window: an opening in the face, the black glass flush in it, a faint reflection across the glass */
     g.setColour(col::gap);
     g.fillRect(snapped(g, {230.0f, 22.0f, 31.5f, 29.3f}));
+    const auto glass = snapped(g, GLASS);
     g.setColour(col::glass);
-    g.fillRect(snapped(g, GLASS));
+    g.fillRect(glass);
+    ColourGradient sheen(Colours::white.withAlpha(0.0f), glass.getX(), glass.getY(), Colours::white.withAlpha(0.0f),
+                         glass.getRight(), glass.getBottom(), false);
+    sheen.addColour(0.3, Colours::white.withAlpha(0.0f));
+    sheen.addColour(0.4, Colours::white.withAlpha(0.045f));
+    sheen.addColour(0.55, Colours::white.withAlpha(0.0f));
+    g.setGradientFill(sheen);
+    g.fillRect(glass);
     /* the controls' labels and scales, the buttons, the LEDs unlit with their names */
     for (auto *c : getChildren()) {
         if (auto *k = dynamic_cast<Knob *>(c)) {
