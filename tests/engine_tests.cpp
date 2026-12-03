@@ -2388,7 +2388,8 @@ static void effectFacts()
     }
 }
 
-/* layer A on a triangle with no release tail, at 60 BPM quarter notes (a step is 1 s), with these parameters */
+/* layer A on a triangle with no release tail, at 60 BPM quarter notes (a step is 1 s), with these parameters and a
+ * poly sequence of 64 rests for PLAY */
 static void stepSetUp(Engine &e, std::initializer_list<std::array<int, 2>> params)
 {
     Program p;
@@ -2397,6 +2398,7 @@ static void stepSetUp(Engine &e, std::initializer_list<std::array<int, 2>> param
     p.layer[0][L_AREL] = 0;
     p.layer[0][L_BPM] = 60;
     p.layer[0][L_DIVIDE] = DV_QUARTER;
+    p.seq[0].length = PSEQ_STEPS;
     for (const auto &pv : params)
         p.layer[0][pv[0]] = (int16_t)pv[1];
     e.prepare(48000.0);
@@ -2421,6 +2423,16 @@ static std::string stepNotes(Engine &e, int steps)
         notes += (s ? " " : "") + std::to_string(std::lround(69.0f + 12.0f * std::log2(hz / 440.0f)));
     }
     return notes;
+}
+
+/* the steps layer l's playing 64-step poly sequence takes in the second that starts 0.6 s from now (the tests' rates
+ * put no step on either edge) */
+static int polyStepsASecond(Engine &e, int l)
+{
+    run(e, 28800);
+    const int from = e.seqStep(l);
+    run(e, 48000);
+    return (e.seqStep(l) - from + PSEQ_STEPS) % PSEQ_STEPS;
 }
 
 static void voiceFacts()
@@ -2715,6 +2727,70 @@ static void voiceFacts()
         run(plain, 4800);
         const float after = run(plain, 4800).rms;
         CHECK(held > 0.01f && after < 0.0001f, "sustain: rms %.4f while down, %.5f after", held, after);
+    }
+    /* BPM (Rev2 UG 1.2.4 p.53): 30-250 */
+    {
+        Engine e;
+        e.setParam(0, L_BPM, 300);
+        const int high = e.program().layer[0][L_BPM];
+        e.setParam(0, L_BPM, 10);
+        CHECK(high == 250 && e.program().layer[0][L_BPM] == 30, "BPM 300 stores %d and BPM 10 stores %d, not 250 and 30",
+              high, e.program().layer[0][L_BPM]);
+    }
+    /* tempo per layer (Rev2 UG 1.2.4 p.48; OS log 1.1.5): with HOST SYNC off, a stack's layers keep their own BPM */
+    {
+        Program p;
+        programInit(p);
+        p.prog[G_LAYER_MODE] = LM_STACK;
+        p.layer[0][L_BPM] = 60;
+        p.seq[0].length = p.seq[1].length = PSEQ_STEPS;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.host(false, 0.0, 120.0, false);
+        e.seqPlay(0, true);
+        e.seqPlay(1, true);
+        const int a = polyStepsASecond(e, 0), b = polyStepsASecond(e, 1);
+        CHECK(a == 4 && b == 8, "16ths at 60 BPM on layer A and 120 BPM on B: %d and %d steps a second, not 4 and 8", a,
+              b);
+    }
+    /* clock divide (Rev2 UG 1.2.4 p.44, p.53): the steps a second at 120 BPM, Half to 64 Trip */
+    {
+        std::string rates;
+        for (int d = 0; d < NDIVIDE; d++) {
+            Engine e;
+            stepSetUp(e, {{L_BPM, 120}, {L_DIVIDE, d}});
+            e.seqPlay(0, true);
+            rates += (d ? " " : "") + std::to_string(polyStepsASecond(e, 0));
+        }
+        CHECK(rates == "1 2 4 4 4 6 8 8 8 12 16 24 48", "clock divides at 120 BPM: %s steps a second", rates.c_str());
+    }
+    /* the divide with external clock (Rev2 UG 1.2.4 p.53): HOST SYNC follows the host's tempo, not the layer's */
+    {
+        Engine e;
+        stepSetUp(e, {{L_DIVIDE, DV_16}});
+        e.host(true, 0.0, 120.0, true);
+        e.seqPlay(0, true);
+        const int rate = polyStepsASecond(e, 0);
+        CHECK(rate == 8, "16ths with the host playing at 120 BPM (the layer at 60): %d steps a second, not 8", rate);
+    }
+    /* defaults (the Rev2 factory bank's Basic Program layers) */
+    {
+        Program p;
+        programInit(p);
+        const int16_t *A = p.layer[0];
+        CHECK(A[L_BPM] == 120 && A[L_DIVIDE] == DV_16 && A[L_ARP_ON] == 0 && A[L_ARP_MODE] == AM_UPDOWN
+                  && A[L_ARP_RANGE] == 0 && A[L_ARP_REPEAT] == 0 && A[L_ARP_RELATCH] == 0,
+              "the basic program's clock and arp: BPM %d, divide %d, arp %d, mode %d, range %d, repeats %d, relatch %d",
+              A[L_BPM], A[L_DIVIDE], A[L_ARP_ON], A[L_ARP_MODE], A[L_ARP_RANGE], A[L_ARP_REPEAT], A[L_ARP_RELATCH]);
+        CHECK(A[L_SEQ_TYPE] == ST_POLY && A[L_SEQ_MODE] == GS_NORMAL && A[L_SEQ_D1] == MD_OFF && A[L_SEQ_D2] == MD_OFF
+                  && A[L_SEQ_D3] == MD_OFF && A[L_SEQ_D4] == MD_OFF,
+              "the basic program's sequencer: type %d, mode %d, destinations %d %d %d %d", A[L_SEQ_TYPE], A[L_SEQ_MODE],
+              A[L_SEQ_D1], A[L_SEQ_D2], A[L_SEQ_D3], A[L_SEQ_D4]);
+        CHECK(A[L_UNISON] == 0 && A[L_UNI_MODE] == 0 && A[L_UNI_DETUNE] == 0 && A[L_KEY_MODE] == KM_LOW
+                  && p.chord[0][0] == -1,
+              "the basic program's unison: %d, mode %d, detune %d, key mode %d, chord %d", A[L_UNISON], A[L_UNI_MODE],
+              A[L_UNI_DETUNE], A[L_KEY_MODE], p.chord[0][0]);
     }
 }
 
