@@ -207,6 +207,7 @@ void ReevesProcessor::setCurrentProgram(int index)
         return;
     program = index;
     compare = false;
+    editLayer = 0;                              /* a recalled program edits layer A (the guide, p.6) */
     applyProgram(index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)].program, true);
     updateHostDisplay(ChangeDetails().withProgramChanged(true));
 }
@@ -490,6 +491,7 @@ void ReevesProcessor::programChange(int pc)
     }
     for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
         f.store(-1);
+    editLayer = 0;                              /* (now: the CCs after it edit layer A) */
     pcProgram.store(index);
     pcSeq.fetch_add(1);
 }

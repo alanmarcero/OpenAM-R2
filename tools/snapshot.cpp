@@ -63,8 +63,6 @@ int main(int argc, char **argv)
         std::printf("%d programs in all\n", proc.programCount());
     }
     proc.setCurrentProgram(prog);
-    if (argc > 4)
-        proc.editLayer = std::atoi(argv[4]);
     proc.uiScale = 1.0f;
     proc.setPlayConfigDetails(0, 2, 48000.0, 512);
     proc.prepareToPlay(48000.0, 512);
@@ -287,10 +285,20 @@ int main(int argc, char **argv)
         proc.setValue(0, rv::L_BPM, 90);
         block({});
         check(proc.bpmNow.load() == 90.0f, "HOST SYNC with no host tempo plays the program's own BPM");
+        proc.editLayer = 1;
+        juce::MidiBuffer pc;
+        pc.addEvent(juce::MidiMessage::programChange(1, 4), 0);
+        block(pc);
+        const bool midiReset = proc.editLayer.load() == 0;
+        pump();
+        proc.editLayer = 1;
         proc.setCurrentProgram(prog);
+        check(midiReset && proc.editLayer.load() == 0, "a program change, from MIDI or the host, edits layer A");
     }
     std::printf("host checks: %d failed\n", fails);
 
+    if (argc > 4)
+        proc.editLayer = std::atoi(argv[4]);
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     ed->setSize(ReevesPanel::W, ReevesPanel::H);
     if (argc > 5)
