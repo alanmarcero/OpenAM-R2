@@ -386,7 +386,8 @@ private:
             break;
         }
         case FX_HPF: {   /* estimate: 2 poles, 12 dB an octave */
-            float fc = 20.0f * std::exp2(sP1 / 255.0f * 9.3f);   /* estimate: 20 Hz to 12.6 kHz */
+            /* estimate: 50 to 120 Hz at P1 6 to 18 (creativespiral), 30 Hz at 0, 9.7 kHz at 255 */
+            float fc = 30.0f + sP1 * (2.5f + sP1 * 0.139f);
             float q = 0.5f + sP2 / 127.0f * 9.0f;                /* estimate: Q 0.5 to 9.5 */
             float g = tanW(clampf(PI * fc * isr, 0.0f, 1.2f)), k = 1.0f / q;
             float a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1;

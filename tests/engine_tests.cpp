@@ -1987,11 +1987,23 @@ static void effectFacts()
             worst = std::max({worst, std::fabs(unison[i] - want1[i]), std::fabs(octave[i] - want2[i])});
         CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off the lowest key's pitch (by up to %.6f)", worst);
     }
-    /* HP FILTER at P1 128 and P2 0: 5 kHz passes within 1 dB, 50 Hz falls over 20 dB */
+    /* HP FILTER at P1 64 and P2 0: 5 kHz passes within 1 dB, 50 Hz falls over 20 dB */
     {
-        const std::vector<float> db = gainsDb(FX_HPF, 128.0f, 0.0f, {5000.0f, 50.0f});
+        const std::vector<float> db = gainsDb(FX_HPF, 64.0f, 0.0f, {5000.0f, 50.0f});
         CHECK(std::fabs(db[0]) < 1.0f && db[1] < -20.0f, "fx: HP Filter at 5 kHz %.1f dB, at 50 Hz %.1f dB", db[0],
               db[1]);
+    }
+    /* HP FILTER at P2 64 (medium resonance) peaks within 10 % of 50 Hz at P1 6 and of 120 Hz at P1 18 */
+    {
+        std::vector<float> hz;
+        for (int k = 0; k < 200; k++)
+            hz.push_back(30.0f * std::pow(1.01f, (float)k));   /* (30 to 218 Hz in 1 % steps) */
+        const float at[2][2] = {{6.0f, 50.0f}, {18.0f, 120.0f}};   /* (P1, Hz) */
+        for (const auto &a : at) {
+            const std::vector<float> db = gainsDb(FX_HPF, a[0], 64.0f, hz);
+            const float peak = hz[(size_t)(std::max_element(db.begin(), db.end()) - db.begin())];
+            CHECK(std::fabs(peak / a[1] - 1.0f) < 0.1f, "fx: HP Filter at P1 %.0f peaks at %.0f Hz", a[0], peak);
+        }
     }
     /* REVERB's COLOUR tilts: at P2 0 the octave round 8 kHz falls over 10 dB below P2 42's, at P2 127 the octave round
      * 100 Hz falls over 20 dB, and at 42 the 8 kHz octave is within 8 dB of the 1 kHz octave */
