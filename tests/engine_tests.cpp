@@ -117,6 +117,17 @@ static std::vector<float> noteSamples(const Program &p, int note)
     return L;
 }
 
+/* the rms of the same second */
+static float noteRms(const Program &p, int note)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.noteOn(note, 1.0f);
+    run(e, 4800);
+    return run(e, 48000).rms;
+}
+
 /* the amplitude of the sine at hz in one second at 48 kHz (Goertzel; exact at whole hertz) */
 static float amplitudeAt(const std::vector<float> &x, double hz)
 {
@@ -396,17 +407,74 @@ static void oscillatorFacts()
         p.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
         p.layer[0][L_MOD1 + MOD_AMT] = 127 - 60;
         p.layer[0][L_MOD1 + MOD_DST] = MD_OSC1_SHAPE;
-        auto level = [&p](bool p08) {
-            p.fromP08 = p08;
+        const float rev2 = noteRms(p, 48);
+        p.fromP08 = true;
+        const float p08 = noteRms(p, 48);
+        CHECK(rev2 > 0.002f && p08 < 0.0002f, "pulse 50, DC -60 to its shape: rms %.4f, '08 mode %.5f", rev2, p08);
+    }
+    /* OSC MIX: 0 plays only Osc 1, 127 only Osc 2 (Rev2 UG p.22) */
+    {
+        Program only1;
+        programInit(only1);
+        Program only2 = only1;
+        only2.layer[0][L_O1_SHAPE] = SH_OFF;
+        only2.layer[0][L_O2_SHAPE] = SH_SAW;
+        auto rmsAt = [](Program p, int mix) {
+            p.layer[0][L_OSC_MIX] = (int16_t)mix;
+            return noteRms(p, 57);
+        };
+        const float one0 = rmsAt(only1, 0), one127 = rmsAt(only1, 127), two0 = rmsAt(only2, 0),
+                    two127 = rmsAt(only2, 127);
+        CHECK(one0 > 0.01f && one127 < 1e-4f && two0 < 1e-4f && two127 > 0.01f,
+              "OSC MIX 0, 127: Osc 1 alone at rms %.5f, %.5f; Osc 2 alone at %.5f, %.5f", one0, one127, two0, two127);
+    }
+    /* OSC MIX 64: a 50-50 mix (Rev2 UG p.22, P08 manual p.14): two saws a fifth apart, their fundamentals level */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O2_SHAPE] = SH_SAW;
+        p.layer[0][L_O2_FREQ] = 31;
+        p.layer[0][L_OSC_MIX] = 64;
+        const auto x = noteSamples(p, 57);
+        const float db = 20.0f * std::log10(amplitudeAt(x, 220.0 * std::exp2(7.0 / 12.0)) / amplitudeAt(x, 220.0));
+        CHECK(std::fabs(db) < 0.5f, "OSC MIX 64: Osc 2's fundamental %+.2f dB from Osc 1's", db);
+    }
+    /* NOISE is white: the same power a hertz at 0.5-1 kHz and 2-4 kHz through the open filter (Rev2 UG p.22, P08
+     * manual p.14) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_OFF;
+        p.layer[0][L_NOISE] = 64;
+        const auto x = noteSamples(p, 57);
+        auto powerPerHz = [&x](int lo, int hi) {
+            double sum = 0.0;
+            for (int hz = lo; hz <= hi; hz++)
+                sum += std::pow(amplitudeAt(x, hz), 2.0);
+            return sum / (double)(hi - lo + 1);
+        };
+        const float db = 10.0f * (float)std::log10(powerPerHz(2000, 4000) / powerPerHz(500, 1000));
+        CHECK(std::fabs(db) < 1.0f, "NOISE: 2-4 kHz %+.2f dB a hertz from 0.5-1 kHz", db);
+    }
+    /* NOISE in each voice (Rev2 UG p.20): two notes carry twice one note's power, not four times (one shared source) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_OFF;
+        p.layer[0][L_NOISE] = 64;
+        auto power = [&p](bool two) {
             Engine e;
             e.prepare(48000.0);
             e.setProgram(p);
             e.noteOn(48, 1.0f);
+            if (two)
+                e.noteOn(60, 1.0f);
             run(e, 4800);
-            return run(e, 9600).rms;
+            const float rms = run(e, 48000).rms;
+            return rms * rms;
         };
-        const float rev2 = level(false), p08 = level(true);
-        CHECK(rev2 > 0.002f && p08 < 0.0002f, "pulse 50, DC -60 to its shape: rms %.4f, '08 mode %.5f", rev2, p08);
+        const float ratio = power(true) / power(false);
+        CHECK(std::fabs(ratio - 2.0f) < 0.2f, "NOISE: two notes carry %.2f times one note's power, not 2", ratio);
     }
 }
 
