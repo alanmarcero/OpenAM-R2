@@ -55,14 +55,14 @@ Look::Look()
     setColour(ResizableWindow::backgroundColourId, col::gap);
     setColour(PopupMenu::backgroundColourId, col::menu);
     setColour(PopupMenu::textColourId, col::ink);
-    setColour(PopupMenu::highlightedBackgroundColourId, Colour(0xffb3241a));
+    setColour(PopupMenu::highlightedBackgroundColourId, col::menuHighlight);
     setColour(PopupMenu::highlightedTextColourId, Colours::white);
     setColour(PopupMenu::headerTextColourId, col::oledDim);
     setColour(AlertWindow::backgroundColourId, col::menu);
     setColour(AlertWindow::textColourId, col::ink);
-    setColour(TextEditor::backgroundColourId, Colour(0xff0b0b0c));
+    setColour(TextEditor::backgroundColourId, col::field);
     setColour(TextEditor::textColourId, col::ink);
-    setColour(TextButton::buttonColourId, Colour(0xff2a2b2e));
+    setColour(TextButton::buttonColourId, col::dialogButton);
 }
 
 juce::Typeface::Ptr Look::getTypefaceForFont(const juce::Font &f) { return get().t[f.isBold() ? 0 : 2]; }
@@ -297,7 +297,7 @@ void drawButtonState(juce::Graphics &g, juce::Point<float> c, bool wide, bool li
         for (int j = 0; j < ny; j++)
             for (int i = 0; i < nx; i++) {
                 const auto p = juce::Point<float>(x0 + pitch * (float)i, y0 + pitch * (float)j);
-                g.setColour(Colour(0xff7a0010).withAlpha(0.22f));
+                g.setColour(col::litDimple.withAlpha(0.22f));
                 g.fillEllipse(juce::Rectangle<float>(d, d).withCentre(p.translated(-0.06f, -0.06f)));
                 g.setColour(juce::Colours::white.withAlpha(0.06f));
                 g.fillEllipse(juce::Rectangle<float>(d * 0.7f, d * 0.7f).withCentre(p.translated(0.12f, 0.12f)));
@@ -371,11 +371,11 @@ void drawFace(juce::Graphics &g)
             const bool dark = rnd.nextFloat() < 0.65f;
             const float alpha = rnd.nextFloat();
             const float a = dark ? 0.12f + 0.25f * alpha : 0.06f + 0.12f * alpha;
-            g.setColour(Colour(dark ? 0xff3a1e10 : 0xffc08a64).withAlpha(a));
+            g.setColour((dark ? col::grainDark : col::grainLight).withAlpha(a));
             g.strokePath(p, PathStrokeType(0.08f + rnd.nextFloat() * 0.35f));
         }
         for (int i = 0; i < 420; i++) {
-            g.setColour(Colour(0xff26120a).withAlpha(0.2f + 0.3f * rnd.nextFloat()));
+            g.setColour(col::pore.withAlpha(0.2f + 0.3f * rnd.nextFloat()));
             const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getY() + rnd.nextFloat() * r.getHeight();
             g.fillRect(x, y, 0.07f, 0.3f + rnd.nextFloat() * 1.2f);
         }

@@ -129,7 +129,8 @@ private:
 class Shade : public juce::Component
 {
 public:
-    Shade(Driver &d, juce::Colour c) : driver(d), accent(c)
+    Shade(Driver &d, juce::Colour c, juce::Colour top, juce::Colour bottom)
+        : driver(d), accent(c), closeTop(top), closeBottom(bottom)
     {
         setInterceptsMouseClicks(true, false);
         setWantsKeyboardFocus(true);
@@ -159,7 +160,8 @@ public:
         auto c = closeBox();   /* the X: a round dark button, the cross in the panel's own colour */
         g.setColour(Colours::black.withAlpha(0.55f));
         g.fillEllipse(c.translated(0.0f, 2.0f));
-        g.setGradientFill(ColourGradient(Colour(0xff3a3c41), c.getX(), c.getY(), Colour(0xff151618), c.getRight(), c.getBottom(), false));
+        g.setGradientFill(
+            ColourGradient(closeTop, c.getX(), c.getY(), closeBottom, c.getRight(), c.getBottom(), false));
         g.fillEllipse(c);
         g.setColour(Colours::white.withAlpha(0.18f));
         g.drawEllipse(c.reduced(0.7f), 1.2f);
@@ -176,16 +178,18 @@ public:
     bool keyPressed(const juce::KeyPress &k) override;
 
 private:
-    juce::Colour accent;
+    juce::Colour accent, closeTop, closeBottom;
 };
 
 class Driver : private juce::Timer
 {
 public:
-    /* W, H: the panel's own size; accent: the X's colour; tabColour: the magnifiers'; sharp: the panel's (or null) */
+    /* W, H: the panel's own size; accent: the X's colour; tabColour: the magnifiers'; closeTop, closeBottom: the X
+     * button's gradient; sharp: the panel's (or null) */
     Driver(juce::Component &editorComp, juce::Component &panelComp, float panelW, float panelH, juce::Colour accent,
-           juce::Colour tabColour, Sharp *sharpPart = nullptr)
-        : editor(editorComp), panel(panelComp), W(panelW), H(panelH), tabCol(tabColour), sharp(sharpPart), shade(*this, accent)
+           juce::Colour tabColour, juce::Colour closeTop, juce::Colour closeBottom, Sharp *sharpPart = nullptr)
+        : editor(editorComp), panel(panelComp), W(panelW), H(panelH), tabCol(tabColour), sharp(sharpPart),
+          shade(*this, accent, closeTop, closeBottom)
     {
         editor.addChildComponent(shade);
         if (sharp != nullptr)

@@ -57,9 +57,20 @@ const float H = 16.0f, TILT = 1.0f / 16.0f, R_TOP = 4.35f, R_RIM = 5.05f, R_SKIR
 const V3 LIGHT = nrm({-0.5f, -0.5f, 0.707f}), EYE = nrm({0.0f, TILT, 1.0f});
 const V3 HALF = nrm({LIGHT.x + EYE.x, LIGHT.y + EYE.y, LIGHT.z + EYE.z});
 const float LX = -0.70711f, LY = -0.70711f;   /* (the light's way across the face) */
+/* an sRGB colour in linear light */
+V3 linear(juce::Colour c)
+{
+    const auto channel = [](juce::uint8 v) {
+        const float s = (float)v / 255.0f;
+        if (s <= 0.04045f)
+            return s / 12.92f;
+        return std::pow((s + 0.055f) / 1.055f, 2.4f);
+    };
+    return {channel(c.getRed()), channel(c.getGreen()), channel(c.getBlue())};
+}
 /* the palette (reference.md section 2), linear: the body, the top, the chrome's dark and its shine */
-const V3 BODY{0.0070f, 0.0070f, 0.0070f}, TOP{0.0116f, 0.0130f, 0.0144f}, CHROME{0.102f, 0.112f, 0.117f},
-    SHINE{0.807f, 0.855f, 0.872f};
+const V3 BODY = linear(rvui::col::knob), TOP = linear(rvui::col::knobTop), CHROME = linear(rvui::col::chrome),
+    SHINE = linear(rvui::col::chromeShine);
 
 struct Sample { V3 c; bool solid; };
 /* what the eye sees at (x, y) (mm from the knob's foot, on the face's plane) */
