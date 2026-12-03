@@ -99,7 +99,7 @@ inline float velAmt(float amt, int velocity, float vel)
 {
     return clampf(amt + (amt < 0.0f ? -1.0f : 1.0f) * (float)velocity * vel, -127.0f, 127.0f);
 }
-/* the 4-pole's resonance (0..1) as the feedback of f4, from the Rev2's measured Q: 0.6 at 20 %, 1.4 at 40 %,
+/* estimate: the 4-pole's resonance (0..1) as f4's feedback, from REEVES's Q with no source: 0.6 at 20 %, 1.4 at 40 %,
  * 2.75 at 50 %, on a log scale towards 25 near the top, singing on its own only at the very top. (Q is a 2-pole
  * section's after a neutral one: the gain at the cutoff 0.707 Q; the four stages give 0.25 (1 + 4k) / (1 - k)
  * there; f4 sings from about k 1.04.) */
@@ -120,7 +120,7 @@ inline float reso4(float r)
     float k9 = kOf(0.9f);
     return k9 + (1.2f - k9) * (r - 0.9f) * 10.0f;
 }
-/* the 2-pole's: hardly any on the Rev2 (Q 0.707 to 1.0), as the state variable's damping */
+/* estimate: the 2-pole's, mild on the Rev2: Q 0.707 to 1.0, as the state variable's damping */
 inline float reso2(float r) { return 1.0f / (0.7071f + 0.2929f * clampf(r, 0.0f, 1.0f)); }
 /* DELAY: 1 s at 64, 6 s at 127 (estimate) */
 inline float delaySec(float v) { return 0.24f * (std::pow(1.026f, v) - 1.0f); }
@@ -1243,13 +1243,14 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     {
         float ka = v.smOk ? 1.0f - std::exp(-(float)CH / (0.02f * sr)) : 1.0f;
         /* filter note = CUTOFF - 24 + key x KEY AMOUNT / 64 (Filter Test), less 0.43 since this ladder sings sharp;
-         * 164 steps span ten octaves from 20 Hz */
+         * 164 units span ten octaves from 20 Hz */
         v.kCut += (((float)P[L_CUTOFF] - 24.43f - 15.487f) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
     float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 120.0f);   /* a semitone a unit */
+    /* estimate: KEY AMOUNT scales oscillator 1's gliding note from MIDI note 0 */
     float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f;
-    float envOct = famt * (0.96f / 12.0f);   /* (measured: 0.96 semitone a step, 127 opens it 121.9) */
+    float envOct = famt * (0.96f / 12.0f);   /* estimate: 0.96 semitone a step (REEVES: measured, no source) */
     float reso = clampf(v.kRes + d[MD_RESO], 0.0f, 127.0f) / 127.0f;
     bool pole4 = P[L_POLE4] != 0;
     /* the amplifier */
@@ -1278,6 +1279,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     tgt[SM_CUT] = oct0;
     tgt[SM_ENV] = envOct;
     tgt[SM_RES] = pole4 ? reso4(reso) : reso2(reso);   /* (the 4-pole's feedback, or the 2-pole's damping) */
+    /* estimate: at 127, oscillator 1 at full moves the cutoff 4 octaves */
     tgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + d[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f * 4.0f;   /* octaves */
     tgt[SM_AMT] =
         clampf((float)P[L_AENV_AMT] + d[MD_AENV_AMT] + d[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
@@ -1321,6 +1323,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.f[3] += g * ota(v.f[2] - v.f[3]);
         return v.f[3];
     };
+    /* estimate: no source shows the 2-pole's circuit */
     auto f2 = [&v](float x, float g, float kd) {
         float a1 = 1.0f / (1.0f + g * (g + kd)), a2 = g * a1;
         float v3 = sat(x) - v.f[1], v1 = a1 * v.f[0] + a2 * v3, v2 = v.f[1] + g * v1;
@@ -1371,7 +1374,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         }
         float sub = v.subR.out(v.flip);
         float x = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
-        x += (cur[SM_GN] + 2e-5f) * rndF(v.seed);   /* (and the circuit's own hiss: what starts a filter singing) */
+        x += (cur[SM_GN] + 2e-5f) * rndF(v.seed);   /* estimate: the circuit's hiss, which starts a filter singing */
         /* the low-pass, oversampled */
         float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v + cur[SM_AM] * o1;
         float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, 10.5f)), wmax);
@@ -1401,7 +1404,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 y = v.os1.down(fa, fb);
             } else
                 y = f4(x, g, k);
-            y *= 1.0f + 0.45f * k;               /* (the bass the resonance takes, partly given back) */
+            y *= 1.0f + 0.45f * k;               /* estimate: the bass the resonance takes, partly given back */
         } else {
             float g = tanW(minf(PI * hz / fos, 1.2f)), kd = res;
             if (os == 4) {
@@ -1425,7 +1428,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 y = v.os1.down(fa, fb);
             } else
                 y = f2(x, g, kd);
-            y *= 1.0f / (1.0f + 0.6f * res);
+            y *= 1.0f / (1.0f + 0.6f * res);   /* estimate: the 2-pole's level, falling as damping rises */
         }
         float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);
         if (cur[SM_BASE] > 0.0f && v.fade < 1.0f)

@@ -37,7 +37,7 @@ inline float fexp2(float x)
 /* a transconductor's curve: L tanh(x / L), L the level it saturates at (Pade, flat at +-3) */
 inline float ota(float x)
 {
-    const float L = 1.25f;
+    const float L = 1.25f;   /* estimate: no published level */
     float t = x * (1.0f / L);
     if (t > 3.0f)
         return L;
@@ -65,7 +65,7 @@ inline float rndF(uint32_t &s) { return (float)(int32_t)rndU(s) * (1.0f / 214748
 /* the filter's input stage: a soft clip without a division (flat at +-1.5, where it reaches 1) */
 inline float sat(float x)
 {
-    x = clampf(x, -1.5f, 1.5f);
+    x = clampf(x, -1.5f, 1.5f);   /* estimate: no published input level */
     return x - 0.148148f * x * x * x;
 }
 /* a gentle tanh (Padé, flat at +-3) */
