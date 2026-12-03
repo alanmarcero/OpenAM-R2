@@ -202,6 +202,8 @@ private:
             kt = 1.0f - std::pow(1.0f - kt, 44100.0f * isr);
             dlTime[0] += (t - dlTime[0]) * kt;
             float fb = minf(sP2 / 127.0f * 1.02f, 0.98f);          /* estimate: the feedback curve */
+            if (type == FX_BBD)                                    /* estimate: P2 127 loops forever (SOS, guyaguy) */
+                fb = sP2 / 127.0f / 0.945f;                        /* the loop gain: P2 / 127 */
             float d = dlTime[0] * sr;
             if (type == FX_BBD) {                                  /* estimate: a wobble, as a BBD's clock drifts */
                 bbdWob += 2.0f * PI * 0.6f * isr;

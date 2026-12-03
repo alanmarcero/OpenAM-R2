@@ -1987,6 +1987,23 @@ static void effectFacts()
             worst = std::max({worst, std::fabs(unison[i] - want1[i]), std::fabs(octave[i] - want2[i])});
         CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off the lowest key's pitch (by up to %.6f)", worst);
     }
+    /* BBD DELAY at P2 127 loops without end: a 50 ms burst of 100 Hz keeps its level from the 1st repeat to the 10th
+     * (within 1 dB), 187.6 ms apart at P1 0 */
+    {
+        std::vector<float> in(96000 + 48000 * 3, 0.0f);
+        for (size_t i = 0; i < 2400; i++)
+            in[96000 + i] = 0.1f * std::sin(2.0f * PI * 100.0f * (float)i / 48000.0f);
+        const std::vector<float> y = throughFx(in, FX_BBD, 127.0f, 0.0f, 127.0f);
+        auto levelDb = [&y](int repeat) {   /* (10 ms either side of the burst) */
+            const size_t from = 96000 + (size_t)((float)repeat * 187.6f * 48.0f) - 480;
+            double e = 0.0;
+            for (size_t i = from; i < from + 3360; i++)
+                e += (double)y[i] * y[i];
+            return 10.0f * (float)std::log10(e);
+        };
+        const float drop = levelDb(1) - levelDb(10);
+        CHECK(std::fabs(drop) < 1.0f, "fx: BBD Delay at P2 127 falls %.2f dB from the 1st repeat to the 10th", drop);
+    }
     /* RING MOD at P1 0 is a tremolo, fixed and tracking middle C: a steady input crosses zero 14 to 18 times in 2 s
      * (a carrier near 4 Hz) */
     for (float p2 : {0.0f, 127.0f}) {
