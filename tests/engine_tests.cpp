@@ -2524,6 +2524,23 @@ static void voiceFacts()
         CHECK(walk == "55 60 64 48" && std::fabs(soft / loud - 0.5f) < 0.05f,
               "a key latched twice: the walk %s, 55 at %.2f x 48's level, not 0.5", walk.c_str(), soft / loud);
     }
+    /* byte 137 (Rev2 UG 1.2.4 p.50; the factory's gated layers hold 0 there): a gated sequence runs while a key is
+     * held */
+    {
+        std::vector<uint8_t> raw(2046, 0);
+        raw[130] = 120;
+        raw[131] = DV_16;
+        Program p;
+        rev2ToProgram(raw.data(), p);
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.host(false, 0.0, 120.0, false);
+        e.noteOn(48, 1.0f);
+        run(e, 26000);
+        CHECK(e.seqStep(0) == 4, "byte 139 = 0 and byte 137 = 0: the gated sequence is at step %d after 0.54 s, not 5",
+              e.seqStep(0) + 1);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
@@ -3258,11 +3275,6 @@ int main(int argc, char **argv)
             Stats a = run(e, 48000);
             CHECK(!a.nan && a.peak < 4.0f && a.rms > 0.001f, "rev2 syx: plays (peak %.2f rms %.4f)", a.peak, a.rms);
         }
-        /* a gated sequence keeps its START/STOP */
-        raw[139] = 0;
-        Program g;
-        rev2ToProgram(raw.data(), g);
-        CHECK(g.layer[0][L_SEQ_TYPE] == ST_GATED && g.layer[0][L_SEQ_ON] == 1, "rev2 syx: gated seq on");
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

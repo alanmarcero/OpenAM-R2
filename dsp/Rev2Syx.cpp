@@ -103,7 +103,7 @@ void layerFrom(const uint8_t *b, int16_t *L, SeqData &s)
     set(L_ARP_REPEAT, b[134]);
     set(L_ARP_RELATCH, b[135]);
     set(L_ARP_ON, b[136]);
-    set(L_SEQ_ON, b[139] == ST_GATED ? b[137] : 0);   /* (a poly sequence waits for PLAY) */
+    set(L_SEQ_ON, b[139] == ST_GATED);   /* (a gated sequence runs while a key is held; a poly one waits for PLAY) */
     set(L_SEQ_MODE, b[138]);
     set(L_SEQ_TYPE, b[139]);
     set(L_UNI_DETUNE, b[208]);
