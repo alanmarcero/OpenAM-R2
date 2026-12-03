@@ -124,7 +124,8 @@ inline float reso4(float r)
 inline float reso2(float r) { return 1.0f / (0.7071f + 0.2929f * clampf(r, 0.0f, 1.0f)); }
 /* DELAY: 1 s at 64, 6 s at 127 (estimate) */
 inline float delaySec(float v) { return 0.24f * (std::pow(1.026f, v) - 1.0f); }
-inline float glideSec(float v) { return 0.0005f * std::exp2(v * (14.3f / 127.0f)); }                    /* .. 10 s */
+/* estimate: the glide time, 0.5 ms at 0 to 10 s at 127 */
+inline float glideSec(float v) { return 0.0005f * std::exp2(v * (14.3f / 127.0f)); }
 } // namespace
 
 /* ------------------------------------------------------------------- setup --- */
@@ -439,10 +440,11 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
     v.age = ++ageN;
     v.fade = 1.0f;
     v.pend = false;
-    /* glide: from the layer's last note (the Rev2's), or none */
+    /* estimate: a glide starts at the layer's last note, whichever voice played it, at its target pitch */
     float from = ly.lastPitch;
+    /* estimate: legato means another key of the layer is held */
     bool legato = ly.anyHeld;
-    /* ('08 mode: the A modes need legato only in UNISON) */
+    /* estimate: outside UNISON the '08's A modes glide on every note (P08 manual p.19 names UNISON only) */
     bool glideOn = P[L_GLIDE] && (P[L_GLIDE_MODE] == GM_RATE || P[L_GLIDE_MODE] == GM_TIME || legato ||
                                   (prog.fromP08 && !P[L_UNISON]));
     v.t1 = v.t2 = (float)note;
@@ -454,6 +456,7 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
             v.p1 = P[L_O1_GLIDE] > 0 ? from : (float)note;
             v.p2 = P[L_O2_GLIDE] > 0 ? from : (float)note;
         }
+        /* estimate: Fixed Rate moves an octave in the glide time */
         v.gr1 = P[L_O1_GLIDE] > 0 ? (timeMode ? maxf(dist, 0.01f) / T1 : 12.0f / T1) : 0.0f;
         v.gr2 = P[L_O2_GLIDE] > 0 ? (timeMode ? maxf(dist, 0.01f) / T2 : 12.0f / T2) : 0.0f;
     } else {
@@ -463,11 +466,12 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
     ly.lastPitch = (float)note;
     ly.lastNote = note;
     if (fresh) {
-        /* free-running oscillators: a silent voice starts at a random phase */
+        /* estimate: a silent voice starts its free-running oscillators at a random phase */
         v.o1.ph = 0.5f * (rndF(v.seed) + 1.0f);
         v.o2.ph = 0.5f * (rndF(v.seed) + 1.0f);
     }
     if (retrig || fresh) {
+        /* estimate: NOTE RESET restarts a wave at phase 0, and Osc 1's restarts the sub in its upper half */
         if (P[L_O1_RESET])
             v.o1.ph = 0.0f;
         if (P[L_O2_RESET])
@@ -562,6 +566,7 @@ void Engine::unisonUpdate(int l, bool newKey)
                 const float d = tgt - v.p1;
                 if (P[L_GLIDE] && (P[L_O1_GLIDE] || P[L_O2_GLIDE])) {
                     bool tm = P[L_GLIDE_MODE] >= GM_TIME;
+                    /* estimate: Fixed Rate moves an octave in the glide time */
                     v.gr1 = P[L_O1_GLIDE] ? (tm ? std::fabs(d) / glideSec(P[L_O1_GLIDE]) : 12.0f / glideSec(P[L_O1_GLIDE])) : 0.0f;
                     v.gr2 = P[L_O2_GLIDE] ? (tm ? std::fabs(d) / glideSec(P[L_O2_GLIDE]) : 12.0f / glideSec(P[L_O2_GLIDE])) : 0.0f;
                 } else {
@@ -1179,6 +1184,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     const float *d = v.dst;
 
     /* OSC SLOP: each oscillator's slow wander */
+    /* estimate: modulation adds a step a unit; both oscillators take new targets, within 14 cents x slop / 127
+     * either way, every 0.2 to 0.6 s, and follow them through a 0.25 s lag */
     float slop = clampf((float)P[L_SLOP] + d[MD_SLOP], 0.0f, 127.0f) / 127.0f;
     if (slop > 0.0f) {
         if (--v.drn <= 0) {
@@ -1204,13 +1211,14 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     } else
         v.p2 = v.t2;
     float bendS = ctl[0] * (float)P[L_PB_RANGE];
-    /* FREQ 24 plays the key's pitch; with KEY off the key counts as note 24, so FREQ 60 plays 261.6 Hz */
+    /* estimate: FREQ 24 plays the key's pitch; with KEY off the key counts as note 24, so FREQ 60 plays 261.6 Hz */
     float k1 = P[L_O1_KEY] ? v.p1 : 24.0f, k2 = P[L_O2_KEY] ? v.p2 : 24.0f;
     float n1 = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (v.dr1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
     float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
+    /* estimate: no lowest pitch; the highest is 0.45 of the sample rate */
     float inc1 = minf(hzOf(n1) * isr, 0.45f), inc2 = minf(hzOf(n2) * isr, 0.45f);
     Wave w1, w2;
-    float m1 = (float)P[L_O1_SHMOD] + d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE];   /* (a step a unit: estimate) */
+    float m1 = (float)P[L_O1_SHMOD] + d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE];   /* estimate: a step a unit */
     float m2 = (float)P[L_O2_SHMOD] + d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE];
     /* '08 mode: SHAPE MOD reaches only the pulse; widths 0 and 99 are silent */
     auto shapeOf = [this](int sh, float &m) {
@@ -1218,6 +1226,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             return sh;
         if (sh != SH_PULSE)
             m = 0.0f;
+        /* estimate: a modulated width is off below 0.5 and from 98.5 */
         return sh == SH_PULSE && (m < 0.5f || m >= 98.5f) ? (int)SH_OFF : sh;
     };
     int s1 = shapeOf(P[L_O1_SHAPE], m1), s2 = shapeOf(P[L_O2_SHAPE], m2);
@@ -1255,13 +1264,16 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
      * no click, at any speed of turning (SM_*) */
     float tgt[NSM];
     float mix = clampf((float)P[L_OSC_MIX] + d[MD_OSC_MIX], 0.0f, 127.0f) / 127.0f;
+    /* estimate: OSC MIX keeps each oscillator at full level to the middle, then fades it in a straight line */
     tgt[SM_G1] = 0.5f * minf(1.0f, 2.0f * (1.0f - mix));
     tgt[SM_G2] = 0.5f * minf(1.0f, 2.0f * mix);
-    /* (measured: at 100 the Rev2's sub is 5.5 dB under the saw, fundamental to fundamental) */
+    /* estimate: linear in the value, through the measured point (at 100 the Rev2's sub is 5.5 dB under the saw,
+     * fundamental to fundamental) */
     tgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
+    /* estimate: uniform white noise, linear in the value, 0.6 at 127 (at 44.1 kHz; the same a hertz at any rate) */
     tgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + d[MD_NOISE], 0.0f, 127.0f) / 127.0f * std::sqrt(sr / 44100.0f);
     if (prog.fromP08)
-        tgt[SM_GN] *= 2.0f;                      /* ('08 noise is twice as loud: one report) */
+        tgt[SM_GN] *= 2.0f;                      /* estimate: '08 noise is twice as loud (one report) */
     tgt[SM_CUT] = oct0;
     tgt[SM_ENV] = envOct;
     tgt[SM_RES] = pole4 ? reso4(reso) : reso2(reso);   /* (the 4-pole's feedback, or the 2-pole's damping) */
@@ -1351,6 +1363,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         float o2 = v.o2.tick(tab, w2, cur[SM_INC2], -1.0f, wr2, wd2);
         float o1 = v.o1.tick(tab, w1, cur[SM_INC1], sync && wr2 ? wd2 : -1.0f, wr1, wd1);
         /* the sub: a square an octave under oscillator 1, its edges band-limited as the oscillators' */
+        /* estimate: it flips at each Osc 1 cycle (sync resets too), so it follows Osc 1 and sounds with Osc 1 Off */
         if (wr1) {
             v.flip = -v.flip;
             v.subR.add(tab, 2.0f * v.flip, minf(wd1, 0.999f), 0);
