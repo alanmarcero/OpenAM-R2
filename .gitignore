@@ -1,4 +1,6 @@
 build/
+build-tests/
+.release-repo/
 .DS_Store
 *.user
 .vs/

@@ -8,6 +8,12 @@ Unofficial: not made, endorsed or supported by Sequential. Built on
 
 ![OpenAM-R2 editor](docs/screenshots/preview.png)
 
+[Download the latest release](https://github.com/alanmarcero/OpenAM-R2-releases/releases/latest) · [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest)
+
+## Beta
+
+All of these plugins are in beta. The macOS and Linux builds may not always be up to date, so the Windows build is the main release target for now. A plugin can change dramatically from one release to the next, but the goal is for each one to keep getting better.
+
 [The lit FRONT page, the EDIT page's three views, and how to make the pictures.](docs/SCREENSHOTS.md)
 
 ## Features
