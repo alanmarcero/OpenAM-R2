@@ -157,7 +157,7 @@ private:
         int pStep = -1, recStep = 0, recHeld = 0;
         int shift = 0;                           /* semitones: the transpose (p.48) */
         bool recFresh = true;
-        uint8_t sounding[PSEQ_NOTES] = {};       /* notes the sequencer started (note + 2, 0 none) */
+        uint8_t sounding[PSEQ_NOTES] = {};       /* each slot's stored value (note + 2) while it sounds, 0 none */
         /* the gated sequencer */
         int gStep = 0;
         float gVal[4] = {}, gTarget[4] = {}, gSlew[4] = {};

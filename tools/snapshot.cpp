@@ -479,10 +479,10 @@ int main(int argc, char **argv)
         proc.setValue(0, rv::L_BPM, 30);
         proc.setValue(0, rv::L_DIVIDE, rv::DV_QUARTER);
         ccs({{99, 127}, {98, 127}, {6, 0}, {38, 1}});   /* (NRPN 16383 on with PLAY off: RECORD, so the key records) */
-        send({juce::MidiMessage::noteOn(1, 48, (juce::uint8)100), juce::MidiMessage::noteOff(1, 48)});
-        ccs({{38, 0}});
+        send({juce::MidiMessage::noteOn(1, 48, (juce::uint8)100), juce::MidiMessage::noteOff(1, 48),
+              juce::MidiMessage::controllerEvent(1, 38, 0)});
         proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 1);
-        send({});
+        block({});
         auto stepNote = [&] {   /* the next step's note, from its zero crossings; it returns once the note dies away */
             while (!proc.beatLed[0].load())   /* (a quarter-note step starts with the beat) */
                 block({});
@@ -507,8 +507,8 @@ int main(int argc, char **argv)
         ccs({{99, 127}, {98, 127}, {6, 0}, {38, 1}});
         send({juce::MidiMessage::noteOn(1, 64, (juce::uint8)100), juce::MidiMessage::noteOff(1, 64)});
         const float held = buf.getMagnitude(0, 512);   /* (the gate is shut: only the key could sound) */
-        ccs({{38, 0}});
-        send({juce::MidiMessage::noteOn(1, 72, (juce::uint8)100), juce::MidiMessage::noteOff(1, 72)});
+        send({juce::MidiMessage::controllerEvent(1, 38, 0), juce::MidiMessage::noteOn(1, 72, (juce::uint8)100),
+              juce::MidiMessage::noteOff(1, 72)});
         const int nrpn = stepNote();
         proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 0);
         send({});
