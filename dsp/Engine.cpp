@@ -1072,7 +1072,7 @@ static inline float lfoShape(int sh, float ph, float held)
 void Engine::modulate(Voice &v, Layer &ly, float *src)
 {
     const int16_t *P = ly.P;
-    const float *old = v.dst;                    /* (the last chunk's: what modulates the modulation) */
+    const float *old = v.dst;                    /* estimate: the last chunk's, for the modulation of an amount */
     float d[NMODDST] = {};
     /* the LFOs: AMOUNT is a quarter of a matrix amount (measured on pitch, estimated elsewhere) */
     for (int k = 0; k < 4; k++) {
@@ -1112,6 +1112,7 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     /* pitch: half a semitone a unit */
     for (int i = MD_OSC1_FREQ; i <= MD_OSC_FREQ; i++)
         d[i] *= 0.5f;
+    /* estimate: a destination stored 0-127 moves a step a unit */
     for (int i = 0; i < NMODDST; i++)
         v.dst[i] = d[i];
 }
@@ -1183,6 +1184,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.lph[k] = ph;
         src[MS_LFO1 + k] = lfoShape(Q[LFO_SHAPE], ph, v.lsh[k]);
     }
+    /* estimate: an envelope gives its level, without its ENV AMOUNT */
     src[MS_ENV_LPF] = v.e[0].v;
     src[MS_ENV_VCA] = v.e[1].v;
     src[MS_ENV3] = v.e[2].v;
@@ -1193,10 +1195,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     src[MS_FOOT] = ctl[4];
     src[MS_EXPRESSION] = ctl[5];
     src[MS_VELOCITY] = v.vel;
-    src[MS_NOTE] = (float)v.note / 127.0f;
-    src[MS_NOISE] = rndF(v.seed);
+    src[MS_NOTE] = (float)v.note / 127.0f;     /* estimate: / 127 (the research reads / 128) */
+    src[MS_NOISE] = rndF(v.seed);              /* estimate: a new value each chunk */
     src[MS_DC] = 1.0f;
-    src[MS_AUDIO] = ly.lastOut;
+    src[MS_AUDIO] = ly.lastOut;                /* estimate: the layer's output after its effect, one chunk late */
     modulate(v, ly, src);
     const float *d = v.dst;
 
@@ -1280,7 +1282,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + d[MD_PAN], 0.0f, 127.0f) / 127.0f;
     else
         pan = v.panSlot * (float)P[L_PAN_SPREAD] / 127.0f + d[MD_PAN] / 127.0f;
-    pan = clampf(pan, -1.0f, 1.0f);
+    pan = clampf(pan, -1.0f, 1.0f);            /* estimate: Fixed shifts every voice alike; a voice stops at the edge */
     /* everything a knob or a modulation moves, ramped across the chunk from where the last one ended: no zipper,
      * no click, at any speed of turning (SM_*) */
     float tgt[NSM];
@@ -1483,7 +1485,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
 void Engine::chunk()
 {
     const float dt = (float)CH / sr;
-    /* the wheels, the pressure and the pedals glide (5 ms): no steps in the pitch, no crackle in a filter */
+    /* estimate: the wheels, the pressure and the pedals glide (5 ms): no steps in the pitch, no crackle in a filter */
     {
         const float in[6] = {bendV, mwV, prV, brV, ftV, exV}, kc = 1.0f - std::exp(-dt / 0.005f);
         for (int i = 0; i < 6; i++)
