@@ -17,7 +17,7 @@ inline juce::File docsOrAppData()
     static std::once_flag once;
     std::call_once(once, [] {
         auto docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
-        auto probe = docs.getChildFile("swtdr34mz-write-test.tmp");
+        auto probe = docs.getChildFile("OpenAM-R2-write-test.tmp");
         bool ok = docs.isDirectory() && probe.replaceWithText("ok") && probe.existsAsFile();
         probe.deleteFile();
         chosen = ok ? docs : juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
