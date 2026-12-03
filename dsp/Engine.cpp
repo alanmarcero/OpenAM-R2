@@ -1231,6 +1231,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* estimate: FREQ 24 plays the key's pitch; with KEY off the key counts as note 24, so FREQ 60 plays 261.6 Hz */
     float k1 = P[L_O1_KEY] ? v.p1 : 24.0f, k2 = P[L_O2_KEY] ? v.p2 : 24.0f;
     float n1 = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (v.dr1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
+    v.n1 = n1;
     float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
     /* estimate: MIDI note 0 to 120 (8.2 Hz to 8.4 kHz), and under 0.45 of the sample rate */
     float inc1 = minf(hzOf(clampf(n1, 0.0f, 120.0f)) * isr, 0.45f);
@@ -1524,9 +1525,8 @@ void Engine::chunk()
         }
     }
     /* the voices */
-    int newest[2] = {-1, -1};
+    int newest[2] = {-1, -1}, lowest[2] = {-1, -1};
     uint32_t na[2] = {0, 0};
-    float trackLo[2] = {1e9f, 1e9f};
     for (int i = 0; i < MAXV; i++) {
         Voice &v = V[i];
         if (v.layer < 0)
@@ -1542,8 +1542,9 @@ void Engine::chunk()
             na[l] = v.age;
             newest[l] = i;
         }
-        if (v.layer >= 0 && v.gate)   /* estimate: RING MOD tracks the lowest key held, not OSC 1 */
-            trackLo[l] = minf(trackLo[l], (float)v.note);
+        /* RING MOD tracks the lowest key held (the guide); estimate: that voice's OSC 1 pitch (maxter) */
+        if (v.layer >= 0 && v.gate && (lowest[l] < 0 || v.note < V[lowest[l]].note))
+            lowest[l] = i;
     }
     /* the effects, each layer */
     for (int l = 0; l < 2; l++) {
@@ -1557,7 +1558,8 @@ void Engine::chunk()
         }
         /* estimate: type 0 plays dry with the switch on, and P1 takes twice the modulation */
         ly.fx.set(P[L_FX_ON] != 0 && P[L_FX_TYPE] != FX_OFF, P[L_FX_TYPE], (float)P[L_FX_MIX] + ly.fxDst[0], (float)P[L_FX_P1] + ly.fxDst[1] * 2.0f,
-                  (float)P[L_FX_P2] + ly.fxDst[2], P[L_FX_CLK] != 0, P[L_FX_SYNC], ly.bpmNow, trackLo[l] < 1e8f ? hzOf(trackLo[l]) : 0.0f);
+                  (float)P[L_FX_P2] + ly.fxDst[2], P[L_FX_CLK] != 0, P[L_FX_SYNC], ly.bpmNow,
+                  lowest[l] >= 0 ? hzOf(V[lowest[l]].n1) : 0.0f);
         /* the layer's DC let go (8 Hz: a hard-driven filter or the sub never pushes the sum off the middle) */
         for (int i = 0; i < CH; i++) {
             float xl = bufL[l][i], xr = bufR[l][i];

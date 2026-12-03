@@ -1958,8 +1958,8 @@ static void effectFacts()
         CHECK(t0 < t128 && t128 < t255, "fx: Reverb tails of %.0f, %.0f and %.0f ms at P1 0, 128 and 255", t0, t128,
               t255);
     }
-    /* RING MOD with tracking on (P2 127): the carrier follows the lowest key held, 1:1 at P1 128 and 2:1 at 160 (the
-     * engine's output is its dry through an effect at that pitch) */
+    /* RING MOD with tracking on (P2 127): the carrier follows OSC 1 on the lowest key held (FREQ an octave up), 1:1 at
+     * P1 128 and 2:1 at 160 (the engine's output is its dry through an effect at that pitch) */
     {
         auto render = [](int p1, bool on) {
             Program p;
@@ -1969,6 +1969,7 @@ static void effectFacts()
             p.layer[0][L_FX_MIX] = 127;
             p.layer[0][L_FX_P1] = (int16_t)p1;
             p.layer[0][L_FX_P2] = 127;
+            p.layer[0][L_O1_FREQ] = 36;
             Engine e;
             e.prepare(48000.0);
             e.setProgram(p);
@@ -1979,13 +1980,13 @@ static void effectFacts()
             return L;
         };
         const std::vector<float> dry = render(128, false), unison = render(128, true), octave = render(160, true);
-        const float lowest = hzOf(48.0f);
+        const float lowest = hzOf(60.0f);
         const std::vector<float> want1 = throughFx(dry, FX_RINGMOD, 127.0f, 128.0f, 127.0f, false, 3, lowest);
         const std::vector<float> want2 = throughFx(dry, FX_RINGMOD, 127.0f, 128.0f, 127.0f, false, 3, 2.0f * lowest);
         float worst = 0.0f;
         for (size_t i = 0; i < dry.size(); i++)
             worst = std::max({worst, std::fabs(unison[i] - want1[i]), std::fabs(octave[i] - want2[i])});
-        CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off the lowest key's pitch (by up to %.6f)", worst);
+        CHECK(worst < 1e-5f, "fx: Ring Mod's carrier is off OSC 1 on the lowest key (by up to %.6f)", worst);
     }
     /* PHASER HIGH, PHASER LOW and FLANGER 1 restart their LFO when P1 moves, so modulation steps: two that ran 1 s and
      * 1.3 s before P1 moves give the same output after it; PHASER MST and FLANGER 2 do not */

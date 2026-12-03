@@ -99,6 +99,7 @@ private:
         bool gate = false, sus = false, stepGate = true;
         float vel = 0.0f, uniDet = 0.0f;
         float p1 = 60.0f, p2 = 60.0f, t1 = 60.0f, t2 = 60.0f;   /* the oscillators' pitch now, where it glides */
+        float n1 = 60.0f;                        /* OSC 1's pitch with its modulation (RING MOD tracks it) */
         float gr1 = 0.0f, gr2 = 0.0f;            /* glide speed (semitones a second), 0: none */
         Osc o1, o2;
         BlRing subR;
