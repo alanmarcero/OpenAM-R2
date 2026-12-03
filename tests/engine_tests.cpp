@@ -1341,6 +1341,58 @@ static void envelopeFacts()
         CHECK(a == LS_REVSAW && b == LS_SAW, "'08 LFO shapes 1 and 2 load as %s and %s", LFOSHAPE_NAME[a],
               LFOSHAPE_NAME[b]);
     }
+    /* '08 LFO fields: frequency 0-150, amount and key sync load unchanged; 151-166 load synced, FREQ / 9 the
+     * division; destinations 6-43, ENV 3's too, load one higher (the Rev2 adds Sub Osc at 6) */
+    {
+        uint8_t raw[P08_BYTES] = {};
+        raw[37] = 150;                             /* (LFO 1: frequency, amount, destination, key sync) */
+        raw[39] = 127;
+        raw[40] = 43;
+        raw[41] = 1;
+        raw[42] = 151;                             /* (LFO 2 and 3 frequency: the first and last synced) */
+        raw[47] = 166;
+        raw[57] = 6;                               /* (ENV 3 destination) */
+        Program p;
+        p08ToProgram(raw, p);
+        const int16_t *lfo1 = p.layer[0] + L_LFO1, *lfo2 = lfo1 + LFO_N, *lfo3 = lfo2 + LFO_N;
+        CHECK(lfo1[LFO_FREQ] == 150 && !lfo1[LFO_CLK] && lfo1[LFO_AMT] == 127 && lfo1[LFO_KEY] == 1,
+              "'08 LFO 1 loads as FREQ %d, CLK SYNC %d, AMOUNT %d, KEY SYNC %d", lfo1[LFO_FREQ], lfo1[LFO_CLK],
+              lfo1[LFO_AMT], lfo1[LFO_KEY]);
+        CHECK(lfo2[LFO_CLK] && lfo2[LFO_FREQ] / 9 == 0 && lfo3[LFO_CLK] && lfo3[LFO_FREQ] / 9 == 15,
+              "'08 frequency 151 and 166 load as CLK SYNC %d and %d, FREQ %d and %d", lfo2[LFO_CLK], lfo3[LFO_CLK],
+              lfo2[LFO_FREQ], lfo3[LFO_FREQ]);
+        CHECK(lfo1[LFO_DEST] == MD_MOD4_AMT && p.layer[0][L_E3_DEST] == MD_OSC1_SHAPE,
+              "'08 destinations 43 and 6 load as %s and %s", MODDST_NAME[lfo1[LFO_DEST]],
+              MODDST_NAME[p.layer[0][L_E3_DEST]]);
+    }
+    /* '08 key modes 0-5 (byte 96): Low, Low Retrigger, High, High Retrigger, Last, Last Retrigger */
+    {
+        const int modes[6] = {KM_LOW, KM_LOW_R, KM_HIGH, KM_HIGH_R, KM_LAST, KM_LAST_R};
+        for (int b = 0; b < 6; b++) {
+            uint8_t raw[P08_BYTES] = {};
+            raw[96] = (uint8_t)b;
+            Program p;
+            p08ToProgram(raw, p);
+            int got = p.layer[0][L_KEY_MODE];
+            CHECK(got == modes[b], "'08 key mode %d loads as %d, not %d", b, got, modes[b]);
+        }
+    }
+    /* '08 envelope bytes load unchanged: the stages, amounts, velocities and REPEAT */
+    {
+        const int field[22][2] = {{20, L_FENV_AMT}, {21, L_FVEL}, {22, L_FDEL}, {23, L_FATT}, {24, L_FDEC},
+                                  {25, L_FSUS}, {26, L_FREL}, {30, L_AENV_AMT}, {31, L_AVEL}, {32, L_ADEL},
+                                  {33, L_AATT}, {34, L_ADEC}, {35, L_ASUS}, {36, L_AREL}, {58, L_E3_AMT},
+                                  {59, L_E3_VEL}, {60, L_E3DEL}, {61, L_E3ATT}, {62, L_E3DEC}, {63, L_E3SUS},
+                                  {64, L_E3REL}, {98, L_E3_REPEAT}};
+        uint8_t raw[P08_BYTES] = {};
+        for (const auto &f : field)
+            raw[f[0]] = (uint8_t)(f[1] == L_E3_REPEAT ? 1 : f[0]);
+        Program p;
+        p08ToProgram(raw, p);
+        for (const auto &f : field)
+            CHECK(p.layer[0][f[1]] == raw[f[0]], "'08 byte %d loads as %s %d, not %d", f[0], LAYER[f[1]].name,
+                  p.layer[0][f[1]], raw[f[0]]);
+    }
 }
 
 static void modulationFacts() {}
