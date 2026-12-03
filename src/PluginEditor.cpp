@@ -1203,6 +1203,104 @@ void Panel::writtenMessage(const ReevesProcessor::Written &w, int slot)
     pdlg::message(*this, "WRITE", text, lost.joinIntoString("\n"));
 }
 
+/* ---------------------------------------------------------------------------------- EDIT --- */
+namespace
+{
+/* EDIT's two frame rows (their lines' centres) and its four rows of cells (the knobs' centres), face mm */
+constexpr float EA_TOP = 78.0f, EA_BOTTOM = 130.0f, EB_TOP = 135.2f, EB_BOTTOM = 187.2f;
+const float CELL_Y[4] = {87.3f, 113.1f, 144.5f, 170.3f};
+/* a cell's knob (0.75 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
+constexpr float CELL_KNOB = 0.75f, CELL_LABEL = 6.9f;
+
+/* a frame of EDIT's: in the upper frame row, the lower (rows 0, 1) or both (2); its cells in cols even columns */
+struct EditFrame
+{
+    int view;
+    float x, w;
+    int rows;
+    const char *title;
+    int cols;
+};
+enum { F_OSC, F_GLIDE, F_MISC, F_LPF, F_AMP, F_AUX, F_LFO, F_MOD, F_CTRL, F_FX, F_GATED, F_SEQ, F_CLOCK, F_ARP,
+       F_POLY, F_LAYERS, F_GLOBAL };
+const EditFrame EDIT_FRAMES[] = {
+    {1, 6.6f, 281.1f, 0, "OSCILLATORS", 9},
+    {1, 292.7f, 62.47f, 0, "GLIDE", 2},
+    {1, 360.17f, 124.93f, 0, "MISC PARAMS", 4},
+    {1, 6.6f, 175.69f, 1, "LOW-PASS FILTER", 6},
+    {1, 187.29f, 146.41f, 1, "AMPLIFIER", 5},
+    {1, 338.69f, 146.41f, 1, "AUXILIARY ENVELOPE", 5},
+    {2, 6.6f, 165.35f, 2, "LOW FREQUENCY OSCILLATORS", 6},
+    {2, 176.95f, 165.35f, 2, "MODULATION", 6},
+    {2, 347.3f, 137.8f, 0, "CONTROLLERS", 5},
+    {2, 347.3f, 137.8f, 1, "EFFECT", 4},
+    {3, 6.6f, 243.5f, 0, "GATED SEQUENCER", 1},
+    {3, 255.1f, 110.0f, 0, "SEQUENCER", 4},
+    {3, 370.1f, 27.5f, 0, "CLOCK", 1},
+    {3, 402.6f, 82.5f, 0, "ARP", 3},
+    {3, 6.6f, 358.5f, 1, "POLY SEQUENCER", 13},   /* (its record keys in the first two columns) */
+    {3, 370.1f, 27.5f, 1, "LAYERS", 1},
+    {3, 402.6f, 82.5f, 1, "GLOBAL", 3}};
+const juce::Rectangle<float> GATED_GLASS(17.0f, 82.3f, 228.6f, 43.4f), POLY_GLASS(62.0f, 139.5f, 298.6f, 43.4f);
+
+/* the parameters past the layers': a cell's p from NLAYER on */
+const char *const GLOBAL_IDS[] = {"layer_mode", "split_point", "volume", "voices", "transpose", "host_sync", "quality"};
+/* a cell: its parameter (a layer's, or one of GLOBAL_IDS), its frame, column and row (0 to 3), its label */
+struct Cell
+{
+    int p, frame, col, row;
+    const char *label;
+};
+const Cell CELLS[] = {
+    /* Osc / Filter / Amp */
+    {L_O1_FREQ, F_OSC, 0, 0, "FREQUENCY"},    {L_O1_FINE, F_OSC, 1, 0, "FINE TUNE"},
+    {L_O1_SHAPE, F_OSC, 2, 0, "SHAPE"},       {L_O1_SHMOD, F_OSC, 3, 0, "SHAPE MOD"},
+    {L_SUB, F_OSC, 4, 0, "SUB OCTAVE"},       {L_NOISE, F_OSC, 5, 0, "NOISE"},
+    {L_O1_KEY, F_OSC, 6, 0, "KEY TRACK"},     {L_O1_RESET, F_OSC, 7, 0, "NOTE RESET"},
+    {L_SYNC, F_OSC, 8, 0, "SYNC"},            {L_O2_FREQ, F_OSC, 0, 1, "FREQUENCY"},
+    {L_O2_FINE, F_OSC, 1, 1, "FINE TUNE"},    {L_O2_SHAPE, F_OSC, 2, 1, "SHAPE"},
+    {L_O2_SHMOD, F_OSC, 3, 1, "SHAPE MOD"},   {L_OSC_MIX, F_OSC, 4, 1, "OSC MIX"},
+    {L_SLOP, F_OSC, 5, 1, "OSC SLOP"},        {L_O2_KEY, F_OSC, 6, 1, "KEY TRACK"},
+    {L_O2_RESET, F_OSC, 7, 1, "NOTE RESET"},  {L_GLIDE, F_GLIDE, 0, 0, "ON/OFF"},
+    {L_GLIDE_MODE, F_GLIDE, 1, 0, "MODE"},    {L_O1_GLIDE, F_GLIDE, 0, 1, "OSC 1"},
+    {L_O2_GLIDE, F_GLIDE, 1, 1, "OSC 2"},     {L_UNISON, F_MISC, 0, 0, "UNISON"},
+    {L_UNI_MODE, F_MISC, 1, 0, "VOICES"},     {L_UNI_DETUNE, F_MISC, 2, 0, "DETUNE"},
+    {L_KEY_MODE, F_MISC, 3, 0, "KEY MODE"},   {L_PGM_VOL, F_MISC, 0, 1, "PGM VOLUME"},
+    {L_PB_RANGE, F_MISC, 1, 1, "BEND RANGE"}, {L_PAN_MODE, F_MISC, 2, 1, "PAN MODE"},
+    {L_CUTOFF, F_LPF, 0, 2, "CUTOFF"},        {L_RESO, F_LPF, 1, 2, "RESONANCE"},
+    {L_FENV_AMT, F_LPF, 2, 2, "ENV AMOUNT"},  {L_FVEL, F_LPF, 3, 2, "VELOCITY"},
+    {L_KEYAMT, F_LPF, 4, 2, "KEY AMOUNT"},    {L_AUDIOMOD, F_LPF, 5, 2, "AUDIO MOD"},
+    {L_POLE4, F_LPF, 0, 3, "4 POLE"},         {L_FDEL, F_LPF, 1, 3, "DELAY"},
+    {L_FATT, F_LPF, 2, 3, "ATTACK"},          {L_FDEC, F_LPF, 3, 3, "DECAY"},
+    {L_FSUS, F_LPF, 4, 3, "SUSTAIN"},         {L_FREL, F_LPF, 5, 3, "RELEASE"},
+    {L_PAN_SPREAD, F_AMP, 0, 2, "PAN SPREAD"}, {L_AENV_AMT, F_AMP, 1, 2, "ENV AMOUNT"},
+    {L_AVEL, F_AMP, 2, 2, "VELOCITY"},        {L_VCA_LEVEL, F_AMP, 3, 2, "VCA LEVEL"},
+    {L_ADEL, F_AMP, 0, 3, "DELAY"},           {L_AATT, F_AMP, 1, 3, "ATTACK"},
+    {L_ADEC, F_AMP, 2, 3, "DECAY"},           {L_ASUS, F_AMP, 3, 3, "SUSTAIN"},
+    {L_AREL, F_AMP, 4, 3, "RELEASE"},         {L_E3_DEST, F_AUX, 0, 2, "DESTINATION"},
+    {L_E3_AMT, F_AUX, 1, 2, "ENV AMOUNT"},    {L_E3_VEL, F_AUX, 2, 2, "VELOCITY"},
+    {L_E3_REPEAT, F_AUX, 3, 2, "REPEAT"},     {L_E3DEL, F_AUX, 0, 3, "DELAY"},
+    {L_E3ATT, F_AUX, 1, 3, "ATTACK"},         {L_E3DEC, F_AUX, 2, 3, "DECAY"},
+    {L_E3SUS, F_AUX, 3, 3, "SUSTAIN"},        {L_E3REL, F_AUX, 4, 3, "RELEASE"},
+    /* LFO / Mod / FX (the LFOs, the mod slots and the controllers come from build's loops) */
+    {L_FX_ON, F_FX, 0, 2, "ON/OFF"},          {L_FX_TYPE, F_FX, 1, 2, "SELECT"},
+    {L_FX_MIX, F_FX, 2, 2, "MIX"},            {L_FX_CLK, F_FX, 3, 2, "CLK SYNC"},
+    {L_FX_P1, F_FX, 0, 3, "PARAM 1"},         {L_FX_P2, F_FX, 1, 3, "PARAM 2"},
+    {L_FX_SYNC, F_FX, 2, 3, "SYNC TIME"},
+    /* Seq / Arp / Global */
+    {L_SEQ_ON, F_SEQ, 0, 0, "PLAY"},          {L_SEQ_TYPE, F_SEQ, 1, 0, "TYPE"},
+    {L_SEQ_MODE, F_SEQ, 2, 0, "MODE"},        {L_SEQ_D1, F_SEQ, 0, 1, "TRACK 1"},
+    {L_SEQ_D2, F_SEQ, 1, 1, "TRACK 2"},       {L_SEQ_D3, F_SEQ, 2, 1, "TRACK 3"},
+    {L_SEQ_D4, F_SEQ, 3, 1, "TRACK 4"},       {L_BPM, F_CLOCK, 0, 0, "BPM"},
+    {L_DIVIDE, F_CLOCK, 0, 1, "DIVIDE"},      {L_ARP_ON, F_ARP, 0, 0, "ON/OFF"},
+    {L_ARP_MODE, F_ARP, 1, 0, "MODE"},        {L_ARP_RANGE, F_ARP, 2, 0, "RANGE"},
+    {L_ARP_REPEAT, F_ARP, 0, 1, "REPEATS"},   {L_ARP_RELATCH, F_ARP, 1, 1, "RELATCH"},
+    {NLAYER, F_LAYERS, 0, 2, "A/B MODE"},     {NLAYER + 1, F_LAYERS, 0, 3, "SPLIT POINT"},
+    {NLAYER + 2, F_GLOBAL, 0, 2, "VOLUME"},   {NLAYER + 3, F_GLOBAL, 1, 2, "VOICES"},
+    {NLAYER + 4, F_GLOBAL, 2, 2, "TRANSPOSE"}, {NLAYER + 5, F_GLOBAL, 0, 3, "HOST SYNC"},
+    {NLAYER + 6, F_GLOBAL, 1, 3, "QUALITY"}};
+} // namespace
+
 /* ------------------------------------------------------------------------------- the build --- */
 /* every control where the face map puts it (reference.md section 3.4, face millimetres): a frame row's on its two
  * control lines, a column's on one x; each with its printed label */
@@ -1217,9 +1315,6 @@ void Panel::build()
         k->scale = s;
         k->label = label;
         return k;
-    };
-    auto encoder = [&](float x, float y, const char *label, std::function<void(int)> f) {
-        add<Knob>(Pt(x, y), std::move(f))->label = label;
     };
     auto button = [&](float x, float y, bool wide, const char *label, std::function<void()> press,
                       std::function<bool()> on) {
@@ -1259,10 +1354,10 @@ void Panel::build()
         };
         button(51.45f, 24.8f, false, "ASSIGN SRC", modPick(MOD_SRC), [this] { return page == P_MOD && item == 1; });
         button(51.45f, 50.2f, false, "ASSIGN DEST", modPick(MOD_DST), [this] { return page == P_MOD && item == 2; });
-        encoder(82.05f, 24.8f, "SELECT", [this](int d) {
+        add<Knob>(Pt(82.05f, 24.8f), [this](int d) {
             modSlot = juce::jlimit(0, 7, modSlot + d);
             openPage(P_MOD, 0);
-        });
+        })->label = "SELECT";
         add<Knob>(
             Pt(82.05f, 50.2f),
             [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
@@ -1295,8 +1390,8 @@ void Panel::build()
         button(179.4f, 36.5f, true, "MISC PARAMS", [this] { openPage(page == P_MISC ? P_HOME : P_MISC); },
                [this] { return page == P_MISC; })
             ->labelAt.y = 5.8f;
-        encoder(212.35f, 22.5f, "PARAMETER", [this](int d) { parameterTurn(d); });
-        encoder(212.35f, 50.2f, "VALUE", [this](int d) { valueTurn(d); });
+        add<Knob>(Pt(212.35f, 22.5f), [this](int d) { parameterTurn(d); })->label = "PARAMETER";
+        add<Knob>(Pt(212.35f, 50.2f), [this](int d) { valueTurn(d); })->label = "VALUE";
         oledView = add<Oled>(*this);
         /* PREV and NEXT under the display, their names beside them (capitals centred on the buttons) */
         for (int d : {-1, 1}) {
@@ -1306,8 +1401,8 @@ void Panel::build()
             b->labelAlign = -d;
             b->repeats = true;
         }
-        encoder(279.55f, 22.5f, "PROGRAM", [this](int d) { stepProgram(d); });
-        encoder(279.55f, 50.2f, "BANK", [this](int d) {
+        add<Knob>(Pt(279.55f, 22.5f), [this](int d) { stepProgram(d); })->label = "PROGRAM";
+        add<Knob>(Pt(279.55f, 50.2f), [this](int d) {
             int cur = proc.getCurrentProgram(), n = proc.programCount();
             if (d > 0 && cur < NFACTORY && n > NFACTORY)
                 proc.setCurrentProgram(NFACTORY);
@@ -1315,32 +1410,44 @@ void Panel::build()
                 proc.setCurrentProgram(0);
             shownParam = -1;
             page = P_HOME;
-        });
+        })->label = "BANK";
     }
     /* Write, Compare, Global; Split A|B, Stack A+B, Edit Layer B; the pages, Front and Edit (their labels closer under
      * them) */
     {
-        auto program = [&](float x, float y, const char *label, std::function<void()> press, std::function<bool()> on) {
-            button(x, y, true, label, std::move(press), std::move(on))->labelAt.y = 6.2f;
+        struct Program
+        {
+            float x, y;
+            const char *label;
+            std::function<void()> press;
+            std::function<bool()> on;
         };
-        program(307.25f, 25.2f, "Write", [this] { writeDialog(); }, [] { return false; });
-        program(332.55f, 25.2f, "Compare", [this] { proc.setCompare(!proc.compare); }, [this] { return proc.compare; });
-        program(358.05f, 25.2f, "Global", [this] { openPage(page == P_GLOBAL ? P_HOME : P_GLOBAL); },
-                [this] { return page == P_GLOBAL; });
-        program(307.25f, 47.9f, "Split A|B",
-                [this] {
-                    proc.setProgValue(G_LAYER_MODE, proc.progValue(G_LAYER_MODE) == LM_SPLIT ? LM_SINGLE : LM_SPLIT);
-                },
-                [this] { return proc.progValue(G_LAYER_MODE) == LM_SPLIT; });
-        program(332.55f, 47.9f, "Stack A+B",
-                [this] {
-                    proc.setProgValue(G_LAYER_MODE, proc.progValue(G_LAYER_MODE) == LM_STACK ? LM_SINGLE : LM_STACK);
-                },
-                [this] { return proc.progValue(G_LAYER_MODE) == LM_STACK; });
-        program(358.05f, 47.9f, "Edit Layer B", [this] { setLayer(1 - layer()); },
-                [this] { return proc.editLayer.load() != 0; });
-        program(449.6f, 47.9f, "Front", [this] { showView(0); }, [this] { return view == 0; });
-        program(474.9f, 47.9f, "Edit", [this] { showView(editView); }, [this] { return view > 0; });
+        const Program programs[] = {
+            {307.25f, 25.2f, "Write", [this] { writeDialog(); }, [] { return false; }},
+            {332.55f, 25.2f, "Compare", [this] { proc.setCompare(!proc.compare); }, [this] { return proc.compare; }},
+            {358.05f, 25.2f, "Global", [this] { openPage(page == P_GLOBAL ? P_HOME : P_GLOBAL); },
+             [this] { return page == P_GLOBAL; }},
+            {307.25f, 47.9f, "Split A|B",
+             [this] {
+                 proc.setProgValue(G_LAYER_MODE, proc.progValue(G_LAYER_MODE) == LM_SPLIT ? LM_SINGLE : LM_SPLIT);
+             },
+             [this] { return proc.progValue(G_LAYER_MODE) == LM_SPLIT; }},
+            {332.55f, 47.9f, "Stack A+B",
+             [this] {
+                 proc.setProgValue(G_LAYER_MODE, proc.progValue(G_LAYER_MODE) == LM_STACK ? LM_SINGLE : LM_STACK);
+             },
+             [this] { return proc.progValue(G_LAYER_MODE) == LM_STACK; }},
+            {358.05f, 47.9f, "Edit Layer B",
+             [this] {
+                 const int l = 1 - layer();
+                 proc.editLayer = l;
+                 proc.setProgValue(G_EDIT_B, l);
+             },
+             [this] { return proc.editLayer.load() != 0; }},
+            {449.6f, 47.9f, "Front", [this] { showView(0); }, [this] { return view == 0; }},
+            {474.9f, 47.9f, "Edit", [this] { showView(editView); }, [this] { return view > 0; }}};
+        for (const auto &b : programs)
+            button(b.x, b.y, true, b.label, b.press, b.on)->labelAt.y = 6.2f;
     }
     building = ON_FRONT;   /* (from here FRONT's own, under the top strip) */
     /* LOW FREQUENCY OSCILLATORS */
@@ -1418,13 +1525,12 @@ void Panel::build()
     button(183.45f, 110.5f, true, "ON/OFF", toggle(L_ARP_ON), isOn(L_ARP_ON))->param = P(L_ARP_ON);
     /* SEQUENCER (REEVES 0.1's, as the Rev2's: manual-facts.md J) */
     {
-        auto gated = [this] { return proc.value(layer(), L_SEQ_TYPE) == ST_GATED; };
         button(210.9f, 82.9f, false, "TYPE",
-               [this, gated] {
+               [this] {
                    int l = layer();
-                   if (proc.value(l, L_SEQ_ON) && !gated())
+                   if (proc.value(l, L_SEQ_ON) && proc.value(layer(), L_SEQ_TYPE) != ST_GATED)
                        proc.setValue(l, L_SEQ_ON, 0);
-                   proc.setValue(l, L_SEQ_TYPE, gated() ? ST_POLY : ST_GATED);
+                   proc.setValue(l, L_SEQ_TYPE, proc.value(layer(), L_SEQ_TYPE) == ST_GATED ? ST_POLY : ST_GATED);
                    touch(l, L_SEQ_TYPE);
                },
                [] { return false; })
@@ -1445,8 +1551,8 @@ void Panel::build()
                isOn(L_SEQ_ON))
             ->param = P(L_SEQ_ON);
         button(246.1f, 82.9f, false, "MODE",
-               [this, gated] {
-                   if (gated()) {
+               [this] {
+                   if (proc.value(layer(), L_SEQ_TYPE) == ST_GATED) {
                        openPage(page == P_GSEQ ? P_HOME : P_GSEQ, 0);
                        return;
                    }
@@ -1454,14 +1560,14 @@ void Panel::build()
                        proc.command(ReevesProcessor::C_REST, layer());
                },
                [this] { return page == P_GSEQ && item == 0; });
-        encoder(268.25f, 82.9f, "TRACK", [this](int d) {
+        add<Knob>(Pt(268.25f, 82.9f), [this](int d) {
             track = juce::jlimit(0, 3, track + d);
             if (page != P_STEPS)
                 openPage(P_GSEQ, 1 + track);
-        });
+        })->label = "TRACK";
         button(246.1f, 110.5f, false, "DESTINATION",
-               [this, gated] {
-                   if (gated()) {
+               [this] {
+                   if (proc.value(layer(), L_SEQ_TYPE) == ST_GATED) {
                        openPage(P_GSEQ, 1 + track);
                        return;
                    }
@@ -1470,8 +1576,8 @@ void Panel::build()
                },
                [this] { return page == P_GSEQ && item > 0; });
         button(268.25f, 110.5f, true, "RECORD",
-               [this, gated] {
-                   if (gated()) {
+               [this] {
+                   if (proc.value(layer(), L_SEQ_TYPE) == ST_GATED) {
                        openPage(page == P_STEPS ? P_HOME : P_STEPS);
                        return;
                    }
@@ -1563,112 +1669,7 @@ void Panel::build()
         for (int i = 0; i < 5; i++)
             knob(xs[i + 1], 173.3f, bot[i], Scale::plain, botLabel[i]);
     }
-    buildEdit();
-}
-
-/* ---------------------------------------------------------------------------------- EDIT --- */
-namespace
-{
-/* EDIT's two frame rows (their lines' centres) and its four rows of cells (the knobs' centres), face mm */
-constexpr float EA_TOP = 78.0f, EA_BOTTOM = 130.0f, EB_TOP = 135.2f, EB_BOTTOM = 187.2f;
-const float CELL_Y[4] = {87.3f, 113.1f, 144.5f, 170.3f};
-/* a cell's knob (0.75 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
-constexpr float CELL_KNOB = 0.75f, CELL_LABEL = 6.9f;
-
-/* a frame of EDIT's: in the upper frame row, the lower (rows 0, 1) or both (2); its cells in cols even columns */
-struct EditFrame
-{
-    int view;
-    float x, w;
-    int rows;
-    const char *title;
-    int cols;
-};
-enum { F_OSC, F_GLIDE, F_MISC, F_LPF, F_AMP, F_AUX, F_LFO, F_MOD, F_CTRL, F_FX, F_GATED, F_SEQ, F_CLOCK, F_ARP,
-       F_POLY, F_LAYERS, F_GLOBAL };
-const EditFrame EDIT_FRAMES[] = {
-    {1, 6.6f, 281.1f, 0, "OSCILLATORS", 9},
-    {1, 292.7f, 62.47f, 0, "GLIDE", 2},
-    {1, 360.17f, 124.93f, 0, "MISC PARAMS", 4},
-    {1, 6.6f, 175.69f, 1, "LOW-PASS FILTER", 6},
-    {1, 187.29f, 146.41f, 1, "AMPLIFIER", 5},
-    {1, 338.69f, 146.41f, 1, "AUXILIARY ENVELOPE", 5},
-    {2, 6.6f, 165.35f, 2, "LOW FREQUENCY OSCILLATORS", 6},
-    {2, 176.95f, 165.35f, 2, "MODULATION", 6},
-    {2, 347.3f, 137.8f, 0, "CONTROLLERS", 5},
-    {2, 347.3f, 137.8f, 1, "EFFECT", 4},
-    {3, 6.6f, 243.5f, 0, "GATED SEQUENCER", 1},
-    {3, 255.1f, 110.0f, 0, "SEQUENCER", 4},
-    {3, 370.1f, 27.5f, 0, "CLOCK", 1},
-    {3, 402.6f, 82.5f, 0, "ARP", 3},
-    {3, 6.6f, 358.5f, 1, "POLY SEQUENCER", 13},   /* (its record keys in the first two columns) */
-    {3, 370.1f, 27.5f, 1, "LAYERS", 1},
-    {3, 402.6f, 82.5f, 1, "GLOBAL", 3}};
-const juce::Rectangle<float> GATED_GLASS(17.0f, 82.3f, 228.6f, 43.4f), POLY_GLASS(62.0f, 139.5f, 298.6f, 43.4f);
-
-/* the parameters past the layers': a cell's p from NLAYER on */
-const char *const GLOBAL_IDS[] = {"layer_mode", "split_point", "volume", "voices", "transpose", "host_sync", "quality"};
-/* a cell: its parameter (a layer's, or one of GLOBAL_IDS), its frame, column and row (0 to 3), its label */
-struct Cell
-{
-    int p, frame, col, row;
-    const char *label;
-};
-const Cell CELLS[] = {
-    /* Osc / Filter / Amp */
-    {L_O1_FREQ, F_OSC, 0, 0, "FREQUENCY"},    {L_O1_FINE, F_OSC, 1, 0, "FINE TUNE"},
-    {L_O1_SHAPE, F_OSC, 2, 0, "SHAPE"},       {L_O1_SHMOD, F_OSC, 3, 0, "SHAPE MOD"},
-    {L_SUB, F_OSC, 4, 0, "SUB OCTAVE"},       {L_NOISE, F_OSC, 5, 0, "NOISE"},
-    {L_O1_KEY, F_OSC, 6, 0, "KEY TRACK"},     {L_O1_RESET, F_OSC, 7, 0, "NOTE RESET"},
-    {L_SYNC, F_OSC, 8, 0, "SYNC"},            {L_O2_FREQ, F_OSC, 0, 1, "FREQUENCY"},
-    {L_O2_FINE, F_OSC, 1, 1, "FINE TUNE"},    {L_O2_SHAPE, F_OSC, 2, 1, "SHAPE"},
-    {L_O2_SHMOD, F_OSC, 3, 1, "SHAPE MOD"},   {L_OSC_MIX, F_OSC, 4, 1, "OSC MIX"},
-    {L_SLOP, F_OSC, 5, 1, "OSC SLOP"},        {L_O2_KEY, F_OSC, 6, 1, "KEY TRACK"},
-    {L_O2_RESET, F_OSC, 7, 1, "NOTE RESET"},  {L_GLIDE, F_GLIDE, 0, 0, "ON/OFF"},
-    {L_GLIDE_MODE, F_GLIDE, 1, 0, "MODE"},    {L_O1_GLIDE, F_GLIDE, 0, 1, "OSC 1"},
-    {L_O2_GLIDE, F_GLIDE, 1, 1, "OSC 2"},     {L_UNISON, F_MISC, 0, 0, "UNISON"},
-    {L_UNI_MODE, F_MISC, 1, 0, "VOICES"},     {L_UNI_DETUNE, F_MISC, 2, 0, "DETUNE"},
-    {L_KEY_MODE, F_MISC, 3, 0, "KEY MODE"},   {L_PGM_VOL, F_MISC, 0, 1, "PGM VOLUME"},
-    {L_PB_RANGE, F_MISC, 1, 1, "BEND RANGE"}, {L_PAN_MODE, F_MISC, 2, 1, "PAN MODE"},
-    {L_CUTOFF, F_LPF, 0, 2, "CUTOFF"},        {L_RESO, F_LPF, 1, 2, "RESONANCE"},
-    {L_FENV_AMT, F_LPF, 2, 2, "ENV AMOUNT"},  {L_FVEL, F_LPF, 3, 2, "VELOCITY"},
-    {L_KEYAMT, F_LPF, 4, 2, "KEY AMOUNT"},    {L_AUDIOMOD, F_LPF, 5, 2, "AUDIO MOD"},
-    {L_POLE4, F_LPF, 0, 3, "4 POLE"},         {L_FDEL, F_LPF, 1, 3, "DELAY"},
-    {L_FATT, F_LPF, 2, 3, "ATTACK"},          {L_FDEC, F_LPF, 3, 3, "DECAY"},
-    {L_FSUS, F_LPF, 4, 3, "SUSTAIN"},         {L_FREL, F_LPF, 5, 3, "RELEASE"},
-    {L_PAN_SPREAD, F_AMP, 0, 2, "PAN SPREAD"}, {L_AENV_AMT, F_AMP, 1, 2, "ENV AMOUNT"},
-    {L_AVEL, F_AMP, 2, 2, "VELOCITY"},        {L_VCA_LEVEL, F_AMP, 3, 2, "VCA LEVEL"},
-    {L_ADEL, F_AMP, 0, 3, "DELAY"},           {L_AATT, F_AMP, 1, 3, "ATTACK"},
-    {L_ADEC, F_AMP, 2, 3, "DECAY"},           {L_ASUS, F_AMP, 3, 3, "SUSTAIN"},
-    {L_AREL, F_AMP, 4, 3, "RELEASE"},         {L_E3_DEST, F_AUX, 0, 2, "DESTINATION"},
-    {L_E3_AMT, F_AUX, 1, 2, "ENV AMOUNT"},    {L_E3_VEL, F_AUX, 2, 2, "VELOCITY"},
-    {L_E3_REPEAT, F_AUX, 3, 2, "REPEAT"},     {L_E3DEL, F_AUX, 0, 3, "DELAY"},
-    {L_E3ATT, F_AUX, 1, 3, "ATTACK"},         {L_E3DEC, F_AUX, 2, 3, "DECAY"},
-    {L_E3SUS, F_AUX, 3, 3, "SUSTAIN"},        {L_E3REL, F_AUX, 4, 3, "RELEASE"},
-    /* LFO / Mod / FX (the LFOs, the mod slots and the controllers come from buildEdit's loops) */
-    {L_FX_ON, F_FX, 0, 2, "ON/OFF"},          {L_FX_TYPE, F_FX, 1, 2, "SELECT"},
-    {L_FX_MIX, F_FX, 2, 2, "MIX"},            {L_FX_CLK, F_FX, 3, 2, "CLK SYNC"},
-    {L_FX_P1, F_FX, 0, 3, "PARAM 1"},         {L_FX_P2, F_FX, 1, 3, "PARAM 2"},
-    {L_FX_SYNC, F_FX, 2, 3, "SYNC TIME"},
-    /* Seq / Arp / Global */
-    {L_SEQ_ON, F_SEQ, 0, 0, "PLAY"},          {L_SEQ_TYPE, F_SEQ, 1, 0, "TYPE"},
-    {L_SEQ_MODE, F_SEQ, 2, 0, "MODE"},        {L_SEQ_D1, F_SEQ, 0, 1, "TRACK 1"},
-    {L_SEQ_D2, F_SEQ, 1, 1, "TRACK 2"},       {L_SEQ_D3, F_SEQ, 2, 1, "TRACK 3"},
-    {L_SEQ_D4, F_SEQ, 3, 1, "TRACK 4"},       {L_BPM, F_CLOCK, 0, 0, "BPM"},
-    {L_DIVIDE, F_CLOCK, 0, 1, "DIVIDE"},      {L_ARP_ON, F_ARP, 0, 0, "ON/OFF"},
-    {L_ARP_MODE, F_ARP, 1, 0, "MODE"},        {L_ARP_RANGE, F_ARP, 2, 0, "RANGE"},
-    {L_ARP_REPEAT, F_ARP, 0, 1, "REPEATS"},   {L_ARP_RELATCH, F_ARP, 1, 1, "RELATCH"},
-    {NLAYER, F_LAYERS, 0, 2, "A/B MODE"},     {NLAYER + 1, F_LAYERS, 0, 3, "SPLIT POINT"},
-    {NLAYER + 2, F_GLOBAL, 0, 2, "VOLUME"},   {NLAYER + 3, F_GLOBAL, 1, 2, "VOICES"},
-    {NLAYER + 4, F_GLOBAL, 2, 2, "TRANSPOSE"}, {NLAYER + 5, F_GLOBAL, 0, 3, "HOST SYNC"},
-    {NLAYER + 6, F_GLOBAL, 1, 3, "QUALITY"}};
-} // namespace
-
-/* EDIT's parts: the header on every view, each parameter's cell, the sequencers' grids and the record keys */
-void Panel::buildEdit()
-{
-    using Pt = juce::Point<float>;
-    /* the header: the layer shown at the left, the views at the right; their names beside them */
+    /* EDIT's header (on every view): the layer shown at the left, the views at the right; their names beside them */
     building = ON_EDIT;
     auto key = [this](float x, const char *name, std::function<void()> press, std::function<bool()> on) {
         auto *b = add<Btn>(Pt(x, 69.0f), false, std::move(press), std::move(on));
@@ -1676,8 +1677,18 @@ void Panel::buildEdit()
         b->labelAt = {5.0f, -1.325f};
         b->labelAlign = -1;
     };
-    key(10.7f, "Layer A", [this] { setLayer(0); }, [this] { return layer() == 0; });
-    key(40.7f, "Layer B", [this] { setLayer(1); }, [this] { return layer() == 1; });
+    key(10.7f, "Layer A",
+        [this] {
+            proc.editLayer = 0;
+            proc.setProgValue(G_EDIT_B, 0);
+        },
+        [this] { return layer() == 0; });
+    key(40.7f, "Layer B",
+        [this] {
+            proc.editLayer = 1;
+            proc.setProgValue(G_EDIT_B, 1);
+        },
+        [this] { return layer() == 1; });
     const float viewX[3] = {366.55f, 410.7f, 450.75f};
     const char *const viewName[3] = {"Osc / Filter / Amp", "LFO / Mod / FX", "Seq / Arp / Global"};
     for (int v = 1; v <= 3; v++)
@@ -1985,12 +1996,6 @@ void Panel::showView(int v)
     if (viewChanged)
         viewChanged();
     repaint();
-}
-
-void Panel::setLayer(int l)
-{
-    proc.editLayer = l;
-    proc.setProgValue(G_EDIT_B, l);
 }
 
 /* ============================================================================== the editor === */

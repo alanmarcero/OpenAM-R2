@@ -31,7 +31,6 @@ public:
     ReevesProcessor &proc;
     szoom::Sharp sharp;                      /* (the section zoom: the shown section drawn sharp) */
     int layer() const { return proc.editLayer.load(); }
-    void setLayer(int l);                    /* the layer shown and edited, also the program's Edit Layer */
 
     /* the page under the top strip: FRONT (0) or one of EDIT's views (1 to 3) */
     int view = 0, editView = 1;
@@ -78,7 +77,6 @@ public:
 private:
     void timerCallback() override;
     void build();
-    void buildEdit();
     void paintBackground(juce::Graphics &);
 
     rvui::Look look;
