@@ -104,6 +104,6 @@ if(OPENAMR2_SNAPSHOT)
         dsp/Engine.cpp dsp/Params.cpp dsp/P08Program.cpp dsp/P08Syx.cpp dsp/Rev2Syx.cpp)
     target_include_directories(OpenAMR2Shot PRIVATE dsp src)
     target_compile_definitions(OpenAMR2Shot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
-        JucePlugin_Build_Standalone=0)
+        JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(OpenAMR2Shot PRIVATE OpenAMR2Data juce::juce_audio_utils juce::juce_recommended_config_flags)
 endif()
