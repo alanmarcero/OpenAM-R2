@@ -358,7 +358,7 @@ private:
         }
         case FX_RINGMOD: {
             float f;
-            if (sP2 >= 64.0f && trackHz > 0.0f)   /* estimate: tracks from P2 64, a ratio to the lowest note */
+            if (sP2 >= 0.5f && trackHz > 0.0f)    /* P2 1 and up tracks (Edisyn); estimate: a ratio to the lowest note */
                 f = trackHz * std::exp2((sP1 - 128.0f) / 32.0f);   /* estimate: 1:1 at 128, an octave each 32 */
             else
                 f = 20.0f * std::exp2(sP1 / 255.0f * 8.0f);   /* estimate: 20 Hz to 5.12 kHz */

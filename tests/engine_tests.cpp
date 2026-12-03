@@ -1641,10 +1641,13 @@ static void effectFacts()
     for (int type : {FX_REVERB, FX_CHORUS, FX_RINGMOD})
         CHECK(throughFx(noise, type, 127.0f, 100.0f, 100.0f, true) == throughFx(noise, type, 127.0f, 100.0f, 100.0f),
               "fx %s: CLOCK SYNC changes it", FXTYPE_NAME[type]);
-    /* RING MOD with tracking off (P2 0): the same carrier whatever the lowest note */
+    /* RING MOD with tracking off (P2 0): the same carrier whatever the lowest note; from P2 1 it tracks */
     CHECK(throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 0.0f, false, 3, 110.0f) ==
               throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 0.0f, false, 3, 440.0f),
           "fx: Ring Mod with tracking off follows the note");
+    CHECK(throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 1.0f, false, 3, 110.0f) !=
+              throughFx(noise, FX_RINGMOD, 127.0f, 100.0f, 1.0f, false, 3, 440.0f),
+          "fx: Ring Mod at P2 1 does not track");
     /* DELAY MONO: an impulse on the left alone echoes the same on both sides */
     {
         Fx fx;
