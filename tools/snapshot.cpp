@@ -7,8 +7,9 @@
  * 4 POLE, the LFO and beat LEDs full and a touched control on the display (else those LEDs dark). edit: EDIT's
  * first view (edit2, edit3: its others).
  * The editor's checks: PREV and NEXT go round and repeat held; every knob, encoder and key on both pages, for both
- * layers, changes what it sets; every parameter has a control; the step grid writes the sequence; the longest names
- * stay inside the display's glass. The tool exits 1 if a check fails. */
+ * layers, changes what it sets; every parameter has a control; the step grid writes the sequence; every name and value
+ * text fits its display slots with no ellipsis, and the longest names stay inside the display's glass. The tool exits 1
+ * if a check fails. */
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "BinaryData.h"
@@ -16,6 +17,7 @@
 #include "P08Syx.h"
 #include "PatchFolderIO.h"
 #include <filesystem>
+#include <set>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -619,14 +621,68 @@ int main(int argc, char **argv)
               "every parameter (both layers', the program's three, the plugin's five) has a control");
     }
     {
-        /* the longest factory name and as many W's as a name holds, on the display at 1, 0.75, 0.5 and 0.4: no ink
-         * in the glass's outer columns (a line too wide would run into them) */
+        /* every factory name, parameter name and value text in its slots, through ReevesPanel::fit as line() draws
+         * it: no ellipsis */
+        std::set<juce::String> names, values;
         juce::String longest;
         for (int i = 0; i < NFACTORY; i++) {
             const auto name = proc.getProgramName(i).fromFirstOccurrenceOf(" ", false, false);
+            names.insert(name);
             if (name.length() > longest.length())
                 longest = name;
         }
+        for (int p = 0; p < rv::NLAYER; p++) {
+            names.insert(rv::LAYER[p].name);
+            for (int v = rv::LAYER[p].lo; v <= rv::LAYER[p].hi; v++)
+                values.insert(panel->valueText(0, p, v));
+        }
+        values.insert(std::begin(rv::LFOSYNC_NAME), std::end(rv::LFOSYNC_NAME));
+        for (const char *d : rv::MODDST_NAME)
+            names.insert("Track 4  " + juce::String(d));
+        std::vector<ReevesPanel::Entry> entries;
+        for (const auto page : {ReevesPanel::P_MISC, ReevesPanel::P_MOD, ReevesPanel::P_ARP, ReevesPanel::P_GSEQ,
+                                ReevesPanel::P_GLOBAL}) {
+            panel->openPage(page);
+            const auto es = panel->entries();
+            entries.insert(entries.end(), es.begin(), es.end());
+        }
+        for (const auto &e : entries) {
+            names.insert(e.label);
+            for (int v = e.lo; v <= e.hi; v++)
+                values.insert(e.text(v));
+        }
+        for (int i = 2 * rv::NLAYER; i < params.size(); i++) {
+            const auto *q = params[i];
+            const int steps = q->getNumSteps();
+            const int n = steps < juce::AudioProcessor::getDefaultNumParameterSteps() ? steps : 101;
+            names.insert(q->getName(30));
+            for (int v = 0; v < n; v++)
+                values.insert(q->getText((float)v / (float)(n - 1), 20));
+        }
+        int smaller = 0, shortForm = 0;
+        juce::StringArray cut;
+        const auto tally = [&](const juce::String &t, rvui::Face f, float cap, float w) {
+            const auto fit = ReevesPanel::fit(t, f, cap, w);
+            smaller += fit.cap < cap ? 1 : 0;
+            shortForm += fit.text != t && !fit.cut ? 1 : 0;
+            if (fit.cut)
+                cut.addIfNotAlreadyThere(t);
+        };
+        for (const auto &t : names)
+            tally(t, rvui::Face::oled, 2.62f, ReevesPanel::TEXT_W);
+        for (const auto &t : values) {
+            tally(t, rvui::Face::oled, 2.62f, ReevesPanel::READOUT_W);
+            tally(t, rvui::Face::condensed, 3.4f, ReevesPanel::TEXT_W);
+            tally(t, rvui::Face::condensed, 4.2f, ReevesPanel::TEXT_W);
+        }
+        std::printf("  %d names and %d value texts in their slots: %d set smaller, %d in a short form, %d cut: %s\n",
+                    (int)names.size(), (int)values.size(), smaller, shortForm, cut.size(),
+                    cut.joinIntoString(" | ").toRawUTF8());
+        check(cut.isEmpty(),
+              "every factory name, parameter name and value text fits its slots whole or in a short form");
+
+        /* the longest factory name and as many W's as a name holds, on the display at 1, 0.75, 0.5 and 0.4: no ink
+         * in the glass's outer columns (a line too wide would run into them) */
         const auto keptName = proc.programName();
         auto *oled = panel->oledView;
         bool inside = true;

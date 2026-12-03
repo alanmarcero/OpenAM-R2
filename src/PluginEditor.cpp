@@ -31,21 +31,21 @@ static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
 }
 
 /* a line of display text (the OLED's, EDIT's readouts'): its ink's left, centre or right at at.x (align -1, 0, 1), its
- * cap top at at.y; squeezed across to fit w; a faint glow round it */
+ * cap top at at.y, at most w wide (Panel::fit: a smaller cap keeps the middle); a faint glow round it */
 static void line(juce::Graphics &g, const juce::String &t, Face f, float cap, juce::Point<float> at, int align,
-                 juce::Colour c = col::oled, float w = 25.7f)
+                 juce::Colour c = col::oled, float w = Panel::TEXT_W)
 {
+    const auto fit = Panel::fit(t, f, cap, w);
     juce::GlyphArrangement ga;
-    ga.addLineOfText(capFont(f, cap), t, 0.0f, 0.0f);
+    ga.addLineOfText(capFont(fit.face, fit.cap), fit.text, 0.0f, 0.0f);
     juce::Path p;
     ga.createPath(p);
     const auto b = p.getBounds();
-    const float squeeze = juce::jmin(1.0f, w / juce::jmax(b.getWidth(), 0.01f));
     /* (the line's start and its baseline on whole pixels, as the panel's print) */
     const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
-    const float x = at.x - b.getWidth() * squeeze * 0.5f * (float)(align + 1), y = at.y + cap;
+    const float x = at.x - b.getWidth() * 0.5f * (float)(align + 1), y = at.y + 0.5f * (cap + fit.cap);
     const float ox = std::round((x - X0) * sc) / sc + X0, oy = std::round((y - Y0) * sc) / sc + Y0;
-    p.applyTransform(juce::AffineTransform::translation(-b.getX(), 0.0f).scaled(squeeze, 1.0f).translated(ox, oy));
+    p.applyTransform(juce::AffineTransform::translation(-b.getX() + ox, oy));
     g.setColour(c.withMultipliedAlpha(0.14f));
     g.strokePath(p, juce::PathStrokeType(0.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setColour(c);
@@ -380,8 +380,7 @@ public:
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the CC menu) */
     void paintMm(juce::Graphics &g) override
     {
-        line(g, text, Face::oled, 2.62f, {window.getCentreX(), window.getY() + 0.89f}, 0, col::oled,
-             window.getWidth() - 1.6f);
+        line(g, text, Face::oled, 2.62f, {window.getCentreX(), window.getY() + 0.89f}, 0, col::oled, Panel::READOUT_W);
     }
     void poll() override
     {
@@ -638,14 +637,19 @@ public:
         using namespace juce;
         auto &proc = panel.proc;
         int l = panel.layer();
-        /* the text's area on the glass and its sizes (reference.md section 5) */
-        const float left = 234.1f, right = 259.8f, mid = 0.5f * (left + right), small = 2.62f, large = 3.4f;
+        /* the text column centred on GLASS; the sizes from reference.md section 5 */
+        const float mid = GLASS.getCentreX(), left = mid - 0.5f * Panel::TEXT_W, right = mid + 0.5f * Panel::TEXT_W;
+        const float small = 2.62f, large = 3.4f;
         auto page = panel.page;
         if (page == Panel::P_HOME) {
-            /* the program and the layer, the tempo; the name, a rule; the parameter in hand and its value */
+            /* the program and the layer, the tempo (CMP while comparing); the name, a rule; the parameter in hand and
+             * its value */
             const String number = proc.programNumber(proc.getCurrentProgram()) + (l ? " B" : " A");
-            line(g, number + (proc.compare ? " CMP" : ""), Face::condensed, 3.3f, {left, 23.9f}, -1, col::oled, 18.0f);
-            line(g, String((int)std::lround(proc.bpmNow.load())), Face::bold, small, {right, 24.58f}, 1);
+            line(g, number, Face::condensed, 3.3f, {left, 23.9f}, -1, col::oled, 18.0f);
+            String tempo((int)std::lround(proc.bpmNow.load()));
+            if (proc.compare)
+                tempo = "CMP";
+            line(g, tempo, Face::bold, small, {right, 24.58f}, 1);
             line(g, proc.programName(), Face::oled, small, {left, 28.9f}, -1);
             g.setColour(col::oled);
             g.fillRect(snapped(g, {left, 33.0f, right - left, 0.3f}));
@@ -843,6 +847,36 @@ Panel::~ReevesPanel()
     if (dialog != nullptr)                       /* (an open WRITE dialog goes with the editor: it uses its look) */
         delete dialog.getComponent();
     setLookAndFeel(nullptr);
+}
+
+/* the short forms fit() takes */
+const std::pair<const char *, const char *> SHORT[] = {{"Destination", "Dest"}, {"Amount", "Amt"}, {"Track", "Trk"},
+                                                       {"Reset", "Rst"}};
+constexpr float FIT_FLOOR = 2.2f;
+
+Panel::Fit Panel::fit(const juce::String &t, Face f, float cap, float w)
+{
+    const auto inkWidth = [](const juce::String &s, Face face, float c) {
+        juce::GlyphArrangement ga;
+        ga.addLineOfText(capFont(face, c), s, 0.0f, 0.0f);
+        juce::Path p;
+        ga.createPath(p);
+        return p.getBounds().getWidth();
+    };
+    if (inkWidth(t, f, cap) <= w)
+        return {t, f, cap, false};
+    juce::String brief = t;
+    for (const auto &[word, shortWord] : SHORT)
+        brief = brief.replace(word, shortWord);
+    const Face cut = f == Face::bold ? Face::condensed : f;
+    for (const auto &s : {t, brief})
+        for (const float c : {cap, 4.2f, 3.4f, 2.62f, FIT_FLOOR})
+            if (c <= cap && inkWidth(s, cut, c) <= w)
+                return {s, cut, c, false};
+    const auto dots = juce::String::fromUTF8("\xe2\x80\xa6");
+    while (brief.isNotEmpty() && inkWidth(brief.trimEnd() + dots, cut, FIT_FLOOR) > w)
+        brief = brief.dropLastCharacters(1);
+    return {brief.trimEnd() + dots, cut, FIT_FLOOR, true};
 }
 
 juce::String Panel::valueText(int l, int p, int v) const

@@ -62,6 +62,16 @@ public:
     void writtenMessage(const ReevesProcessor::Written &w, int slot);
     bool folderButton(int result);               /* Folder or Import...: true if handled */
     juce::String valueText(int l, int p, int v) const;
+    /* how a display line fits a slot (a cut, a cap, a width in mm): Bold's condensed cut, then caps down to 2.2 mm,
+     * then a short form, then an ellipsis */
+    struct Fit {
+        juce::String text;
+        rvui::Face face;
+        float cap;
+        bool cut;
+    };
+    static Fit fit(const juce::String &, rvui::Face, float cap, float w);
+    static constexpr float TEXT_W = 27.3f, READOUT_W = 18.4f;   /* (the display's lines; a readout's) */
 
     int lfoSel = 0, modSlot = 0, track = 0, step = 0;
     int shownLayer = 0, shownParam = -1;
