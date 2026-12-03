@@ -51,7 +51,6 @@ public:
     Page page = P_HOME;
     int item = 0;
     std::vector<Entry> entries() const;
-    Entry layerEntry(int l, int p, const char *label = nullptr) const;
     Entry globalEntry(const char *id, const char *label) const;   /* the program's and the plugin's parameters */
     void openPage(Page p, int at = 0);
     void parameterTurn(int d);
@@ -59,7 +58,6 @@ public:
     void touch(int layerIdx, int p);                 /* a layer's parameter in hand */
     void touchGlobal(juce::RangedAudioParameter *);
     void entryMenu(juce::Rectangle<int> screen);    /* the current line's choices, as a menu */
-    void valueMenu(const Entry &e, juce::Rectangle<int> screen);
     void programMenu(juce::Rectangle<int> screen);
     void stepProgram(int d);                         /* the next or the previous program, wrapping at both ends */
     void writeDialog();

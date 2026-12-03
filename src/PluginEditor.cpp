@@ -389,10 +389,34 @@ public:
         text = t;
         repaint();
     }
-    void mouseDown(const juce::MouseEvent &e) override
+    void mouseDown(const juce::MouseEvent &click) override
     {
-        if (!ccMenu(*this, e, param))
-            panel.valueMenu(entry(), getScreenBounds());
+        if (ccMenu(*this, click, param))
+            return;
+        const auto e = entry();
+        juce::PopupMenu m;
+        m.addSectionHeader(e.label);
+        const int cur = e.get();
+        juce::Component::SafePointer<Panel> self(&panel);
+        const auto options = juce::PopupMenu::Options().withTargetScreenArea(getScreenBounds()).withMinimumWidth(180);
+        const auto pick = [self, e](int r) {
+            if (self && r > 0)
+                e.set(e.lo + r - 1);
+        };
+        if (e.hi - e.lo <= 64) {
+            for (int v = e.lo; v <= e.hi; v++)
+                m.addItem(v - e.lo + 1, e.text(v), true, v == cur);
+            m.showMenuAsync(options, pick);
+            return;
+        }
+        for (int g0 = e.lo; g0 <= e.hi; g0 += 32) {   /* a long range: in groups of 32 */
+            juce::PopupMenu sub;
+            const int g1 = juce::jmin(e.hi, g0 + 31);
+            for (int v = g0; v <= g1; v++)
+                sub.addItem(v - e.lo + 1, e.text(v), true, v == cur);
+            m.addSubMenu(e.text(g0) + "  ..  " + e.text(g1), sub, true, nullptr, cur >= g0 && cur <= g1);
+        }
+        m.showMenuAsync(options, pick);
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
@@ -827,19 +851,6 @@ void Panel::touchGlobal(juce::RangedAudioParameter *p)
         page = P_HOME;
 }
 
-Panel::Entry Panel::layerEntry(int l, int p, const char *label) const
-{
-    auto *self = const_cast<Panel *>(this);
-    Entry e;
-    e.label = label ? label : LAYER[p].name;
-    e.lo = LAYER[p].lo;
-    e.hi = LAYER[p].hi;
-    e.get = [self, l, p] { return self->proc.value(l, p); };
-    e.set = [self, l, p](int v) { self->proc.setValue(l, p, v); };
-    e.text = [self, l, p](int v) { return self->valueText(l, p, v); };
-    return e;
-}
-
 /* its values from 0: a stepped one's steps, the volume's in 101 */
 Panel::Entry Panel::globalEntry(const char *id, const char *label) const
 {
@@ -865,7 +876,16 @@ std::vector<Panel::Entry> Panel::entries() const
     std::vector<Entry> es;
     int l = layer();
     auto *self = const_cast<Panel *>(this);
-    auto pe = [&](int p, const char *label = nullptr) { es.push_back(layerEntry(l, p, label)); };
+    auto pe = [&](int p, const char *label = nullptr) {
+        Entry e;
+        e.label = label ? label : LAYER[p].name;
+        e.lo = LAYER[p].lo;
+        e.hi = LAYER[p].hi;
+        e.get = [self, l, p] { return self->proc.value(l, p); };
+        e.set = [self, l, p](int v) { self->proc.setValue(l, p, v); };
+        e.text = [self, l, p](int v) { return self->valueText(l, p, v); };
+        es.push_back(e);
+    };
     switch (page) {
     case P_MISC:
         for (int p : {L_PGM_VOL, L_UNI_MODE, L_UNI_DETUNE, L_KEY_MODE, L_PB_RANGE, L_GLIDE_MODE, L_O1_GLIDE, L_O2_GLIDE,
@@ -1027,11 +1047,8 @@ void Panel::entryMenu(juce::Rectangle<int> screen)
     auto es = entries();
     if (es.empty())
         return;
-    valueMenu(es[(size_t)juce::jlimit(0, (int)es.size() - 1, item)], screen);
-}
-
-void Panel::valueMenu(const Entry &e, juce::Rectangle<int> screen)
-{
+    int it = juce::jlimit(0, (int)es.size() - 1, item);
+    auto e = es[(size_t)it];
     juce::PopupMenu m;
     m.addSectionHeader(e.label);
     if (e.hi - e.lo > 60 && !e.text) {
@@ -1695,7 +1712,13 @@ void Panel::buildEdit()
                         globalEntry(id, "").hi + 1, q->getNormalisableRange().start < 0.0f, false};
             }
             const int n = LAYER[p].hi - LAYER[p].lo + 1;
-            return {[this, p] { return proc.lp(layer(), p); }, [this, p] { return layerEntry(layer(), p); },
+            return {[this, p] { return proc.lp(layer(), p); },
+                    [this, p] {
+                        const int l = layer();
+                        return Entry{LAYER[p].name, [this, l, p] { return proc.value(l, p); },
+                                     [this, l, p](int v) { proc.setValue(l, p, v); }, LAYER[p].lo, LAYER[p].hi,
+                                     [this, l, p](int v) { return valueText(l, p, v); }};
+                    },
                     [this, p] { touch(layer(), p); }, n, LAYER[p].kind == K_SIGNED,
                     (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE};
         }();
