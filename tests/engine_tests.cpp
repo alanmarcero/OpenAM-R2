@@ -2388,8 +2388,8 @@ static void effectFacts()
     }
 }
 
-/* layer A's arp on a triangle with no release tail, at 60 BPM quarter notes: a step is 1 s */
-static void arpSetUp(Engine &e, int mode, int range)
+/* layer A on a triangle with no release tail, at 60 BPM quarter notes (a step is 1 s), with these parameters */
+static void stepSetUp(Engine &e, std::initializer_list<std::array<int, 2>> params)
 {
     Program p;
     programInit(p);
@@ -2397,9 +2397,8 @@ static void arpSetUp(Engine &e, int mode, int range)
     p.layer[0][L_AREL] = 0;
     p.layer[0][L_BPM] = 60;
     p.layer[0][L_DIVIDE] = DV_QUARTER;
-    p.layer[0][L_ARP_ON] = 1;
-    p.layer[0][L_ARP_MODE] = (int16_t)mode;
-    p.layer[0][L_ARP_RANGE] = (int16_t)range;
+    for (const auto &pv : params)
+        p.layer[0][pv[0]] = (int16_t)pv[1];
     e.prepare(48000.0);
     e.setProgram(p);
     e.host(false, 0.0, 120.0, false);
@@ -2449,7 +2448,7 @@ static void voiceFacts()
     /* octaves in Assign (P08 manual 1.3 p.31; Tetra manual 1.3 p.27): each key, then its copy an octave up */
     {
         Engine e;
-        arpSetUp(e, AM_ASSIGN, 1);
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_ASSIGN}, {L_ARP_RANGE, 1}});
         e.noteOn(48, 1.0f);
         e.noteOn(52, 1.0f);
         e.noteOn(55, 1.0f);
@@ -2459,7 +2458,7 @@ static void voiceFacts()
     /* HOLD with the arp (Rev2 UG 1.2.4 p.40, p.59): released keys keep arpeggiating and a new key joins */
     {
         Engine e;
-        arpSetUp(e, AM_UP, 0);
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}});
         e.hold(true);
         e.noteOn(48, 1.0f);
         e.noteOn(52, 1.0f);
@@ -2475,10 +2474,7 @@ static void voiceFacts()
     /* the arp in Key Step (OS log 1.1.5.9.7): each arp note steps the gated sequence */
     {
         Engine e;
-        arpSetUp(e, AM_UP, 0);
-        e.setParam(0, L_SEQ_TYPE, ST_GATED);
-        e.setParam(0, L_SEQ_MODE, GS_KEYSTEP);
-        e.setParam(0, L_SEQ_ON, 1);
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_SEQ_TYPE, ST_GATED}, {L_SEQ_MODE, GS_KEYSTEP}, {L_SEQ_ON, 1}});
         const int before = e.seqStep(0);
         e.noteOn(48, 1.0f);
         run(e, 3 * 48000);
