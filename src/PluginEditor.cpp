@@ -534,6 +534,7 @@ public:
                 }
         const int span = juce::jmax(hi - lo + 3, 25), bottom = lo > hi ? 48 : (lo + hi - span + 1) / 2;
         const float w = glass.getWidth() / (float)PSEQ_STEPS, h = glass.getHeight() / (float)span;
+        const float bar = juce::jmax(h - 0.3f, 0.8f);   /* (a note at least 0.8 mm tall, however wide the span) */
         const bool rec = proc.recording[l].load();
         const int now = rec ? proc.recStepNow[l].load() : proc.seqStepNow[l].load();
         if (now >= 0) {
@@ -555,9 +556,10 @@ public:
             for (int k = 0; k < PSEQ_NOTES; k++) {
                 if (notes[k] < 2)
                     continue;
-                const float y = glass.getBottom() - h * (float)(notes[k] - 2 - bottom + 1);
+                /* (its row's middle) */
+                const float y = glass.getBottom() - h * ((float)(notes[k] - 2 - bottom) + 0.5f);
                 g.setColour(col::oled.withAlpha(dim * (0.35f + 0.65f * (float)vels[k] / 127.0f)));
-                g.fillRect(juce::Rectangle<float>(glass.getX() + w * (float)i + 0.3f, y + 0.15f, w - 0.6f, h - 0.3f));
+                g.fillRect(juce::Rectangle<float>(w - 0.6f, bar).withCentre({glass.getX() + w * ((float)i + 0.5f), y}));
             }
         }
         if (s.length == 0)
