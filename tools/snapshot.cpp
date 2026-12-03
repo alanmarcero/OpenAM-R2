@@ -322,6 +322,37 @@ int main(int argc, char **argv)
         check(hostMoves && proc.editLayer.load() == 0 && proc.progValue(rv::G_EDIT_B) == 0,
               "the host's edit_b sets EDIT LAYER, and a recalled program sets both to layer A");
     }
+    {
+        /* Pressure +24 to cutoff, and TRANSPOSE +1: key 48 plays note 60 */
+        proc.loadBasicProgram();
+        proc.setValue(0, rv::L_CUTOFF, 60);
+        proc.setValue(0, rv::L_POLE4, 0);
+        proc.setValue(0, rv::L_AT_AMT, 127 + 24);
+        proc.setValue(0, rv::L_AT_DST, rv::MD_CUTOFF);
+        auto *tr = proc.apvts.getParameter("transpose");
+        tr->setValueNotifyingHost(tr->convertTo0to1(1.0f));
+        auto level = [&](std::initializer_list<juce::MidiMessage> list) {   /* the peak 20 blocks after list */
+            send(list);
+            float peak = 0.0f;
+            for (int b = 0; b < 40; b++)
+                if (const float m = block({}); b >= 20)
+                    peak = juce::jmax(peak, m);
+            return peak;
+        };
+        level({juce::MidiMessage::noteOn(1, 48, (juce::uint8)100)});
+        const float held = level({});            /* (past the amp envelope's decay) */
+        const float other = level({juce::MidiMessage::aftertouchChange(1, 50, 127)});
+        const float own = level({juce::MidiMessage::aftertouchChange(1, 48, 127)});
+        const float cleared = level({juce::MidiMessage::controllerEvent(1, 121, 0)});
+        const float bright = level({juce::MidiMessage::controllerEvent(1, 74, 127)});
+        const float back = level({juce::MidiMessage::controllerEvent(1, 121, 0)});
+        send({juce::MidiMessage::noteOff(1, 48)});
+        tr->setValueNotifyingHost(tr->convertTo0to1(0.0f));
+        check(std::abs(other / held - 1.0f) < 0.02f && own > 1.5f * held && std::abs(cleared / held - 1.0f) < 0.02f,
+              "with TRANSPOSE, poly pressure reaches the held key's note and no other; CC 121 clears it");
+        check(bright > 1.5f * held && std::abs(back / held - 1.0f) < 0.02f,
+              "CC 74 at 127 opens the filter, and CC 121 closes it again");
+    }
     std::printf("host checks: %d failed\n", fails);
 
     if (argc > 4)

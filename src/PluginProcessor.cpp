@@ -680,8 +680,10 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         engine.bend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
     else if (m.isChannelPressure())
         engine.pressure((float)m.getChannelPressureValue() / 127.0f);
-    else if (m.isAftertouch())
-        engine.pressure((float)m.getAfterTouchValue() / 127.0f);
+    else if (m.isAftertouch()) {
+        if (const int note = keyNote[(size_t)m.getNoteNumber()]; note >= 0)   /* (the key after TRANSPOSE) */
+            engine.polyPressure(note, (float)m.getAfterTouchValue() / 127.0f);
+    }
     else if (m.isSustainPedalOn() || m.isSustainPedalOff())
         engine.sustain(m.isSustainPedalOn());
     else if (m.isProgramChange())
@@ -704,6 +706,7 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         case 4: engine.foot(v); break;
         case 7: midiVolume.store(v); break;
         case 11: engine.expression(v); break;
+        case 74: engine.brightness(v); break;
         case 120:
             engine.panic();
             keysUp();
@@ -716,9 +719,12 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
             engine.bend(0.0f);
             engine.modWheel(0.0f);
             engine.pressure(0.0f);
+            for (int note = 0; note < 128; note++)
+                engine.polyPressure(note, 0.0f);
             engine.breath(0.0f);
             engine.foot(0.0f);
             engine.expression(0.0f);
+            engine.brightness(0.0f);
             engine.sustain(false);
             midiVolume.store(1.0f);
             break;

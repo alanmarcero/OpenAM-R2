@@ -441,6 +441,7 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
     bool fresh = v.e[1].st == ES_IDLE;
     v.layer = l;
     v.key = key;
+    v.press = v.pressTo = 0.0f;
     v.note = note;
     v.vel = vel;
     v.uniDet = det;
@@ -546,6 +547,7 @@ void Engine::unisonUpdate(int l, bool strike)
             pick = i;
     }
     int note = ly.keys[pick];
+    ly.uniKey = note;
     float vel = ly.keyVel[pick];
     /* the voices: N stacked (or the chord's notes) */
     int c = cap(l), base = prog.prog[G_LAYER_MODE] == LM_SINGLE ? 0 : l * (nVoices / 2);
@@ -634,9 +636,17 @@ void Engine::hold(bool on)
 void Engine::bend(float v) { bendV = clampf(v, -1.0f, 1.0f); }
 void Engine::modWheel(float v) { mwV = clampf(v, 0.0f, 1.0f); }
 void Engine::pressure(float v) { prV = clampf(v, 0.0f, 1.0f); }
+/* estimate: a key's pressure reaches the voices it plays, a unison stack too, but not the arp's or a sequence's */
+void Engine::polyPressure(int key, float v)
+{
+    for (auto &vo : V)
+        if (vo.key == key || (vo.key == K_UNI && L_[vo.layer].uniKey == key))
+            vo.pressTo = clampf(v, 0.0f, 1.0f);
+}
 void Engine::breath(float v) { brV = clampf(v, 0.0f, 1.0f); }
 void Engine::foot(float v) { ftV = clampf(v, 0.0f, 1.0f); }
 void Engine::expression(float v) { exV = clampf(v, 0.0f, 1.0f); }
+void Engine::brightness(float v) { brightV = clampf(v, 0.0f, 1.0f); }
 
 void Engine::allOff()
 {
@@ -1217,7 +1227,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     src[MS_ENV3] = v.e[2].v;
     src[MS_PITCHBEND] = ctl[0];
     src[MS_MODWHEEL] = ctl[1];
-    src[MS_PRESSURE] = ctl[2];
+    v.press = flushDn(v.press + (v.pressTo - v.press) * ctlK);
+    src[MS_PRESSURE] = std::max(ctl[2], v.press);   /* estimate: the larger of the channel's and the key's pressure */
     src[MS_BREATH] = ctl[3];
     src[MS_FOOT] = ctl[4];
     src[MS_EXPRESSION] = ctl[5];
@@ -1297,7 +1308,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.kCut += (((float)P[L_CUTOFF] - cut20) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
-    float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 120.0f);   /* a semitone a unit */
+    /* a semitone a unit; estimate: CC 74 adds 0 to 127 */
+    float cutU = v.kCut + (d[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
     /* estimate: KEY AMOUNT scales oscillator 1's gliding note from MIDI note 0 */
     float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f;
     float envOct = famt * (0.96f / 12.0f);   /* estimate: 0.96 semitone a step, from REEVES with no source */
@@ -1517,9 +1529,10 @@ void Engine::chunk()
     const float dt = (float)CH / sr;
     /* estimate: the wheels, the pressure and the pedals glide (5 ms): no steps in the pitch, no crackle in a filter */
     {
-        const float in[6] = {bendV, mwV, prV, brV, ftV, exV}, kc = 1.0f - std::exp(-dt / 0.005f);
-        for (int i = 0; i < 6; i++)
-            ctl[i] = flushDn(ctl[i] + (in[i] - ctl[i]) * kc);
+        const float in[7] = {bendV, mwV, prV, brV, ftV, exV, brightV};
+        ctlK = 1.0f - std::exp(-dt / 0.005f);
+        for (int i = 0; i < 7; i++)
+            ctl[i] = flushDn(ctl[i] + (in[i] - ctl[i]) * ctlK);
     }
     for (int l = 0; l < 2; l++) {
         Layer &ly = L_[l];

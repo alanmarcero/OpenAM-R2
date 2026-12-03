@@ -54,9 +54,11 @@ public:
     void bend(float v);                          /* -1..1 */
     void modWheel(float v);                      /* 0..1 */
     void pressure(float v);
+    void polyPressure(int key, float v);         /* one key's pressure (poly aftertouch): the voices it plays */
     void breath(float v);
     void foot(float v);
     void expression(float v);
+    void brightness(float v);                    /* CC 74, 0..1 */
     void allOff();
     void panic();
     /* the host's transport: playing, its position (quarters), its tempo; sync: follow it (else the layers' BPM) */
@@ -120,7 +122,7 @@ private:
         float pvel = 0.0f, pdet = 0.0f;
         bool pend = false;
         float panSlot = 0.0f;                    /* its place in PAN SPREAD (-1..1) */
-        float press = 0.0f;
+        float press = 0.0f, pressTo = 0.0f;      /* its key's pressure (poly aftertouch), gliding to pressTo */
         float lastOut = 0.0f;                    /* its last output sample: the Audio Out source */
     };
 
@@ -133,6 +135,7 @@ private:
         int8_t keys[NKEYS];
         float keyVel[NKEYS];
         int nKeys = 0;
+        int uniKey = -1;                         /* the held key the unison plays */
         int lastNote = 60;
         float lastPitch = 60.0f;
         bool anyHeld = false;
@@ -170,8 +173,9 @@ private:
     float vol = volumeGain(VOLUME_DEFAULT), volNow = volumeGain(VOLUME_DEFAULT);
     const float *tab = nullptr;
     uint32_t ageN = 0, noiseSeed = 0x2545F491u;
-    float bendV = 0, mwV = 0, prV = 0, brV = 0, ftV = 0, exV = 0;
-    float ctl[6] = {};                           /* the same, gliding (chunk) */
+    float bendV = 0, mwV = 0, prV = 0, brV = 0, ftV = 0, exV = 0, brightV = 0;
+    float ctl[7] = {};                           /* the same, gliding (chunk) */
+    float ctlK = 0.0f;                           /* the glide's step this chunk */
     float dcR = 0.999f;
     bool susOn = false, holdOn = false;   /* estimate: HOLD is not program data */
     bool hostPlaying = false, hostSync = true;

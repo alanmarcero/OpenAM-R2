@@ -1662,6 +1662,78 @@ static void modulationFacts()
         CHECK(loud > 0.01f && quiet > 0.1f * loud,
               "'08 pulse at 50, LFO triangle 127 on its shape: 5 ms rms %.4f to %.4f", quiet, loud);
     }
+    /* Pressure +24 to cutoff, on the 2-pole filter */
+    Program pressed = tri;
+    pressed.layer[0][L_CUTOFF] = 60;
+    pressed.layer[0][L_POLE4] = 0;
+    pressed.layer[0][L_AT_AMT] = 127 + 24;
+    pressed.layer[0][L_AT_DST] = MD_CUTOFF;
+    auto sidePower = [](Engine &e, float out[2]) {   /* 0.1 s: the left's and the right's power */
+        std::vector<float> L(4800), R(4800);
+        e.render(L.data(), R.data(), 4800);
+        out[0] = out[1] = 0.0f;
+        for (int i = 0; i < 4800; i++) {
+            out[0] += L[i] * L[i];
+            out[1] += R[i] * R[i];
+        }
+    };
+    /* estimate: poly pressure acts per voice, as the larger of the key's and the channel's */
+    {
+        Program p = pressed;
+        p.layer[0][L_PAN_SPREAD] = 127;          /* (keys 48 and 52 on opposite sides) */
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(48, 1.0f);
+        e.noteOn(52, 1.0f);
+        run(e, 4800);
+        float none[2], poly[2], both[2];
+        sidePower(e, none);
+        e.polyPressure(52, 1.0f);
+        run(e, 2400);
+        sidePower(e, poly);
+        e.pressure(1.0f);
+        run(e, 2400);
+        sidePower(e, both);
+        const int k = poly[1] / none[1] > poly[0] / none[0] ? 1 : 0, o = 1 - k;   /* (k: key 52's side) */
+        CHECK(poly[k] / none[k] > 2.0f && std::fabs(poly[o] / none[o] - 1.0f) < 0.02f && both[o] / none[o] > 2.0f
+                  && std::fabs(both[k] / poly[k] - 1.0f) < 0.02f,
+              "poly pressure on 52: its side x%.2f, 48's x%.3f; then channel pressure: 48's x%.2f, 52's x%.3f",
+              poly[k] / none[k], poly[o] / none[o], both[o] / none[o], both[k] / poly[k]);
+    }
+    /* in UNISON the stack takes the pressure of the key it plays */
+    {
+        Program p = pressed;
+        p.layer[0][L_UNISON] = 1;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.noteOn(48, 1.0f);
+        run(e, 4800);
+        const float none = run(e, 4800).rms;
+        e.polyPressure(48, 1.0f);
+        run(e, 2400);
+        const float poly = run(e, 4800).rms;
+        CHECK(poly > 1.4f * none, "UNISON: poly pressure on its key moves the rms from %.4f to %.4f", none, poly);
+    }
+    /* CC 74 (estimate: 0 to 127 cutoff steps): at 127 with CUTOFF 20 it plays as CUTOFF 147 */
+    {
+        auto held = [](const Program &p, float bright) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.brightness(bright);
+            e.noteOn(57, 1.0f);
+            run(e, 4800);
+            return run(e, 4800).rms;
+        };
+        Program dark = tri, open = tri;
+        dark.layer[0][L_CUTOFF] = 20;
+        open.layer[0][L_CUTOFF] = 147;
+        const float lit = held(dark, 1.0f), set = held(open, 0.0f), unlit = held(dark, 0.0f);
+        CHECK(std::fabs(lit / set - 1.0f) < 0.01f && unlit < 0.5f * set,
+              "CC 74 at 127 on CUTOFF 20: rms %.4f; CUTOFF 147: %.4f; CC 74 at 0: %.4f", lit, set, unlit);
+    }
 }
 
 /* a mono signal through one effect at 48 kHz: the left output */
