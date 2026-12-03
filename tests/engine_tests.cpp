@@ -1418,7 +1418,69 @@ static void envelopeFacts()
 
 static void modulationFacts() {}
 
-static void effectFacts() {}
+static void effectFacts()
+{
+    /* thirteen types, stored 1-13 with 0 off, in the manual's order */
+    std::string types;
+    for (const char *name : FXTYPE_NAME)
+        types += std::string(name) + ",";
+    CHECK(types == "Off,Delay Mono,DDL Stereo,BBD Delay,Chorus,Phaser High,Phaser Low,Phaser Mst,Flanger 1,Flanger 2,"
+                   "Reverb,Ring Mod,Distortion,HP Filter,",
+          "fx types: %s", types.c_str());
+    /* the basic program's effect block on both layers: off, type 0, mix 64, P1 100, P2 100, clock sync off, an 8th */
+    Program basic;
+    programInit(basic);
+    for (const int16_t *L : basic.layer)
+        CHECK(L[L_FX_ON] == 0 && L[L_FX_TYPE] == FX_OFF && L[L_FX_MIX] == 64 && L[L_FX_P1] == 100 &&
+                  L[L_FX_P2] == 100 && L[L_FX_CLK] == 0 && L[L_FX_SYNC] == 3,
+              "fx: the basic program's effect block");
+    /* P1 0-255, P2 and MIX 0-127 */
+    CHECK(LAYER[L_FX_P1].lo == 0 && LAYER[L_FX_P1].hi == 255 && LAYER[L_FX_P2].lo == 0 && LAYER[L_FX_P2].hi == 127 &&
+              LAYER[L_FX_MIX].lo == 0 && LAYER[L_FX_MIX].hi == 127,
+          "fx: parameter ranges");
+    /* the last three of 53 destinations */
+    const std::string fxDests = std::string(MODDST_NAME[50]) + "," + MODDST_NAME[51] + "," + MODDST_NAME[52];
+    CHECK(NMODDST == 53 && MD_FX_MIX == 50 && MD_FX_P1 == 51 && MD_FX_P2 == 52 &&
+              fxDests == "FX Mix,FX Param 1,FX Param 2",
+          "fx: destinations %s", fxDests.c_str());
+    /* a Rev2 program's bytes 115-121 (layer B 1139-1145), kept while the effect is off (layer A) */
+    {
+        const int param[7] = {L_FX_TYPE, L_FX_ON, L_FX_MIX, L_FX_P1, L_FX_P2, L_FX_CLK, L_FX_SYNC};
+        const uint8_t bytes[2][7] = {{FX_CHORUS, 0, 90, 250, 33, 1, 9}, {FX_DISTORTION, 1, 17, 201, 120, 0, 2}};
+        std::vector<uint8_t> raw(2046, 0);
+        for (int l = 0; l < 2; l++)
+            std::copy(bytes[l], bytes[l] + 7, raw.begin() + 115 + 1024 * l);
+        Program p;
+        rev2ToProgram(raw.data(), p);
+        for (int l = 0; l < 2; l++)
+            for (int k = 0; k < 7; k++)
+                CHECK(p.layer[l][param[k]] == bytes[l][k], "rev2 syx: byte %d reads %d, not %d", 115 + 1024 * l + k,
+                      p.layer[l][param[k]], bytes[l][k]);
+    }
+    /* the '08 has no effects: Alan's programs convert with the effect off, and no '08 byte reaches an FX destination */
+    {
+        const std::vector<uint8_t> bank = fileBytes(OPENAMR2_BANK);
+        const auto dumps = p08ReadSyx(bank.data(), bank.size());
+        int on = 0;
+        for (const auto &d : dumps) {
+            Program p;
+            p08ToProgram(d.raw.data(), p);
+            on += (p.layer[0][L_FX_ON] || p.layer[0][L_FX_TYPE]) + (p.layer[1][L_FX_ON] || p.layer[1][L_FX_TYPE]);
+        }
+        CHECK(dumps.size() == 128 && on == 0, "'08 bank: %zu programs, %d layers with an effect", dumps.size(), on);
+        int reach = 0;
+        for (int v = 0; v < 256; v++) {
+            const std::vector<uint8_t> raw(P08_BYTES, (uint8_t)v);
+            Program p;
+            p08ToProgram(raw.data(), p);
+            for (int q = 0; q < NLAYER; q++)
+                if (LAYER[q].choice == MODDST_NAME)
+                    reach += (p.layer[0][q] >= MD_FX_MIX && p.layer[0][q] <= MD_FX_P2) +
+                             (p.layer[1][q] >= MD_FX_MIX && p.layer[1][q] <= MD_FX_P2);
+        }
+        CHECK(reach == 0, "'08: %d destinations reach the effect", reach);
+    }
+}
 
 static void voiceFacts() {}
 
