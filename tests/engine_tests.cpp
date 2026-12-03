@@ -600,6 +600,19 @@ static float heldRms(const Program &p, int note)
     return run(e, 24000).rms;
 }
 
+/* renders 0.1 s and returns the left side's share of its power */
+static float leftShare(Engine &e)
+{
+    std::vector<float> L(4800), R(4800);
+    e.render(L.data(), R.data(), 4800);
+    float l = 0.0f, r = 0.0f;
+    for (int i = 0; i < 4800; i++) {
+        l += L[i] * L[i];
+        r += R[i] * R[i];
+    }
+    return l / (l + r);
+}
+
 static void filterFacts()
 {
     /* the ranges in the Rev2 guide and the '08 manual */
@@ -732,10 +745,29 @@ static void filterFacts()
         CHECK(L == R && *std::max_element(L.begin(), L.end()) > 0.01f, "PAN SPREAD 0: a chord's left and right differ");
     }
 
+    /* PAN SPREAD sends every other voice the other way (Rev2 guide p.28): at 127 a first note plays on one side only,
+     * and a second fills the other */
+    {
+        Program spread;
+        programInit(spread);
+        spread.layer[0][L_PAN_SPREAD] = 127;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(spread);
+        e.noteOn(60, 1.0f);
+        run(e, 4800);
+        const float one = leftShare(e);
+        e.noteOn(67, 1.0f);
+        run(e, 4800);
+        const float two = leftShare(e);
+        CHECK(std::min(one, 1.0f - one) < 1e-4f && std::fabs(two - 0.5f) < 0.3f,
+              "PAN SPREAD 127: one note leaves %.5f of the power on the left, two notes %.3f", one, two);
+    }
+
     /* Pan Mod Mode Fixed pans the whole layer (Rev2 guide p.65): the mod wheel to Pan at +127 plays hard right, at
      * -127 hard left */
     {
-        auto leftShare = [](int amount) {
+        auto wheelToPan = [](int amount) {
             Program fixed;
             programInit(fixed);
             fixed.layer[0][L_PAN_MODE] = 1;   /* Fixed */
@@ -747,16 +779,9 @@ static void filterFacts()
             e.modWheel(1.0f);
             chord(e, true);
             run(e, 4800);
-            std::vector<float> L(4800), R(4800);
-            e.render(L.data(), R.data(), 4800);
-            float l = 0.0f, r = 0.0f;
-            for (int i = 0; i < 4800; i++) {
-                l += L[i] * L[i];
-                r += R[i] * R[i];
-            }
-            return l / (l + r);
+            return leftShare(e);
         };
-        const float hardRight = leftShare(127), hardLeft = leftShare(-127);
+        const float hardRight = wheelToPan(127), hardLeft = wheelToPan(-127);
         CHECK(hardRight < 1e-4f && hardLeft > 1.0f - 1e-4f,
               "Fixed: the wheel to Pan at +127 and -127 leaves %.5f and %.5f of the power on the left", hardRight,
               hardLeft);
