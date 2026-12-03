@@ -765,14 +765,16 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         fifo.finishedRead(n1 + n2);
     }
 
-    /* the host's tempo and position */
-    bool sync = apvts.getRawParameterValue("host_sync")->load() > 0.5f;
+    /* the host's tempo and position; with no tempo (the standalone app) each layer keeps its own BPM */
+    bool sync = false;
     double bpm = 120.0, ppq = 0.0;
     bool playing = false;
     if (auto *ph = getPlayHead())
         if (auto pos = ph->getPosition()) {
-            if (auto b = pos->getBpm())
+            if (auto b = pos->getBpm()) {
                 bpm = *b;
+                sync = apvts.getRawParameterValue("host_sync")->load() > 0.5f;
+            }
             playing = pos->getIsPlaying();
             if (auto q = pos->getPpqPosition())
                 ppq = *q;

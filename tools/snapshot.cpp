@@ -284,6 +284,9 @@ int main(int argc, char **argv)
         check(std::abs(part / full - 64.0f * 64.0f / (127.0f * 127.0f)) < 0.02f && std::abs(back / full - 1.0f) < 0.02f
                   && proc.apvts.getRawParameterValue("volume")->load() == vol,
               "CC 7 at 64 scales a note by (64/127)^2 and CC 121 restores it; the master volume stays");
+        proc.setValue(0, rv::L_BPM, 90);
+        block({});
+        check(proc.bpmNow.load() == 90.0f, "HOST SYNC with no host tempo plays the program's own BPM");
         proc.setCurrentProgram(prog);
     }
     std::printf("host checks: %d failed\n", fails);
