@@ -452,10 +452,30 @@ void ReevesProcessor::sendParams()
         }
     for (int i = 0; i < NPROGRAM; i++) {
         int v = progValue(i);
-        if (v != sentP[i] && follow[(size_t)(2 * NLAYER + i)].load(std::memory_order_relaxed) < 0) {
+        if (i != G_EDIT_B && v != sentP[i] && follow[(size_t)(2 * NLAYER + i)].load(std::memory_order_relaxed) < 0) {
             engine.setProgramParam(i, v);
             sentP[i] = (int16_t)v;
         }
+    }
+    syncEditLayer();
+}
+
+/* EDIT LAYER: the host's edit_b moves editLayer unless editLayer moved too; edit_b and the engine follow editLayer */
+void ReevesProcessor::syncEditLayer()
+{
+    auto &f = follow[(size_t)(2 * NLAYER + G_EDIT_B)];
+    const int host = progValue(G_EDIT_B), asked = f.load();
+    int seen = editSeen;
+    if (asked < 0 && host != hostSeen)
+        editLayer.compare_exchange_strong(seen, host);
+    const int edit = editLayer.load();
+    if (asked < 0 ? edit != host : asked != edit)
+        f.store(edit);                          /* (the timer sets edit_b) */
+    hostSeen = host;
+    editSeen = edit;
+    if (edit != sentP[G_EDIT_B]) {
+        engine.setProgramParam(G_EDIT_B, edit);
+        sentP[G_EDIT_B] = (int16_t)edit;
     }
 }
 
@@ -475,6 +495,8 @@ void ReevesProcessor::setEngineProgram(const Program &p)
             sentL[l][i] = p.layer[l][i];
     for (int i = 0; i < NPROGRAM; i++)
         sentP[i] = p.prog[i];
+    sentP[G_EDIT_B] = (int16_t)editLayer.load();   /* (SINGLE plays the edited layer, not the stored one) */
+    engine.setProgramParam(G_EDIT_B, sentP[G_EDIT_B]);
     started = true;
 }
 
@@ -482,6 +504,7 @@ void ReevesProcessor::setEngineProgram(const Program &p)
 void ReevesProcessor::programChange(int pc)
 {
     const int index = (bankMsb * 128 + bankLsb) * 128 + pc;
+    editLayer = 0;                              /* (now: the CCs after it edit layer A) */
     if (index < NFACTORY)
         setEngineProgram(factory()[(size_t)index]);
     else {
@@ -491,7 +514,6 @@ void ReevesProcessor::programChange(int pc)
     }
     for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
         f.store(-1);
-    editLayer = 0;                              /* (now: the CCs after it edit layer A) */
     pcProgram.store(index);
     pcSeq.fetch_add(1);
 }

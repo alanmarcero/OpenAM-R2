@@ -295,6 +295,33 @@ int main(int argc, char **argv)
         proc.setCurrentProgram(prog);
         check(midiReset && proc.editLayer.load() == 0, "a program change, from MIDI or the host, edits layer A");
     }
+    {
+        /* SINGLE with layer A silent: a note sounds only with EDIT LAYER B on */
+        proc.loadBasicProgram();
+        proc.setValue(0, rv::L_PGM_VOL, 0);
+        auto peak = [&] {
+            send({juce::MidiMessage::noteOn(1, 60, (juce::uint8)100)});
+            float p = 0.0f;
+            for (int b = 0; b < 20; b++)
+                p = juce::jmax(p, block({}));
+            send({juce::MidiMessage::noteOff(1, 60)});
+            return p;
+        };
+        const float a = peak();
+        proc.editLayer = 1;
+        const float b = peak();
+        check(a < 1e-4f && b > 0.01f && proc.progValue(rv::G_EDIT_B) == 1,
+              "in SINGLE, EDIT LAYER B plays layer B alone; the host's edit_b follows");
+        proc.setProgValue(rv::G_EDIT_B, 0);
+        block({});
+        const bool hostMoves = proc.editLayer.load() == 0;
+        proc.editLayer = 1;
+        send({});
+        proc.setCurrentProgram(prog);
+        send({});
+        check(hostMoves && proc.editLayer.load() == 0 && proc.progValue(rv::G_EDIT_B) == 0,
+              "the host's edit_b sets EDIT LAYER, and a recalled program sets both to layer A");
+    }
     std::printf("host checks: %d failed\n", fails);
 
     if (argc > 4)
