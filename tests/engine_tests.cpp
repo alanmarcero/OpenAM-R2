@@ -130,6 +130,40 @@ static float amplitudeAt(const std::vector<float> &x, double hz)
     return (float)(2.0 * std::sqrt(s1 * s1 + s2 * s2 - c * s1 * s2) / (double)x.size());
 }
 
+/* note 48 for 2 s, then 3 s of `to` from its key; 48 lets go just after `to` (legato) or 1 s before */
+static std::vector<float> twoNotes(const Program &p, int to, bool legato)
+{
+    Engine e;
+    e.prepare(48000.0);
+    e.setProgram(p);
+    e.noteOn(48, 1.0f);
+    run(e, 96000);
+    if (!legato) {
+        e.noteOff(48);
+        run(e, 48000);
+    }
+    e.noteOn(to, 1.0f);
+    e.noteOff(48);
+    std::vector<float> L(144000), R(144000);
+    e.render(L.data(), R.data(), 144000);
+    return L;
+}
+
+/* seconds into x (48 kHz) to the first cycle at or above note (rising zero crossing to rising zero crossing) */
+static float secondsToNote(const std::vector<float> &x, float note)
+{
+    float last = -1.0f;
+    for (size_t i = 1; i < x.size(); i++) {
+        if (x[i - 1] >= 0.0f || x[i] < 0.0f)
+            continue;
+        const float at = (float)i - x[i] / (x[i] - x[i - 1]);
+        if (last >= 0.0f && 69.0f + 12.0f * std::log2(48000.0f / (at - last) / 440.0f) >= note)
+            return at / 48000.0f;
+        last = at;
+    }
+    return -1.0f;
+}
+
 /* each area's tests of documented facts, one function an area */
 static void oscillatorFacts()
 {
@@ -172,6 +206,30 @@ static void oscillatorFacts()
         CHECK(std::fabs(at25 - 25.0f) < 2.0f && std::fabs(at75 - 75.0f) < 2.0f, "PULSE 25, 75: %.1f, %.1f %% high",
               at25, at75);
         CHECK(std::fabs(p08At50 - 50.0f) < 2.0f, "'08 mode PULSE 50: %.1f %% high", p08At50);
+    }
+    /* Fixed Time: 12 and 36 semitones take the same time, in poly and as a legato move in UNISON (Rev2 UG p.60) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        p.layer[0][L_AREL] = 0;
+        p.layer[0][L_GLIDE] = 1;
+        p.layer[0][L_GLIDE_MODE] = GM_TIME;
+        p.layer[0][L_O1_GLIDE] = p.layer[0][L_O2_GLIDE] = 90;
+        p.layer[0][L_KEY_MODE] = KM_LAST;
+        Program u = p;
+        u.layer[0][L_UNISON] = 1;
+        /* (halfway: 54 and 66) */
+        const float poly12 = secondsToNote(twoNotes(p, 60, false), 54.0f);
+        const float poly36 = secondsToNote(twoNotes(p, 84, false), 66.0f);
+        const float uni12 = secondsToNote(twoNotes(u, 60, true), 54.0f);
+        const float uni36 = secondsToNote(twoNotes(u, 84, true), 66.0f);
+        std::printf("  Fixed Time 90, halfway through 12 and 36 semitones: %.3f, %.3f s; UNISON legato %.3f, %.3f s\n",
+                    poly12, poly36, uni12, uni36);
+        CHECK(poly12 > 0.1f && std::fabs(poly36 / poly12 - 1.0f) < 0.1f,
+              "Fixed Time: halfway at %.3f s (12 semitones), %.3f s (36)", poly12, poly36);
+        CHECK(uni12 > 0.1f && std::fabs(uni36 / uni12 - 1.0f) < 0.1f,
+              "Fixed Time, UNISON legato: halfway at %.3f s (12 semitones), %.3f s (36)", uni12, uni36);
     }
 }
 

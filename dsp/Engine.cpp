@@ -555,8 +555,10 @@ void Engine::unisonUpdate(int l, bool newKey)
         Voice &v = V[i];
         if (v.layer == l && v.key == K_UNI && (v.gate || v.sus) && !retrig) {
             float tgt = (float)(note + offs[k]);
+            /* Fixed Time: a new note glides from the pitch now, in the glide time */
+            bool retime = tgt != v.t1 && P[L_GLIDE_MODE] >= GM_TIME;
             v.t1 = v.t2 = tgt;
-            if (!(P[L_GLIDE] && (v.gr1 > 0 || v.gr2 > 0))) {
+            if (retime || !(P[L_GLIDE] && (v.gr1 > 0 || v.gr2 > 0))) {
                 const float d = tgt - v.p1;
                 if (P[L_GLIDE] && (P[L_O1_GLIDE] || P[L_O2_GLIDE])) {
                     bool tm = P[L_GLIDE_MODE] >= GM_TIME;
