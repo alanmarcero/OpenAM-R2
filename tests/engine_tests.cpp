@@ -2703,7 +2703,8 @@ static void voiceFacts()
         Program p;
         p08ToProgram(raw.data(), p);
         CHECK(p.layer[0][L_ARP_REPEAT] == 0 && p.layer[0][L_ARP_RELATCH] == 0,
-              "'08 bytes all 1: arp repeats %d, relatch %d, not 0", p.layer[0][L_ARP_REPEAT], p.layer[0][L_ARP_RELATCH]);
+              "'08 bytes all 1: arp repeats %d, relatch %d, not 0", p.layer[0][L_ARP_REPEAT],
+              p.layer[0][L_ARP_RELATCH]);
     }
     /* the '08's sustain pedal in its Arp settings (P08 manual 1.3 p.9): it latches the arp, or sustains without it */
     {
@@ -2734,8 +2735,8 @@ static void voiceFacts()
         e.setParam(0, L_BPM, 300);
         const int high = e.program().layer[0][L_BPM];
         e.setParam(0, L_BPM, 10);
-        CHECK(high == 250 && e.program().layer[0][L_BPM] == 30, "BPM 300 stores %d and BPM 10 stores %d, not 250 and 30",
-              high, e.program().layer[0][L_BPM]);
+        CHECK(high == 250 && e.program().layer[0][L_BPM] == 30,
+              "BPM 300 stores %d and BPM 10 stores %d, not 250 and 30", high, e.program().layer[0][L_BPM]);
     }
     /* tempo per layer (Rev2 UG 1.2.4 p.48; OS log 1.1.5): with HOST SYNC off, a stack's layers keep their own BPM */
     {
@@ -2937,8 +2938,8 @@ static void voiceFacts()
         run(e, 60000);
         const int tied = e.voicesSounding();
         run(e, 48000);
-        CHECK(tied == 4 && e.voicesSounding() == 0, "a 4-note chord, a tie, a rest: %d voices in the tie, %d in the rest",
-              tied, e.voicesSounding());
+        CHECK(tied == 4 && e.voicesSounding() == 0,
+              "a 4-note chord, a tie, a rest: %d voices in the tie, %d in the rest", tied, e.voicesSounding());
     }
     /* recording a tie and a step back (Rev2 UG 1.2.4 p.47): TIE stores a tie in slot 1, BACK goes back a step */
     {
