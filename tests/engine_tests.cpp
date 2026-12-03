@@ -476,6 +476,104 @@ static void oscillatorFacts()
         const float ratio = power(true) / power(false);
         CHECK(std::fabs(ratio - 2.0f) < 0.2f, "NOISE: two notes carry %.2f times one note's power, not 2", ratio);
     }
+    /* OSC SLOP 0 holds the pitch ("very stable, and will not drift"); 127 moves it (Rev2 UG p.20, p.22) */
+    {
+        auto drift = [](int slop) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_SLOP] = (int16_t)slop;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(69, 1.0f);
+            run(e, 4800);
+            const float first = pitchHz(e, 48000.0);
+            run(e, 96000);
+            return 1200.0f * std::log2(pitchHz(e, 48000.0) / first);
+        };
+        const float still = drift(0), moved = drift(127);
+        CHECK(std::fabs(still) < 0.1f && std::fabs(moved) > 1.0f,
+              "OSC SLOP 0, 127: the pitch 3 s on %+.2f, %+.2f cents from the first second", still, moved);
+    }
+    /* OSC SLOP moves each oscillator on its own (Dave Smith, Sound On Sound's Prophet 08 review): two saws in step
+     * beat at 127, so the level of each 50 ms swings */
+    {
+        auto swing = [](int slop) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O2_SHAPE] = SH_SAW;
+            p.layer[0][L_OSC_MIX] = 64;
+            p.layer[0][L_O1_RESET] = p.layer[0][L_O2_RESET] = 1;
+            p.layer[0][L_SLOP] = (int16_t)slop;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(57, 1.0f);
+            run(e, 4800);
+            float lo = 1e9f, hi = 0.0f;
+            for (int w = 0; w < 80; w++) {
+                const float rms = run(e, 2400).rms;
+                lo = std::min(lo, rms);
+                hi = std::max(hi, rms);
+            }
+            return hi / lo - 1.0f;
+        };
+        const float steady = swing(0), beating = swing(127);
+        CHECK(steady < 0.01f && beating > 0.1f, "OSC SLOP 0, 127: two saws' 50 ms level swings %.3f, %.3f", steady,
+              beating);
+    }
+    /* NOTE RESET: on, each note starts its wave at the same point; off, the oscillator runs free (Rev2 UG p.64) */
+    {
+        /* samples from the key to the first rising zero crossing after 10 ms (past the attack and the hiss) */
+        auto firstRise = [](const std::vector<float> &x) {
+            auto rise = [](float a, float b) { return a < 0.0f && b >= 0.0f; };
+            return (int)(std::adjacent_find(x.begin() + 480, x.end(), rise) - x.begin());
+        };
+        auto moved = [&firstRise](bool reset) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_O1_RESET] = reset;
+            p.layer[0][L_AREL] = 0;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            std::vector<float> L(4800), R(4800);
+            e.noteOn(57, 1.0f);
+            e.render(L.data(), R.data(), 4800);
+            const auto first = firstRise(L);
+            e.noteOff(57);
+            run(e, 48000);
+            e.noteOn(57, 1.0f);
+            e.render(L.data(), R.data(), 4800);
+            return std::abs(firstRise(L) - first);
+        };
+        const int on = moved(true), off = moved(false);
+        CHECK(on <= 2 && off > 2, "NOTE RESET on, off: the second note's first rise %d, %d samples from the first's",
+              on, off);
+    }
+    /* GLIDE (Rev2 UG p.59-60): at 0 it has no effect; Fixed Rate takes twice as long for twice the interval; Fixed
+     * Rate A glides when legato */
+    {
+        Program g;
+        programInit(g);
+        g.layer[0][L_O1_SHAPE] = SH_TRI;
+        g.layer[0][L_AREL] = 0;
+        g.layer[0][L_GLIDE] = 1;
+        g.layer[0][L_O1_GLIDE] = g.layer[0][L_O2_GLIDE] = 0;
+        const float none = secondsToNote(twoNotes(g, 72, false), 71.5f);
+        g.layer[0][L_O1_GLIDE] = g.layer[0][L_O2_GLIDE] = 90;
+        /* (halfway: 54 and 60) */
+        const float t12 = secondsToNote(twoNotes(g, 60, false), 54.0f);
+        const float t24 = secondsToNote(twoNotes(g, 72, false), 60.0f);
+        g.layer[0][L_GLIDE_MODE] = GM_RATE_A;
+        const float legato = secondsToNote(twoNotes(g, 72, true), 60.0f);
+        CHECK(none >= 0.0f && none < 0.01f, "GLIDE on at 0: note 72's pitch after %.4f s", none);
+        CHECK(t12 > 0.1f && std::fabs(t24 / t12 - 2.0f) < 0.2f,
+              "Fixed Rate: halfway at %.3f s (12 semitones), %.3f s (24)", t12, t24);
+        CHECK(legato > 0.1f, "Fixed Rate A, legato: halfway through 24 semitones at %.3f s", legato);
+    }
 }
 
 static void filterFacts() {}
