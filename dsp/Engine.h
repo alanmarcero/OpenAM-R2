@@ -125,7 +125,7 @@ private:
     struct Layer {
         const int16_t *P = nullptr;              /* the program's layer */
         Fx fx;
-        float lfoPh[4] = {}, lfoSh[4] = {}, lfoShow[4] = {};
+        float lfoPh[4] = {}, lfoSh[4] = {}, lfoShow[4] = {};   /* estimate: all in phase at power-on */
         uint32_t lfoSeed = 0x9E3779B9u;
         /* keys held (in order), for unison, the arp */
         int8_t keys[NKEYS];

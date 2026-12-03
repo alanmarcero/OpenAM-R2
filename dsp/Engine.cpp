@@ -77,6 +77,7 @@ enum { K_ARP = 1000, K_UNI = 2000, K_SEQ = 3000 };
 /* 24 BASIC PROGRAM voices stay under the safety at the default volume */
 constexpr float VOICE_GAIN = 0.13f;
 
+/* estimate: between two measured points, a straight line on a log scale */
 inline float logInterp(const float *x, const float *y, int n, float v)
 {
     v = clampf(v, x[0], x[n - 1]);
@@ -85,16 +86,17 @@ inline float logInterp(const float *x, const float *y, int n, float v)
         i++;
     return y[i] * std::pow(y[i + 1] / y[i], (v - x[i]) / (x[i + 1] - x[i]));
 }
-/* ATTACK: the time to full level (measured on a Rev2); DECAY the same (estimate) */
+/* ATTACK: the time to full level (measured on a Rev2) */
+/* estimate: DECAY uses these times to fall 40 dB; an '08 uses the same times */
 static const float ATT_V[17] = {0, 7, 15, 23, 31, 39, 47, 55, 63, 71, 79, 87, 95, 103, 111, 119, 127};
 static const float ATT_SEC[17] = {0.003f, 0.010f, 0.031f, 0.075f, 0.135f, 0.195f, 0.260f, 0.390f, 0.605f,
                                   0.735f, 0.950f, 1.260f, 1.830f, 3.060f, 6.080f, 14.22f, 24.66f};
 inline float attSec(float v) { return logInterp(ATT_V, ATT_SEC, 17, v); }
-/* RELEASE: the time to -40 dB (Dafonk's recordings, unverified) */
+/* estimate: RELEASE, the time to -40 dB, from Dafonk's recordings (not published) */
 static const float AREL_V[6] = {0.0f, 23.0f, 40.0f, 64.0f, 96.0f, 127.0f};
 static const float AREL_SEC[6] = {0.04f, 0.095f, 0.249f, 0.758f, 2.469f, 37.0f};
 inline float relSec(float v) { return logInterp(AREL_V, AREL_SEC, 6, v); }
-/* VELOCITY adds to an envelope amount, away from zero (estimate) */
+/* estimate: VELOCITY x velocity adds to an envelope amount, away from zero */
 inline float velAmt(float amt, int velocity, float vel)
 {
     return clampf(amt + (amt < 0.0f ? -1.0f : 1.0f) * (float)velocity * vel, -127.0f, 127.0f);
@@ -122,7 +124,7 @@ inline float reso4(float r)
 }
 /* estimate: the 2-pole's, mild on the Rev2: Q 0.707 to 1.0, as the state variable's damping */
 inline float reso2(float r) { return 1.0f / (0.7071f + 0.2929f * clampf(r, 0.0f, 1.0f)); }
-/* DELAY: 1 s at 64, 6 s at 127 (estimate) */
+/* estimate: DELAY, a curve through 1 s at 64 and 6 s at 127 */
 inline float delaySec(float v) { return 0.24f * (std::pow(1.026f, v) - 1.0f); }
 /* estimate: the glide time, 0.5 ms at 0 to 10 s at 127 */
 inline float glideSec(float v) { return 0.0005f * std::exp2(v * (14.3f / 127.0f)); }
@@ -400,6 +402,7 @@ int Engine::findVoice(int l)
     return best;
 }
 
+/* estimate: a strike keeps the level; DELAY holds it, then the attack rises from it */
 void Engine::envGate(Env &e, const int16_t *P, int base, const Voice &v, int ei)
 {
     float d = delaySec((float)P[base]);
@@ -482,6 +485,7 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
         envGate(v.e[1], P, L_ADEL, v, 1);
         envGate(v.e[2], P, L_E3DEL, v, 2);
         /* the LFOs: KEY SYNC from the start (when no other key is held), else in step with the layer's */
+        /* estimate: KEY SYNC restarts at phase 0 with a new random value; a key held keeps the phase in UNISON only */
         for (int k = 0; k < 4; k++) {
             const int16_t *Q = P + L_LFO1 + k * LFO_N;
             if (Q[LFO_KEY] && (fresh || !legato || P[L_UNISON] == 0)) {
@@ -536,6 +540,8 @@ void Engine::unisonUpdate(int l, bool newKey)
     }
     int note = ly.keys[pick];
     float vel = ly.keyVel[pick];
+    /* estimate: the retrigger modes strike at each change of the keys held, a key let go too; the others move the
+     * voices and leave the envelopes running */
     bool retrig = newKey || km >= KM_LOW_R;
     /* the voices: N stacked (or the chord's notes) */
     int c = cap(l), base = prog.prog[G_LAYER_MODE] == LM_SINGLE ? 0 : l * (nVoices / 2);
@@ -1012,6 +1018,7 @@ void Engine::gatedStep(int l, bool fromKey)
         if (ly.gSlew[t] <= 0.0f)
             ly.gVal[t] = ly.gTarget[t];
     /* NORMAL and NO RESET: each step strikes the envelopes of the keys held, except on a rest */
+    /* estimate: Key Step strikes them too */
     int mode = P[L_SEQ_MODE];
     if (!rest && (mode == GS_NORMAL || mode == GS_NORESET || mode == GS_KEYSTEP))
         for (auto &v : V)
@@ -1024,8 +1031,8 @@ void Engine::gatedStep(int l, bool fromKey)
 }
 
 /* --------------------------------------------------------------- modulation --- */
-/* in quarter notes: division FREQ / 9 (as Edisyn reads the Rev2), in steps of CLOCK DIVIDE, or of a quarter note in
- * '08 mode (one report) */
+/* estimate: a synced cycle in quarter notes, division FREQ / 9 (as Edisyn reads the Rev2), in steps of CLOCK DIVIDE,
+ * or of a quarter note in '08 mode (one report each) */
 double Engine::lfoCycle(const Layer &ly, int k) const
 {
     const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
@@ -1034,13 +1041,15 @@ double Engine::lfoCycle(const Layer &ly, int k) const
 float Engine::lfoHz(const Layer &ly, int k, float extra) const
 {
     const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
+    /* estimate: rate modulation adds to FREQ, a step a unit; a synced LFO ignores it */
     if (Q[LFO_CLK])
         return ly.bpmNow / 60.0f / (float)lfoCycle(ly, k);
     float v = clampf((float)Q[LFO_FREQ] + extra, 0.0f, 150.0f);
-    /* the Rev2's rates, measured (a user's recordings): log-interpolated between the points; above 100 about a
-     * semitone a step, below it irregular; 0 is the manual's 0.022 Hz */
+    /* the Rev2's rates, measured (a user's recordings): above 100 about a semitone a step, below it irregular; 0 is
+     * the manual's 0.022 Hz */
     static const float R[9] = {0.0f, 20.0f, 40.0f, 60.0f, 80.0f, 100.0f, 120.0f, 134.0f, 150.0f};
-    /* estimate: 0.05 Hz at 0 in '08 mode (the '08 manual says 0.033 Hz) */
+    /* estimate: the same on an '08, but 0.05 Hz at 0 (its manual: 0.033 Hz at 0, 8.18 Hz at 90, 261.6 Hz at 150);
+     * between the points a straight line on a log scale */
     const float HZ[9] = {prog.fromP08 ? 0.05f : 0.022f, 0.400f, 1.500f, 3.400f, 5.791f, 14.51f, 46.05f, 102.1f, 250.6f};
     int i = 0;
     while (i < 7 && v > R[i + 1])
@@ -1064,13 +1073,15 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     const int16_t *P = ly.P;
     const float *old = v.dst;                    /* (the last chunk's: what modulates the modulation) */
     float d[NMODDST] = {};
-    /* the LFOs: AMOUNT is a quarter of a matrix amount (measured on pitch, estimated elsewhere) */
+    /* the LFOs: AMOUNT is a quarter of a matrix amount (measured on pitch) */
+    /* estimate: the same on every other destination; AMOUNT sets the peak, not peak to peak */
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
         float amt = clampf((float)Q[LFO_AMT] + old[MD_LFO1_AMT + k] + old[MD_LFO_AMT], 0.0f, 127.0f);
         d[Q[LFO_DEST]] += src[MS_LFO1 + k] * amt * 0.25f;
     }
-    /* ENV 3 */
+    /* estimate: ENV 3 adds amount x level in the destination's own units, as a matrix slot does (on pitch, 2 units a
+     * semitone) */
     {
         float amt = velAmt((float)(P[L_E3_AMT] - 127) + old[MD_ENV3_AMT] + old[MD_ENV_AMT], P[L_E3_VEL], v.vel);
         d[P[L_E3_DEST]] += src[MS_ENV3] * amt;
@@ -1115,14 +1126,18 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
         if (e.dly <= 0.0f)
             e.st = ES_ATT;
     }
+    /* estimate: the attack ends at full level */
     if (e.st == ES_ATT && e.v >= 0.9999f)
         e.st = ES_DEC;
     float sus = (float)Q[3] / 127.0f;
+    /* estimate: REPEAT loops when decay comes within 0.004 of SUSTAIN, from the level there */
     if (ei == 2 && P[L_E3_REPEAT] && e.st == ES_DEC && std::fabs(e.v - sus) < 0.004f + 0.02f * (1.0f - sus) * 0.0f) {
         e.dly = delaySec((float)Q[0]);           /* REPEAT: delay, attack and decay again */
         e.st = e.dly > 0.0f ? ES_DELAY : ES_ATT;
     }
     /* all three envelopes: the attack aims past full to reach it on time */
+    /* estimate: the attack is one pole over 2.5 time constants; decay and release fall 40 dB in their times; a
+     * modulation adds to a stage's value, a step a unit */
     switch (e.st) {
     case ES_ATT: {
         const float c = 2.5f, over = std::exp(-c) / (1.0f - std::exp(-c));
@@ -1160,6 +1175,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
         float hz = lfoHz(ly, k, v.dst[MD_LFO1_FREQ + k] + v.dst[MD_LFO_FREQ]);
         float ph = v.lph[k] + hz * dt;
+        /* estimate: Random takes a new value at each cycle's start, uniform over -1..1 */
         if (ph >= 1.0f) {
             ph -= std::floor(ph);
             v.lsh[k] = rndF(v.seed);
@@ -1283,6 +1299,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     tgt[SM_RES] = pole4 ? reso4(reso) : reso2(reso);   /* (the 4-pole's feedback, or the 2-pole's damping) */
     /* estimate: cutoff x (1 + amount x oscillator 1 at 0..1); oscillator 1 off counts as 1 */
     tgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + d[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f;
+    /* estimate: VELOCITY x velocity adds to the VCA amount */
     tgt[SM_AMT] =
         clampf((float)P[L_AENV_AMT] + d[MD_AENV_AMT] + d[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
     tgt[SM_BASE] = clampf((float)P[L_VCA_LEVEL] / 127.0f + d[MD_VCA] / 127.0f, 0.0f, 1.0f);
@@ -1338,6 +1355,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     for (int s = 0; s < CH; s++) {
         for (int i = 0; i < NSM; i++)
             cur[i] += stp[i];
+        /* estimate: the envelope levels move each sample; their stages, the LFOs and the routing change once a chunk */
         for (int i = 0; i < 3; i++)
             v.e[i].v = clampf(v.e[i].v + (et[i] - v.e[i].v) * ek[i], 0.0f, 1.0f);
         float ae = v.e[1].v;
@@ -1478,7 +1496,8 @@ void Engine::chunk()
             /* (layer B off: its effect's tail still out) */
         }
         clockChunk(l);
-        /* the layer's free-running LFOs (the voices without KEY SYNC start in step with these) */
+        /* estimate: the layer's free-running LFOs; a voice from silence without KEY SYNC takes their phase, then runs
+         * on its own. Synced, the phase follows the clock's position */
         for (int k = 0; k < 4; k++) {
             const int16_t *Q = ly.P + L_LFO1 + k * LFO_N;
             if (Q[LFO_CLK]) {
