@@ -21,10 +21,10 @@ static Store &get()
     if (store == nullptr)
     {
         store = new Store();
-        store->t[0] = juce::Typeface::createSystemTypefaceFor(BinaryData::FiraSansSemiBold_ttf, BinaryData::FiraSansSemiBold_ttfSize);
-        store->t[1] = juce::Typeface::createSystemTypefaceFor(BinaryData::FiraSansBold_ttf, BinaryData::FiraSansBold_ttfSize);
-        store->t[2] = juce::Typeface::createSystemTypefaceFor(BinaryData::FiraSansExtraBold_ttf, BinaryData::FiraSansExtraBold_ttfSize);
-        store->t[3] = juce::Typeface::createSystemTypefaceFor(BinaryData::AnonymousProBold_ttf, BinaryData::AnonymousProBold_ttfSize);
+        store->t[0] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaBold_ttf, BinaryData::SairaBold_ttfSize);
+        store->t[1] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaSemiCondensedBold_ttf, BinaryData::SairaSemiCondensedBold_ttfSize);
+        store->t[2] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaSemiCondensedMedium_ttf, BinaryData::SairaSemiCondensedMedium_ttfSize);
+        store->t[3] = juce::Typeface::createSystemTypefaceFor(BinaryData::SairaExpandedExtraBold_ttf, BinaryData::SairaExpandedExtraBold_ttfSize);
         store->tag = juce::ImageFileFormat::loadFrom(BinaryData::swtdr34mztag_png, BinaryData::swtdr34mztag_pngSize);
     }
     return *store;
@@ -65,7 +65,7 @@ Look::Look()
     setColour(TextButton::buttonColourId, Colour(0xff2a2b2e));
 }
 
-juce::Typeface::Ptr Look::getTypefaceForFont(const juce::Font &) { return get().t[0]; }
+juce::Typeface::Ptr Look::getTypefaceForFont(const juce::Font &f) { return get().t[f.isBold() ? 0 : 2]; }
 
 void Look::drawPopupMenuBackground(juce::Graphics &g, int w, int h)
 {
@@ -91,7 +91,7 @@ void drawKnobScale(juce::Graphics &g, juce::Rectangle<float> r, bool bipolar)
                        jmax(1.4f, d * 0.042f));
         }
         if (bipolar) {
-            g.setFont(font(Face::title, jmax(8.0f, d * 0.2f)));
+            g.setFont(font(Face::bold, jmax(8.0f, d * 0.2f)));
             auto pm = c.getPointOnCircumference(R * 0.9f, a0 - 0.42f), pp = c.getPointOnCircumference(R * 0.9f, a1 + 0.42f);
             g.drawText("-", Rectangle<float>(12.0f, 12.0f).withCentre(pm), Justification::centred, false);
             g.drawText("+", Rectangle<float>(12.0f, 12.0f).withCentre(pp), Justification::centred, false);
@@ -116,7 +116,7 @@ void drawKnob(juce::Graphics &g, juce::Rectangle<float> r, float pos, bool bipol
                        jmax(1.0f, d * 0.03f));
         }
         if (bipolar) {
-            g.setFont(font(Face::title, jmax(8.0f, d * 0.2f)));
+            g.setFont(font(Face::bold, jmax(8.0f, d * 0.2f)));
             auto pm = c.getPointOnCircumference(R * 0.9f, a0 - 0.42f), pp = c.getPointOnCircumference(R * 0.9f, a1 + 0.42f);
             g.drawText("-", Rectangle<float>(12.0f, 12.0f).withCentre(pm), Justification::centred, false);
             g.drawText("+", Rectangle<float>(12.0f, 12.0f).withCentre(pp), Justification::centred, false);
@@ -274,14 +274,14 @@ void drawLed(juce::Graphics &g, juce::Point<float> c, float s, float level)
 void drawLegend(juce::Graphics &g, const juce::String &t, juce::Rectangle<float> r, float size, juce::Justification j)
 {
     g.setColour(col::legend);
-    g.setFont(font(Face::title, size).withExtraKerningFactor(0.02f));
+    g.setFont(font(Face::bold, size).withExtraKerningFactor(0.02f));
     g.drawFittedText(t, r.toNearestInt(), j, 2, 0.75f);
 }
 
 void drawSection(juce::Graphics &g, juce::Rectangle<float> r, const juce::String &title)
 {
     using namespace juce;
-    auto f = font(Face::title, 16.5f).withExtraKerningFactor(0.05f);
+    auto f = font(Face::bold, 16.5f).withExtraKerningFactor(0.05f);
     float tw = textWidth(f, title), cx = r.getCentreX(), gl = cx - tw * 0.5f - 7.0f, gr = cx + tw * 0.5f + 7.0f, rad = 10.0f;
     Path p;
     p.startNewSubPath(gr, r.getY());

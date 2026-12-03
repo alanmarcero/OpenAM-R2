@@ -3,7 +3,7 @@
 /* The look of a Prophet Rev2: a black panel with white legends and white section frames (the name set in the frame's
  * top line), black knurled knobs with a chrome ring, a dark cap and a white line (PROPHET 67's), white scale ticks
  * around them, small dark buttons with a fine grid that light red, small square red LEDs, a white-on-black OLED,
- * walnut end cheeks and the keyboard. The fonts are embedded (Fira Sans, Anonymous Pro: SIL OFL, fonts/). */
+ * walnut end cheeks and the keyboard. The fonts are embedded (Saira's static cuts: SIL OFL, fonts/). */
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <vector>
@@ -16,7 +16,8 @@ const juce::Colour panelTop{0xff19191b}, panelBottom{0xff111112}, frame{0xffe9e8
     dim{0xff9a9a96}, accent{0xffd49a3c}, redLed{0xffff2d1c}, oledBg{0xff030406}, oled{0xffd8ecff}, oledDim{0xff5b6b7a};
 }
 
-enum class Face { label, title, logo, mono };
+/* Saira: Bold (the print), SemiCondensed Bold, SemiCondensed Medium (the OLED, menus), ExtraBold Expanded (the name) */
+enum class Face { bold, condensed, oled, wordmark };
 
 /* the fonts and the tag: they live while an editor is open (a SharedResourcePointer in each) */
 struct UiResources
@@ -32,7 +33,11 @@ class Look : public juce::LookAndFeel_V4
 public:
     Look();
     juce::Typeface::Ptr getTypefaceForFont(const juce::Font &) override;
-    juce::Font getPopupMenuFont() override { return font(Face::label, 15.0f); }
+    juce::Font getPopupMenuFont() override { return font(Face::oled, 16.0f); }
+    juce::Font getAlertWindowTitleFont() override { return font(Face::bold, 18.0f); }
+    juce::Font getAlertWindowMessageFont() override { return font(Face::oled, 16.0f); }
+    juce::Font getAlertWindowFont() override { return font(Face::oled, 15.0f); }
+    juce::Font getTextButtonFont(juce::TextButton &, int h) override { return font(Face::bold, juce::jmin(16.0f, (float)h * 0.6f)); }
     void drawPopupMenuBackground(juce::Graphics &, int w, int h) override;
 };
 

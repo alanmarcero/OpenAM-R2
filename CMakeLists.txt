@@ -62,10 +62,10 @@ juce_add_plugin(OpenAMR2
     MICROPHONE_PERMISSION_ENABLED FALSE)
 
 juce_add_binary_data(OpenAMR2Data SOURCES
-    fonts/FiraSans-SemiBold.ttf
-    fonts/FiraSans-Bold.ttf
-    fonts/FiraSans-ExtraBold.ttf
-    fonts/AnonymousPro-Bold.ttf
+    fonts/Saira-Bold.ttf
+    fonts/Saira-SemiCondensedBold.ttf
+    fonts/Saira-SemiCondensedMedium.ttf
+    fonts/Saira-ExpandedExtraBold.ttf
     res/swtdr34mz-tag.png
     presets/Alan-M_Prophet_08_Patches_rev4.syx)
 

@@ -339,8 +339,8 @@ public:
         auto in = r.reduced(8.0f, 6.0f);
         auto &proc = panel.proc;
         int l = panel.layer();
-        auto mono = [&](float h) { return font(Face::mono, h); };
-        auto sans = [&](float h) { return font(Face::label, h); };
+        auto mono = [&](float h) { return font(Face::condensed, h); };
+        auto sans = [&](float h) { return font(Face::oled, h); };
         /* the top line: the program, the layer, the tempo */
         int prog = proc.getCurrentProgram();
         String pn = proc.programNumber(prog);
@@ -573,7 +573,7 @@ public:
         using namespace juce;
         g.fillAll(Colour(0xff111214));
         g.setColour(rvui::col::legend);
-        g.setFont(rvui::font(rvui::Face::title, 13.0f));
+        g.setFont(rvui::font(rvui::Face::bold, 13.0f));
         g.drawText("LAMP", pad().withHeight(16.0f).translated(0.0f, -18.0f), Justification::centred, false);
         g.drawText(juce::String(rvart::sceneName(rvart::light().scene)) + (rvart::light().custom ? " *" : ""),
                    Rectangle<float>(176.0f, 54.0f, 112.0f, 16.0f), Justification::centred, false);
@@ -1385,7 +1385,7 @@ const Sec SECTIONS[] = {{55, 187, 293, 331, "LOW FREQUENCY OSCILLATORS"},
 std::vector<szoom::Section> Panel::zoomSections()
 {
     std::vector<szoom::Section> v;
-    auto f = rvui::font(rvui::Face::title, 16.5f).withExtraKerningFactor(0.05f);
+    auto f = rvui::font(rvui::Face::bold, 16.5f).withExtraKerningFactor(0.05f);
     for (auto &s : SECTIONS) {
         juce::Rectangle<float> r(X(s.x0), Y(s.y0), X(s.x1) - X(s.x0), Y(s.y1) - Y(s.y0));
         float tw = rvui::textWidth(f, s.t);
@@ -1414,7 +1414,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
 
     /* REEVES' own controls in the top strip (no copy of the hardware's jack legends: a plugin has no jacks) */
     {
-        g.setFont(font(Face::title, 10.5f));
+        g.setFont(font(Face::bold, 10.5f));
         g.setColour(col::legend);
         g.drawText("LIGHT", C(1029, 41, 70, 12), Justification::centred, false);
         g.drawText("GRAPHICS HQ", C(1095, 41, 80, 12), Justification::centred, false);
@@ -1423,7 +1423,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
     {
         /* the badge of an Italian grand tourer: wide, forward-leaning capitals in polished chrome, three amber speed
          * lines under them; centred in the block right of the programs */
-        auto f = font(Face::logo, 60.0f).withExtraKerningFactor(0.10f);
+        auto f = font(Face::wordmark, 60.0f).withExtraKerningFactor(0.10f);
         GlyphArrangement ga;
         ga.addLineOfText(f, "OpenAM-R2", 0.0f, 0.0f);
         Path p;
@@ -1465,7 +1465,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
         drawLegend(g, t, Rectangle<float>(c.x - 52.0f, c.y + 13.0f, 104.0f, 17.0f), juce::jmax(10.0f, size) * FS);
     };
     auto small = [&](Rectangle<float> r, const char *t, Justification j = Justification::centredLeft, float size = 10.0f) {   /* (the LED lists: readable on 1080p) */
-        g.setFont(font(Face::title, size * FS));
+        g.setFont(font(Face::bold, size * FS));
         g.setColour(col::legend);
         g.drawText(t, r, j, false);
     };
@@ -1474,7 +1474,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
     under(85, 100, "MASTER VOLUME", 10.0f);
     {
         /* MODULATION: its name over a line, as on the module */
-        auto f = font(Face::title, 16.5f).withExtraKerningFactor(0.05f);
+        auto f = font(Face::bold, 16.5f).withExtraKerningFactor(0.05f);
         auto r = R(130, 54, 265, 66);
         float tw = textWidth(f, "MODULATION");
         g.setColour(col::accent);
@@ -1517,7 +1517,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
     /* LFOs */
     {
         const float by[4] = {205, 237, 268, 300};
-        g.setFont(font(Face::title, 11.0f * FS));
+        g.setFont(font(Face::bold, 11.0f * FS));
         g.setColour(col::legend);
         for (int k = 0; k < 4; k++)
             g.drawText(String(k + 1), C(66, by[k], 16, 16), Justification::centred, false);
@@ -1559,9 +1559,9 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
         under(300, 382, "SHAPE MOD", 10.0f);
         under(372, 382, "SUB OCTAVE", 10.0f);
         under(445, 382, "NOISE");
-        g.setFont(font(Face::title, 10.0f));
+        g.setFont(font(Face::bold, 10.0f));
         g.setColour(col::legend);
-        g.setFont(font(Face::title, 10.0f * FS));
+        g.setFont(font(Face::bold, 10.0f * FS));
         g.drawText("SYNC", Rectangle<float>(X(118) - 23.0f - 50.0f, Y(420) - 8.0f, 50.0f, 16.0f), Justification::centredRight, false);
         under(85, 448, "OSC 2 FREQ", 10.0f);
         under(152, 448, "FINE TUNE", 10.0f);
@@ -1569,7 +1569,7 @@ void Panel::paintBackground(juce::Graphics &g, float sc)
         under(300, 448, "SHAPE MOD", 10.0f);
         under(372, 448, "OSC MIX", 10.0f);
         under(445, 448, "OSC SLOP", 10.0f);
-        g.setFont(font(Face::title, 9.5f * FS));
+        g.setFont(font(Face::bold, 9.5f * FS));
         g.drawText("1", C(349, 471, 14, 14), Justification::centred, false);
         g.drawText("2", C(395, 471, 14, 14), Justification::centred, false);
         const char *SN[4] = {"Sawtooth", "Saw+Tri", "Triangle", "Pulse"};
@@ -1634,7 +1634,7 @@ void Panel::paint(juce::Graphics &g)
         using namespace juce;
         bool sixteen = proc.apvts.getRawParameterValue("voices")->load() > 0.5f;
         g.setColour(col::accent);
-        g.setFont(font(Face::title, 14.0f).withExtraKerningFactor(0.30f));
+        g.setFont(font(Face::bold, 14.0f).withExtraKerningFactor(0.30f));
         g.drawText(sixteen ? "16 VOICES" : "8 VOICES", Rectangle<float>(200.0f, 18.0f).withCentre({X(1062), Y(111)}), Justification::centred, false);
     }
 }
