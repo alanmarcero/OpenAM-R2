@@ -54,6 +54,7 @@ public:
         std::memset(rvW, 0, sizeof rvW);
         std::memset(rvApW, 0, sizeof rvApW);
         std::memset(rvLp, 0, sizeof rvLp);
+        std::memset(rvHp, 0, sizeof rvHp);
         std::memset(ph6, 0, sizeof ph6);
         std::memset(bbdLp, 0, sizeof bbdLp);
         std::memset(fbS, 0, sizeof fbS);
@@ -127,6 +128,7 @@ public:
             bbdLp[c] = flushDn(bbdLp[c]);
             hpS1[c] = flushDn(hpS1[c]);
             hpS2[c] = flushDn(hpS2[c]);
+            rvHp[c] = flushDn(rvHp[c]);
             for (int k = 0; k < 6; k++)
                 ph6[c][k] = flushDn(ph6[c][k]);
         }
@@ -150,7 +152,7 @@ private:
     std::vector<float> dl[2], md[2], rvLine[8], rvAp[4];
     int dlN = 1, dlW = 0, mdN = 1, mdW = 0;
     int rvW[8] = {}, rvApW[4] = {};
-    float rvLp[8] = {}, rvMph[8] = {};
+    float rvLp[8] = {}, rvHp[2] = {}, rvMph[8] = {};
     float lfoPh = 0.0f, ph6[2][6] = {}, fbS[2] = {}, bbdLp[2] = {}, bbdWob = 0.0f;
     float hpS1[2] = {}, hpS2[2] = {}, dsLp[2] = {}, ringPh = 0.0f;
     uint32_t seed = 0x13579BDFu;
@@ -306,8 +308,11 @@ private:
         case FX_REVERB: {
             /* estimate: eight lines with a Householder mix, each damped (COLOUR) and gently moving; TIME: the decay */
             float t60 = 0.3f + std::pow(sP1 / 255.0f, 1.6f) * 14.0f;   /* estimate: 0.3 to 14.3 s */
-            float damp = 1500.0f * std::exp2(sP2 / 127.0f * 3.6f);     /* estimate: a low-pass, 1.5 to 18 kHz */
-            float kd = 1.0f - std::exp(-2.0f * PI * damp * isr);
+            /* estimate: COLOUR tilts (Razmo, jurfin): the lines' low-pass opens up to P2 42, a high-pass rises above */
+            float tilt = sP2 / 127.0f * 3.0f;
+            float damp = 1500.0f * std::exp2(minf(tilt, 1.0f) * 3.6f);   /* estimate: 1.5 to 18 kHz */
+            float hp = 5.0f * std::exp2(maxf(tilt - 1.0f, 0.0f) * 4.3f);  /* estimate: on the output, 5 Hz to 1.9 kHz */
+            float kd = 1.0f - std::exp(-2.0f * PI * damp * isr), kh = 1.0f - std::exp(-2.0f * PI * hp * isr);
             float in = 0.35f * (x0 + x1);   /* estimate: a mono input */
             for (int i = 0; i < 4; i++) {                        /* estimate: input diffusion */
                 auto &b = rvAp[i];
@@ -348,6 +353,10 @@ private:
             }
             yl = 0.6f * (o[0] + o[2] + o[4] + o[6]);   /* estimate: the even lines left, the odd right */
             yr = 0.6f * (o[1] + o[3] + o[5] + o[7]);
+            rvHp[0] += (yl - rvHp[0]) * kh;
+            rvHp[1] += (yr - rvHp[1]) * kh;
+            yl -= rvHp[0];
+            yr -= rvHp[1];
             break;
         }
         case FX_RINGMOD: {

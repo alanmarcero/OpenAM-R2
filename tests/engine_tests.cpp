@@ -1993,6 +1993,30 @@ static void effectFacts()
         CHECK(std::fabs(db[0]) < 1.0f && db[1] < -20.0f, "fx: HP Filter at 5 kHz %.1f dB, at 50 Hz %.1f dB", db[0],
               db[1]);
     }
+    /* REVERB's COLOUR tilts: at P2 0 the octave round 8 kHz falls over 10 dB below P2 42's, at P2 127 the octave round
+     * 100 Hz falls over 20 dB, and at 42 the 8 kHz octave is within 8 dB of the 1 kHz octave */
+    {
+        std::vector<float> hz;
+        for (float centre : {100.0f, 1000.0f, 8000.0f})
+            for (int k = 0; k < 24; k++)
+                hz.push_back(centre * std::exp2((float)(k - 12) / 24.0f));
+        auto octaves = [&hz](float p2) {
+            const std::vector<float> db = gainsDb(FX_REVERB, 64.0f, p2, hz);
+            std::vector<float> mean;
+            for (size_t b = 0; b < 3; b++) {
+                double e = 0.0;
+                for (size_t k = b * 24; k < b * 24 + 24; k++)
+                    e += std::pow(10.0, db[k] / 10.0);
+                mean.push_back(10.0f * (float)std::log10(e / 24.0));
+            }
+            return mean;
+        };
+        const std::vector<float> dark = octaves(0.0f), flat = octaves(42.0f), thin = octaves(127.0f);
+        CHECK(dark[2] < flat[2] - 10.0f && thin[0] < flat[0] - 20.0f && std::fabs(flat[2] - flat[1]) < 8.0f,
+              "fx: Reverb's 100 Hz, 1 kHz and 8 kHz octaves at P2 0: %.1f %.1f %.1f dB, 42: %.1f %.1f %.1f, 127: %.1f "
+              "%.1f %.1f",
+              dark[0], dark[1], dark[2], flat[0], flat[1], flat[2], thin[0], thin[1], thin[2]);
+    }
 }
 
 static void voiceFacts() {}
