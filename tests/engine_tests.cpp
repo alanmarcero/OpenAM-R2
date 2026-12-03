@@ -829,6 +829,15 @@ static void filterFacts()
 
 static void envelopeFacts()
 {
+    /* the synced LFO divisions, as the '08 manual and the Rev2's OS name them */
+    {
+        const char *const names[16] = {"32 Steps", "16 Steps", "8 Steps",  "6 Steps",  "4 Steps",  "3 Steps",
+                                       "2 Steps",  "1.5 Step", "1 Step",   "2/3 Step", "1/2 Step", "1/3 Step",
+                                       "1/4 Step", "1/6 Step", "1/8 Step", "1/16 Step"};
+        for (int i = 0; i < 16; i++)
+            CHECK(std::string(LFOSYNC_NAME[i]) == names[i], "synced LFO division %d: %s, not %s", i, LFOSYNC_NAME[i],
+                  names[i]);
+    }
     /* '08 LFO shapes 1 and 2: a reverse sawtooth and a sawtooth */
     {
         uint8_t raw[P08_BYTES] = {};

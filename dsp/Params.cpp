@@ -25,7 +25,7 @@ const char *const DIVIDE_NAME[NDIVIDE] = {"Half",   "Quarter",  "8th",      "8 H
                                           "16 Half", "16 Swing", "16 Trip", "32nd",   "32 Trip", "64 Trip"};
 /* synced LFO cycles, in steps of CLOCK DIVIDE */
 const char *const LFOSYNC_NAME[17] = {"32 Steps", "16 Steps", "8 Steps", "6 Steps", "4 Steps", "3 Steps",
-                                      "2 Steps",  "1.5 Steps", "1 Step", "2/3 Step", "1/2 Step", "1/3 Step",
+                                      "2 Steps",  "1.5 Step", "1 Step", "2/3 Step", "1/2 Step", "1/3 Step",
                                       "1/4 Step", "1/6 Step", "1/8 Step", "1/16 Step", ""};
 const char *const DLYSYNC_NAME[11] = {"16th",    "16th dot", "8th trip", "8th",      "8th dot", "Quarter trip",
                                       "Quarter", "Quarter dot", "Half",   "Half dot", "Whole"};
