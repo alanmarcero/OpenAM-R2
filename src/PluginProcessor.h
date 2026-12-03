@@ -10,6 +10,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
 #include "Engine.h"
+#include "Rev2Midi.h"
+#include "suite/MidiCcMapping.h"
 
 /* the '08 bank in presets/ */
 constexpr int NFACTORY = 128;
@@ -50,6 +52,7 @@ public:
     /* the parameters: a layer's ("a_cutoff", "b_cutoff"), the program's, the plugin's */
     static juce::String layerId(int layer, int p) { return juce::String(layer ? "b_" : "a_") + rv::LAYER[p].id; }
     juce::AudioProcessorValueTreeState apvts;
+    MidiCcMapping midiCc{apvts};                /* right-click CC mapping: a mapped CC leaves the chart */
     juce::RangedAudioParameter *lp(int layer, int p) const { return lparam[layer][p]; }
     int value(int layer, int p) const;          /* a layer's parameter now (its integer) */
     int progValue(int p) const;
@@ -130,6 +133,11 @@ private:
     std::atomic<int> pcProgram{-1};
     std::atomic<uint32_t> pcSeq{0}, pcDone{0};
     int bankMsb = 0, bankLsb = 0;
+    std::atomic<float> *lraw[2][rv::NLAYER] = {}, *praw[rv::NPROGRAM] = {}, *volumeRaw = nullptr;
+    /* a value from MIDI until the host's parameter has it (-1: none): the layers', then the program's */
+    std::array<std::atomic<int>, 2 * rv::NLAYER + rv::NPROGRAM> follow;
+    std::atomic<float> ccVolume{-1.0f};
+    int nrpnMsb = 0, nrpn = -1, dataMsb = 0;   /* the NRPN being received (-1: none) */
     rv::Program editKept;                       /* COMPARE's: the edit, while the stored one plays */
 
     struct Command {
@@ -144,6 +152,11 @@ private:
     void setEngineProgram(const rv::Program &p);
     void programChange(int pc);
     void timerCallback() override;
+    void sendParams();
+    void setLayerParam(int l, int p, int v);
+    void dataEntry(int cc, int v);
+    void nrpnIn(int number, int v, int step);
+    void midiValue(int layer, const rv::MidiTarget &t, int v);
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static void programToXml(const rv::Program &p, juce::XmlElement &x);
     static bool programFromXml(const juce::XmlElement &x, rv::Program &p);

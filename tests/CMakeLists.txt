@@ -19,6 +19,13 @@ else()
     target_compile_options(engine_tests PRIVATE -O2 -Wall -Wextra)
 endif()
 
+# the Rev2's MIDI tables: midi_tests
+add_executable(midi_tests midi_tests.cpp ${R}/dsp/Rev2Midi.cpp ${R}/dsp/Rev2Syx.cpp ${R}/dsp/Params.cpp)
+target_include_directories(midi_tests PRIVATE ${R}/dsp)
+if(NOT MSVC)
+    target_compile_options(midi_tests PRIVATE -O2 -Wall -Wextra)
+endif()
+
 # the SysEx codecs: sysex_tests presets/Alan-M_Prophet_08_Patches_rev4.syx ['08 factory bank] [Rev2 factory bank]
 add_executable(sysex_tests sysex_tests.cpp ${R}/dsp/P08Program.cpp ${R}/dsp/P08Syx.cpp ${R}/dsp/Rev2Syx.cpp ${R}/dsp/Params.cpp)
 target_include_directories(sysex_tests PRIVATE ${R}/dsp)

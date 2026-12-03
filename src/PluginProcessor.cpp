@@ -79,10 +79,17 @@ ReevesProcessor::ReevesProcessor()
       apvts(*this, nullptr, "OpenAM-R2", createLayout())
 {
     for (int l = 0; l < 2; l++)
-        for (int p = 0; p < NLAYER; p++)
+        for (int p = 0; p < NLAYER; p++) {
             lparam[l][p] = apvts.getParameter(layerId(l, p));
-    for (int p = 0; p < NPROGRAM; p++)
+            lraw[l][p] = apvts.getRawParameterValue(layerId(l, p));
+        }
+    for (int p = 0; p < NPROGRAM; p++) {
         pparam[p] = apvts.getParameter(PROGRAM[p].id);
+        praw[p] = apvts.getRawParameterValue(PROGRAM[p].id);
+    }
+    volumeRaw = apvts.getRawParameterValue("volume");
+    for (auto &f : follow)
+        f.store(-1);
     keyNote.fill(-1);
     loadUserPrograms();
     live = factory()[0];
@@ -91,8 +98,8 @@ ReevesProcessor::ReevesProcessor()
 }
 
 
-int ReevesProcessor::value(int l, int p) const { return (int)std::lround(lparam[l][p]->convertFrom0to1(lparam[l][p]->getValue())); }
-int ReevesProcessor::progValue(int p) const { return (int)std::lround(pparam[p]->convertFrom0to1(pparam[p]->getValue())); }
+int ReevesProcessor::value(int l, int p) const { return (int)std::lround(midiCc.valueFor(lraw[l][p])); }
+int ReevesProcessor::progValue(int p) const { return (int)std::lround(midiCc.valueFor(praw[p])); }
 void ReevesProcessor::setValue(int l, int p, int v)
 {
     auto *q = lparam[l][p];
@@ -383,6 +390,35 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int)
 
 void ReevesProcessor::keysUp() { keyNote.fill(-1); }
 
+/* the parameters, when they change: none while the host still has the old program's, and none whose MIDI value
+ * the host does not have yet */
+void ReevesProcessor::sendParams()
+{
+    if (pcSeq.load() != pcDone.load())
+        return;
+    for (int l = 0; l < 2; l++)
+        for (int i = 0; i < NLAYER; i++) {
+            int v = value(l, i);
+            if (v != sentL[l][i] && follow[(size_t)(l * NLAYER + i)].load(std::memory_order_relaxed) < 0)
+                setLayerParam(l, i, v);
+        }
+    for (int i = 0; i < NPROGRAM; i++) {
+        int v = progValue(i);
+        if (v != sentP[i] && follow[(size_t)(2 * NLAYER + i)].load(std::memory_order_relaxed) < 0) {
+            engine.setProgramParam(i, v);
+            sentP[i] = (int16_t)v;
+        }
+    }
+}
+
+void ReevesProcessor::setLayerParam(int l, int p, int v)
+{
+    if (p == L_SEQ_ON && LAYER[p].kind == K_ONOFF && engine.program().layer[l][L_SEQ_TYPE] == ST_POLY)
+        engine.seqPlay(l, v != 0);
+    engine.setParam(l, p, v);
+    sentL[l][p] = (int16_t)v;
+}
+
 void ReevesProcessor::setEngineProgram(const Program &p)
 {
     engine.setProgram(p);
@@ -405,6 +441,8 @@ void ReevesProcessor::programChange(int pc)
         if (lock.isLocked() && index - NFACTORY < (int)userPrograms.size())
             setEngineProgram(userPrograms[(size_t)(index - NFACTORY)]);
     }
+    for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
+        f.store(-1);
     pcProgram.store(index);
     pcSeq.fetch_add(1);
 }
@@ -417,6 +455,92 @@ void ReevesProcessor::timerCallback()
     if (index >= 0 && index < programCount())
         setCurrentProgram(index);
     pcDone.store(seq);
+    for (size_t k = 0; k < follow.size(); k++) {
+        int v = follow[k].load();
+        if (v < 0)
+            continue;
+        auto *q = k < 2 * NLAYER ? lparam[k / NLAYER][k % NLAYER] : pparam[k - 2 * NLAYER];
+        q->setValueNotifyingHost(q->convertTo0to1((float)v));
+        follow[k].compare_exchange_strong(v, -1);
+    }
+    float vol = ccVolume.load();
+    if (vol >= 0.0f) {
+        apvts.getParameter("volume")->setValueNotifyingHost(vol);
+        ccVolume.compare_exchange_strong(vol, -1.0f);
+    }
+}
+
+/* NRPN data entry: CC 99 and 98 pick the number, CC 6 holds the value's MSB until CC 38 sends the value, and CC 96
+ * and 97 step it by 1 */
+void ReevesProcessor::dataEntry(int cc, int v)
+{
+    switch (cc) {
+    case 99: nrpnMsb = v; break;
+    case 98: nrpn = nrpnMsb * 128 + v; break;
+    case 6: dataMsb = v; break;
+    case 38:
+        if (nrpn >= 0)
+            nrpnIn(nrpn, dataMsb * 128 + v, 0);
+        break;
+    case 96:
+    case 97:
+        if (nrpn >= 0)
+            nrpnIn(nrpn, 0, cc == 96 ? 1 : -1);
+        break;
+    // estimate: any RPN ends the NRPN. The Rev2 honors only the RPN null (127, 127), and a host's RPN 0 (bend
+    // range) must not change the last NRPN's parameter.
+    case 100:
+    case 101: nrpn = -1; break;
+    default: break;
+    }
+}
+
+/* an NRPN: a value in the Rev2's stored units, or a step of 1 from the value now */
+void ReevesProcessor::nrpnIn(int number, int v, int step)
+{
+    const int edit = editLayer.load();
+    if (number == 4190 || number == 16383) {      /* Layer A/B Switch, Seq Rec On/Off */
+        if (step == 0 && number == 4190)
+            editLayer = v != 0;
+        else if (step == 0)
+            engine.seqRecord(edit, v != 0);
+        return;
+    }
+    int layer = number >= 2048 && number < 4096 ? 1 : 0;
+    MidiTarget t = nrpnTarget(number - 2048 * layer);
+    if (number == 1088 || number == 4188) {       /* Seq Play/Stop (4188: what a user saw a Rev2 send) */
+        t = {MidiTarget::LAYER, L_SEQ_ON};
+        layer = edit;
+    }
+    if (t.kind == MidiTarget::NONE || (t.kind == MidiTarget::PROGRAM && layer == 1))
+        return;                                   /* (A/B Mode and Split Point have no layer B number) */
+    if (step != 0) {
+        const Program &p = engine.program();
+        const int now = t.kind == MidiTarget::PROGRAM ? p.prog[t.param]
+                        : t.kind == MidiTarget::GATED ? p.seq[layer].gated[t.param / GSEQ_STEPS][t.param % GSEQ_STEPS]
+                                                      : p.layer[layer][t.param];
+        v = clampValue(t, now + step);
+    } else
+        v = nrpnValue(t, v);
+    midiValue(layer, t, v);
+}
+
+/* a value from MIDI: the engine takes it at once, the timer sets the host's parameter */
+void ReevesProcessor::midiValue(int layer, const MidiTarget &t, int v)
+{
+    switch (t.kind) {
+    case MidiTarget::LAYER:
+        setLayerParam(layer, t.param, v);
+        follow[(size_t)(layer * NLAYER + t.param)].store(v);
+        break;
+    case MidiTarget::PROGRAM:
+        engine.setProgramParam(t.param, v);
+        sentP[t.param] = (int16_t)v;
+        follow[(size_t)(2 * NLAYER + t.param)].store(v);
+        break;
+    case MidiTarget::GATED: engine.setGatedStep(layer, t.param / GSEQ_STEPS, t.param % GSEQ_STEPS, v); break;
+    case MidiTarget::NONE: break;
+    }
 }
 
 void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
@@ -441,14 +565,20 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
     else if (m.isProgramChange())
         programChange(m.getProgramChangeNumber());
     else if (m.isController()) {
-        int cc = m.getControllerNumber();
-        float v = (float)m.getControllerValue() / 127.0f;
+        const int cc = m.getControllerNumber(), raw = m.getControllerValue();
+        const float v = (float)raw / 127.0f;
+        dataEntry(cc, raw);                       /* (NRPN data entry works on a mapped CC too) */
+        if (midiCc.applyCc(cc, raw)) {
+            sendParams();
+            return;
+        }
         switch (cc) {
-        case 0: bankMsb = m.getControllerValue(); break;
-        case 32: bankLsb = m.getControllerValue(); break;
+        case 0: bankMsb = raw; break;
+        case 32: bankLsb = raw; break;
         case 1: engine.modWheel(v); break;
         case 2: engine.breath(v); break;
         case 4: engine.foot(v); break;
+        case 7: ccVolume.store(v); break;
         case 11: engine.expression(v); break;
         case 120:
             engine.panic();
@@ -464,7 +594,12 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
             engine.pressure(0.0f);
             engine.sustain(false);
             break;
-        default: break;
+        default:
+            if (const int n = ccNrpn(cc); n >= 0) {   /* the chart, on the layer the panel edits */
+                const MidiTarget t = nrpnTarget(n);
+                midiValue(editLayer.load(), t, ccValue(t, raw));
+            }
+            break;
         }
     } else if (m.isAllNotesOff() || m.isAllSoundOff()) {
         engine.allOff();
@@ -487,25 +622,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         }
         setEngineProgram(p);
     }
-    /* the parameters, when they change (not while the host still has the old program's) */
-    const bool pcWaiting = pcSeq.load() != pcDone.load();
-    for (int l = 0; l < 2 && !pcWaiting; l++)
-        for (int i = 0; i < NLAYER; i++) {
-            int v = (int)std::lround(lparam[l][i]->convertFrom0to1(lparam[l][i]->getValue()));
-            if (v != sentL[l][i]) {
-                if (i == L_SEQ_ON && LAYER[i].kind == K_ONOFF && engine.program().layer[l][L_SEQ_TYPE] == ST_POLY)
-                    engine.seqPlay(l, v != 0);
-                engine.setParam(l, i, v);
-                sentL[l][i] = (int16_t)v;
-            }
-        }
-    for (int i = 0; i < NPROGRAM && !pcWaiting; i++) {
-        int v = progValue(i);
-        if (v != sentP[i]) {
-            engine.setProgramParam(i, v);
-            sentP[i] = (int16_t)v;
-        }
-    }
+    sendParams();
     int voices = 8 * (1 + (int)std::lround(apvts.getRawParameterValue("voices")->load()));
     if (voices != sentVoices) {
         engine.setVoices(voices);
@@ -513,7 +630,8 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     }
     transpose = (int)std::lround(apvts.getRawParameterValue("transpose")->load());
     engine.setQuality(apvts.getRawParameterValue("quality")->load() > 0.5f ? 1 : 0);
-    engine.setVolume(apvts.getRawParameterValue("volume")->load());
+    const float cv = ccVolume.load(std::memory_order_relaxed);
+    engine.setVolume(cv >= 0.0f ? cv : midiCc.valueFor(volumeRaw));
 
     /* the panel's commands */
     {
@@ -605,6 +723,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
 void ReevesProcessor::getStateInformation(juce::MemoryBlock &destData)
 {
     auto state = apvts.copyState();
+    midiCc.writeState(state);
     state.setProperty("program", program, nullptr);
     state.setProperty("uiScale", (double)uiScale.load(), nullptr);
     state.setProperty("uiScaleSet", uiScaleSet.load(), nullptr);
@@ -627,6 +746,8 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
         xml->removeChildElement(pg, true);
     }
     auto state = juce::ValueTree::fromXml(*xml);
+    midiCc.restoreState(state);
+    state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
     program = (int)state.getProperty("program", 0);
     uiScale = (float)(double)state.getProperty("uiScale", 0.9);
     uiScaleSet = (bool)state.getProperty("uiScaleSet", false);

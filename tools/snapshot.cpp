@@ -119,6 +119,55 @@ int main(int argc, char **argv)
         check(proc.getCurrentProgram() == u, "a program change past the last program changes nothing");
         programChange({juce::MidiMessage::controllerEvent(1, 32, 0), juce::MidiMessage::programChange(1, prog)});
     }
+    auto ccs = [&](std::initializer_list<std::pair<int, int>> list) {
+        juce::MidiBuffer m;
+        for (const auto &[n, v] : list)
+            m.addEvent(juce::MidiMessage::controllerEvent(1, n, v), 0);
+        block(m);
+        pump();
+    };
+    auto host = [&](int l, int p) { return (int)std::lround(proc.lp(l, p)->convertFrom0to1(proc.lp(l, p)->getValue())); };
+    {
+        proc.editLayer = 0;
+        ccs({{102, 127}});
+        check(proc.value(0, rv::L_CUTOFF) == 164 && host(0, rv::L_CUTOFF) == 164,
+              "CC 102 (the chart's CUTOFF) 127 sets CUTOFF to 164; the host follows");
+        proc.editLayer = 1;
+        const int resoA = proc.value(0, rv::L_RESO);
+        ccs({{103, 64}});
+        check(proc.value(1, rv::L_RESO) == 64 && proc.value(0, rv::L_RESO) == resoA,
+              "with layer B edited, CC 103 sets layer B's RESONANCE");
+        proc.editLayer = 0;
+    }
+    {
+        const juce::String reso = ReevesProcessor::layerId(0, rv::L_RESO);
+        ccs({{102, 0}, {103, 10}});
+        proc.midiCc.assignCc(reso, 102);
+        ccs({{102, 127}});
+        check(proc.value(0, rv::L_RESO) == 127 && host(0, rv::L_RESO) == 10 && proc.value(0, rv::L_CUTOFF) == 0,
+              "a mapped CC 102 moves RESONANCE, not CUTOFF; the host's RESONANCE stays");
+        juce::MemoryBlock st;
+        proc.getStateInformation(st);
+        proc.midiCc.assignCc(reso, -1);
+        proc.setStateInformation(st.getData(), (int)st.getSize());
+        check(proc.midiCc.assignment(reso) == 102, "the CC mapping comes back with the state");
+        proc.midiCc.assignCc(reso, 6);
+        ccs({{99, 0}, {98, 15}, {6, 0}, {38, 100}});
+        check(proc.value(0, rv::L_CUTOFF) == 100 && host(0, rv::L_CUTOFF) == 100,
+              "NRPN 15 sets CUTOFF to 100 with CC 6 mapped; the host follows");
+        proc.midiCc.assignCc(reso, -1);
+    }
+    {
+        ccs({{99, 16}, {98, 15}, {6, 1}, {38, 0}, {96, 0}});
+        check(proc.value(1, rv::L_CUTOFF) == 129, "NRPN 2063 sets layer B's CUTOFF to 128, and CC 96 steps it to 129");
+        ccs({{99, 1}, {98, 65}, {6, 0}, {38, 127}});
+        check(proc.seqCopy(0).gated[0][1] == rv::GSEQ_REST, "NRPN 193 (127) makes step 2 of gated track 1 a rest");
+        ccs({{101, 127}, {100, 127}, {6, 0}, {38, 5}});
+        check(proc.seqCopy(0).gated[0][1] == rv::GSEQ_REST, "after the RPN null, data entry changes nothing");
+        ccs({{7, 64}});
+        check(std::abs(proc.apvts.getRawParameterValue("volume")->load() - 64.0f / 127.0f) < 1e-3f,
+              "CC 7 sets the master volume; the host follows");
+    }
     std::printf("host checks: %d failed\n", fails);
 
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());

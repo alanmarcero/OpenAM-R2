@@ -78,6 +78,7 @@ target_sources(OpenAMR2 PRIVATE
     dsp/Params.cpp
     dsp/P08Program.cpp
     dsp/P08Syx.cpp
+    dsp/Rev2Midi.cpp
     dsp/Rev2Syx.cpp)
 
 target_include_directories(OpenAMR2 PRIVATE dsp src)
@@ -101,7 +102,7 @@ option(OPENAMR2_SNAPSHOT "build OpenAMR2Shot, the editor's picture" OFF)
 if(OPENAMR2_SNAPSHOT)
     juce_add_console_app(OpenAMR2Shot PRODUCT_NAME "OpenAMR2Shot")
     target_sources(OpenAMR2Shot PRIVATE tools/snapshot.cpp src/PluginProcessor.cpp src/PluginEditor.cpp src/ui/Look.cpp src/ui/Render.cpp
-        dsp/Engine.cpp dsp/Params.cpp dsp/P08Program.cpp dsp/P08Syx.cpp dsp/Rev2Syx.cpp)
+        dsp/Engine.cpp dsp/Params.cpp dsp/P08Program.cpp dsp/P08Syx.cpp dsp/Rev2Midi.cpp dsp/Rev2Syx.cpp)
     target_include_directories(OpenAMR2Shot PRIVATE dsp src)
     target_compile_definitions(OpenAMR2Shot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
         JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1)
