@@ -1337,7 +1337,7 @@ static void envelopeFacts()
         float hz = noteHz(p, 57);
         CHECK(std::fabs(hz / 440.0f - 1.0f) < 0.003f, "LFO 1 at 24 through the matrix on pitch: %.1f Hz, not 440", hz);
     }
-    /* '08 LFO shapes 1 and 2: a reverse sawtooth and a sawtooth */
+    /* '08 LFO shapes 1 and 2: a reverse sawtooth and a sawtooth, on load and on write-back */
     {
         uint8_t raw[P08_BYTES] = {};
         raw[38] = 1;                               /* (LFO 1 shape) */
@@ -1347,6 +1347,12 @@ static void envelopeFacts()
         int a = p.layer[0][L_LFO1 + LFO_SHAPE], b = p.layer[0][L_LFO1 + LFO_N + LFO_SHAPE];
         CHECK(a == LS_REVSAW && b == LS_SAW, "'08 LFO shapes 1 and 2 load as %s and %s", LFOSHAPE_NAME[a],
               LFOSHAPE_NAME[b]);
+        p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SAW;
+        p.layer[0][L_LFO1 + LFO_N + LFO_SHAPE] = LS_REVSAW;
+        std::vector<std::string> losses;
+        programToP08(p, raw, losses);
+        CHECK(raw[38] == 2 && raw[43] == 1, "a Sawtooth and a Reverse Sawtooth write back as '08 shapes %d and %d",
+              raw[38], raw[43]);
     }
     /* '08 LFO fields: frequency 0-150, amount and key sync load unchanged; 151-166 load synced, FREQ / 9 the
      * division; destinations 6-43, ENV 3's too, load one higher (the Rev2 adds Sub Osc at 6) */
