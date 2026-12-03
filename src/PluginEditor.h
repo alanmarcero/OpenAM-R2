@@ -50,6 +50,7 @@ public:
     void entryMenu(juce::Rectangle<int> screen);    /* the current line's choices, as a menu */
     void programMenu(juce::Rectangle<int> screen);
     void writeDialog();
+    void writtenMessage(const ReevesProcessor::Written &w, int slot);
     bool folderButton(int result);               /* Folder or Import...: true if handled */
     juce::String valueText(int l, int p, int v) const;
 

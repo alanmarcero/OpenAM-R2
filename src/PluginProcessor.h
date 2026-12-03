@@ -111,7 +111,13 @@ public:
                 }
         updateHostDisplay(ChangeDetails().withProgramChanged(true));
     }
-    int writeProgram(const juce::String &name);
+    /* WRITE's files: an '08 program adds its dump and bank slot */
+    struct Written {
+        int program = -1;                       /* -1: not saved */
+        juce::File file, p08File, bankFile;
+        std::vector<std::string> losses;        /* what the '08 dump cannot hold */
+    };
+    Written writeProgram(const juce::String &name, int slot);
     rv::Program currentProgram() const;         /* the sound as it is now, whole */
     void loadBasicProgram();
     bool compare = false;                       /* COMPARE: the stored program heard, the edit kept aside */

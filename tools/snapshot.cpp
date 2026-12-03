@@ -116,7 +116,7 @@ int main(int argc, char **argv)
               "program change 5 selects 2-006; the host's program and parameters follow");
     }
     {
-        const int u = proc.writeProgram("HOSTCHECK");
+        const int u = proc.writeProgram("HOSTCHECK", 0).program;
         proc.setCurrentProgram(0);
         send({juce::MidiMessage::controllerEvent(1, 0, 0), juce::MidiMessage::controllerEvent(1, 32, u / 128),
                        juce::MidiMessage::programChange(1, u % 128)});
@@ -188,6 +188,37 @@ int main(int argc, char **argv)
                   && proc.userPrograms[k].group.startsWith("Received ")
                   && sameParams(proc.userPrograms[k + 2].program, programOf(22)),
               "three program dumps in a row are saved as one bank file; the first plays at once");
+    }
+    {
+        const auto p08Dir = ReevesProcessor::programFolder().getSiblingFile("08 SysEx");
+        p08Dir.deleteRecursively();
+        proc.setCurrentProgram(2);
+        auto bytes = [](const juce::File &f) {
+            juce::MemoryBlock mb;   /* (loadFileAsData appends) */
+            f.loadFileAsData(mb);
+            return mb;
+        };
+        const auto same = proc.writeProgram(proc.programName(), 2);
+        const auto want = rv::p08WriteSyx(dumps[2]);
+        check(same.program >= NFACTORY && same.losses.empty()
+                  && bytes(same.p08File) == juce::MemoryBlock(want.data(), want.size()) && bytes(same.bankFile) == bank,
+              "WRITE of an unchanged '08 program saves its own file, its '08 dump and the factory bank, byte for byte");
+        proc.setValue(0, rv::L_FX_ON, 1);
+        const auto fx = proc.writeProgram("WRITECHECK", 5);
+        const auto single = bytes(fx.p08File), all = bytes(fx.bankFile);
+        const auto mine = rv::p08ReadSyx((const uint8_t *)single.getData(), single.getSize());
+        const auto inBank = rv::p08ReadSyx((const uint8_t *)all.getData(), all.getSize());
+        const bool listed = std::any_of(fx.losses.begin(), fx.losses.end(),
+                                        [](const std::string &l) { return l.rfind("A FX On/Off", 0) == 0; });
+        const auto &kept = proc.userPrograms[(size_t)(fx.program - NFACTORY)].program;
+        check(fx.program == proc.getCurrentProgram() && kept.layer[0][rv::L_FX_ON] == 1 && listed && mine.size() == 1
+                  && inBank.size() == 128 && inBank[5].raw == mine[0].raw && inBank[2].raw == dumps[2].raw,
+              "WRITE lists the '08 dump's losses (layer A's effect), puts the dump in its slot, and keeps the effect");
+        proc.loadBasicProgram();
+        const auto basic = proc.writeProgram("BASICCHECK", 0);
+        check(basic.program >= NFACTORY && basic.p08File == juce::File()
+                  && !p08Dir.getChildFile("BASICCHECK.syx").exists(),
+              "WRITE of a program that did not come from an '08 saves no '08 dump");
     }
     auto ccs = [&](std::initializer_list<std::pair<int, int>> list) {
         juce::MidiBuffer m;

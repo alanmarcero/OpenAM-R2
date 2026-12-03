@@ -44,11 +44,14 @@ inline void showInside(juce::Component &owner, juce::Component *w)
     w->toFront(true);
 }
 
-/* a message inside the plugin's window, with OK */
-inline void message(juce::Component &owner, const juce::String &title, const juce::String &text)
+/* a message inside the plugin's window, with OK; list: a scrolling box */
+inline void message(juce::Component &owner, const juce::String &title, const juce::String &text,
+                    const juce::String &list = {})
 {
     auto *w = new juce::AlertWindow(title, text, juce::MessageBoxIconType::NoIcon);
     w->setLookAndFeel(&owner.getLookAndFeel());
+    if (list.isNotEmpty())
+        w->addTextBlock(list);
     w->addButton("OK", 0, juce::KeyPress(juce::KeyPress::returnKey));
     showInside(owner, w);
     w->enterModalState(true, nullptr, true);

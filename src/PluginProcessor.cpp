@@ -12,12 +12,17 @@ using namespace rv;
 
 namespace
 {
+std::vector<P08Dump> factoryDumps()
+{
+    return p08ReadSyx((const uint8_t *)BinaryData::AlanM_Prophet_08_Patches_rev4_syx,
+                      (size_t)BinaryData::AlanM_Prophet_08_Patches_rev4_syxSize);
+}
+
 const std::vector<Program> &factory()
 {
     static const std::vector<Program> bank = [] {
         std::vector<Program> list;
-        for (const auto &d : p08ReadSyx((const uint8_t *)BinaryData::AlanM_Prophet_08_Patches_rev4_syx,
-                                        (size_t)BinaryData::AlanM_Prophet_08_Patches_rev4_syxSize)) {
+        for (const auto &d : factoryDumps()) {
             Program p;
             p08ToProgram(d.raw.data(), p);
             list.push_back(p);
@@ -26,6 +31,32 @@ const std::vector<Program> &factory()
         return list;
     }();
     return bank;
+}
+
+/* the '08 bank file starts as the factory bank */
+bool writeP08(const Program &p, int slot, const juce::File &folder, ReevesProcessor::Written &w)
+{
+    P08Dump dump;
+    programToP08(p, dump.raw.data(), w.losses);
+    w.bankFile = folder.getChildFile("08 bank.syx");
+    juce::MemoryBlock old;
+    std::vector<P08Dump> bank;
+    if (w.bankFile.loadFileAsData(old))
+        bank = p08ReadSyx((const uint8_t *)old.getData(), old.getSize());
+    if ((int)bank.size() != NFACTORY)
+        bank = factoryDumps();
+    dump.bank = bank[(size_t)slot].bank;
+    dump.number = slot;
+    bank[(size_t)slot] = dump;
+    std::vector<uint8_t> all;
+    for (const auto &d : bank) {
+        const auto b = p08WriteSyx(d);
+        all.insert(all.end(), b.begin(), b.end());
+    }
+    const auto single = p08WriteSyx(dump);
+    w.p08File = folder.getChildFile(juce::File::createLegalFileName(p.name) + ".syx");
+    return folder.createDirectory().wasOk() && w.p08File.replaceWithData(single.data(), single.size())
+           && w.bankFile.replaceWithData(all.data(), all.size());
 }
 
 /* a MIDI file's SysEx events, or another file's bytes */
@@ -357,28 +388,30 @@ void ReevesProcessor::loadUserPrograms()
     userPrograms.swap(list);
 }
 
-int ReevesProcessor::writeProgram(const juce::String &name)
+ReevesProcessor::Written ReevesProcessor::writeProgram(const juce::String &name, int slot)
 {
+    Written w;
     auto clean = name.trim().substring(0, NAME_LEN - 1);
-    if (clean.isEmpty())
-        return -1;
+    if (clean.isEmpty() || slot < 0 || slot >= NFACTORY)
+        return w;
     Program p = currentProgram();
     std::snprintf(p.name, NAME_LEN, "%s", clean.toRawUTF8());
     juce::XmlElement xml(PROGRAM_TAG);
     programToXml(p, xml);
     auto folder = programFolder();
     folder.createDirectory();
-    if (!xml.writeTo(folder.getChildFile(juce::File::createLegalFileName(clean) + PROGRAM_EXT)))
-        return -1;
+    w.file = folder.getChildFile(juce::File::createLegalFileName(clean) + PROGRAM_EXT);
+    if (!xml.writeTo(w.file) || (p.fromP08 && !writeP08(p, slot, folder.getSiblingFile("08 SysEx"), w)))
+        return w;
     setProgramName(clean);
     loadUserPrograms();
     for (size_t i = 0; i < userPrograms.size(); i++)
-        if (juce::String(userPrograms[i].program.name) == clean) {
-            program = NFACTORY + (int)i;
+        if (userPrograms[i].file == w.file) {
+            program = w.program = NFACTORY + (int)i;
             updateHostDisplay(ChangeDetails().withProgramChanged(true));
-            return program;
+            break;
         }
-    return -1;
+    return w;
 }
 
 /* ------------------------------------------------------------------------------- the block --- */

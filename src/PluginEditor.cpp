@@ -1005,6 +1005,14 @@ void Panel::writeDialog()
     auto *w = new juce::AlertWindow("WRITE", "Keep the sound as a program of your own:", juce::MessageBoxIconType::NoIcon, this);
     w->setLookAndFeel(&look);
     w->addTextEditor("name", proc.programName(), "Name");
+    if (proc.currentProgram().fromP08) {
+        juce::StringArray slots;
+        for (int i = 0; i < NFACTORY; i++)
+            slots.add(proc.programNumber(i));
+        w->addComboBox("slot", slots, "'08 bank slot");
+        const int at = proc.getCurrentProgram();
+        w->getComboBoxComponent("slot")->setSelectedItemIndex(at < NFACTORY ? at : 0);
+    }
     w->addButton("Write", 1, juce::KeyPress(juce::KeyPress::returnKey));
     w->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     pfio::addButtons(*w);   /* Folder, Import... */
@@ -1014,10 +1022,32 @@ void Panel::writeDialog()
     w->enterModalState(true, juce::ModalCallbackFunction::create([self, w](int r) {
                            if (self && self->folderButton(r))
                                return;
-                           if (self && r == 1)
-                               pdlg::checked(self->proc.writeProgram(w->getTextEditorContents("name")), *self);
+                           if (self && r == 1) {
+                               auto *box = w->getComboBoxComponent("slot");
+                               const int slot = box != nullptr ? box->getSelectedItemIndex() : 0;
+                               const auto done = self->proc.writeProgram(w->getTextEditorContents("name"), slot);
+                               if (pdlg::checked(done.program, *self) >= 0)
+                                   self->writtenMessage(done, slot);
+                           }
                        }),
                        true);
+}
+
+/* the files, and the '08 dump's losses */
+void Panel::writtenMessage(const ReevesProcessor::Written &w, int slot)
+{
+    juce::String text = "Saved " + w.file.getFullPathName() + ".";
+    if (w.p08File == juce::File())
+        text << "\nNo '08 dump: the program did not come from an '08.";
+    else
+        text << "\nIts '08 dump: " << w.p08File.getFullPathName() << ", also in slot " << proc.programNumber(slot)
+             << " of " << w.bankFile.getFullPathName() << ".";
+    juce::StringArray lost;
+    for (const auto &l : w.losses)
+        lost.add(l);
+    if (!lost.isEmpty())
+        text << "\nThe '08 dump cannot hold these:";
+    pdlg::message(*this, "WRITE", text, lost.joinIntoString("\n"));
 }
 
 /* ------------------------------------------------------------------------------- the build --- */
