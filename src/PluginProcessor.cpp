@@ -674,17 +674,16 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         played = m.getNoteNumber() + 12 * transpose;
         if (m.isNoteOff() || played < 0 || played > 127)
             played = -1;
-        else
+        else   /* (velocity from MIDI skips the global velocity curve: Sequential support, one source) */
             engine.noteOn(played, m.getFloatVelocity());
-    } else if (m.isPitchWheel())
+    } else if (m.isPitchWheel())   /* estimate: the bend, both pressures and the CCs below act linearly */
         engine.bend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
     else if (m.isChannelPressure())
         engine.pressure((float)m.getChannelPressureValue() / 127.0f);
     else if (m.isAftertouch()) {
         if (const int note = keyNote[(size_t)m.getNoteNumber()]; note >= 0)   /* (the key after TRANSPOSE) */
             engine.polyPressure(note, (float)m.getAfterTouchValue() / 127.0f);
-    }
-    else if (m.isSustainPedalOn() || m.isSustainPedalOff())
+    } else if (m.isSustainPedalOn() || m.isSustainPedalOff())
         engine.sustain(m.isSustainPedalOn());
     else if (m.isProgramChange())
         programChange(m.getProgramChangeNumber());
