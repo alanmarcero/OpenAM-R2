@@ -1227,8 +1227,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
     /* the filter: cutoff in its units (0..164 over ten octaves from 20 Hz) */
     float famt = velAmt((float)(P[L_FENV_AMT] - 127) + d[MD_FENV_AMT] + d[MD_ENV_AMT], P[L_FVEL], v.vel);
-    /* the knobs themselves eased over about 20 ms: a phone, a controller or a host's automation sends them in steps
-     * (the phone page every 35 ms and more), and a filter jumping several semitones at once crackles */
+    /* knobs ease over about 20 ms: a controller or automation steps them, and a jumping filter crackles */
     {
         float ka = v.smOk ? 1.0f - std::exp(-(float)CH / (0.02f * sr)) : 1.0f;
         /* filter note = CUTOFF - 24 + key x KEY AMOUNT / 64 (Filter Test), less 0.43 since this ladder sings sharp;

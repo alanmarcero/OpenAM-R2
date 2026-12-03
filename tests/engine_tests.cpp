@@ -491,7 +491,7 @@ int main()
                   want[i]);
         }
     }
-    /* eight notes, the filter swept wide open and shut in big steps (a phone, a controller): never past full scale */
+    /* eight notes, the filter swept wide open and shut in big steps (a controller): never past full scale */
     {
         Engine e;
         e.prepare(48000.0);
