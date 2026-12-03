@@ -869,7 +869,10 @@ void Engine::arpRebuild(int l)
         for (int i = 0; i < ly.nKeys; i++) {
             bool in = false;
             for (int j = 0; j < ly.arpN; j++)
-                in |= ly.arpNotes[j] == ly.keys[i];
+                if (ly.arpNotes[j] == ly.keys[i]) {
+                    in = true;
+                    ly.arpVel[j] = ly.keyVel[i];        /* (latched again: the latest hit's velocity) */
+                }
             if (!in && ly.arpN < NKEYS) {
                 ly.arpNotes[ly.arpN] = ly.keys[i];
                 ly.arpVel[ly.arpN++] = ly.keyVel[i];

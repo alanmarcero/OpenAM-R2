@@ -2506,6 +2506,24 @@ static void voiceFacts()
         CHECK(held == 4 && e.seqStep(0) == 0, "Normal: a second key at step %d moves the sequence to step %d, not 1",
               held + 1, e.seqStep(0) + 1);
     }
+    /* a key latched twice (P08 manual 1.3 p.31): it plays once, at the latest hit's velocity */
+    {
+        Engine e;
+        stepSetUp(e, {{L_ARP_ON, 1}, {L_ARP_MODE, AM_UP}, {L_AENV_AMT, 0}, {L_AVEL, 127}});
+        e.hold(true);
+        chord(e, true);
+        chord(e, false);
+        run(e, 24000);
+        e.noteOn(55, 0.4f);
+        e.noteOff(55);
+        run(e, 24000);
+        const std::string walk = stepNotes(e, 4);
+        const float soft = run(e, 24000).rms;
+        run(e, 24000 + 2 * 48000);
+        const float loud = run(e, 24000).rms;
+        CHECK(walk == "55 60 64 48" && std::fabs(soft / loud - 0.5f) < 0.05f,
+              "a key latched twice: the walk %s, 55 at %.2f x 48's level, not 0.5", walk.c_str(), soft / loud);
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
