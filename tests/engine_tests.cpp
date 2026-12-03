@@ -1416,7 +1416,85 @@ static void envelopeFacts()
     }
 }
 
-static void modulationFacts() {}
+/* p with mod slot 1 set (amount -127..127) */
+static Program withSlot(Program p, int src, int amt, int dst)
+{
+    int16_t *Q = p.layer[0] + L_MOD1;
+    Q[MOD_SRC] = (int16_t)src;
+    Q[MOD_AMT] = (int16_t)(127 + amt);
+    Q[MOD_DST] = (int16_t)dst;
+    return p;
+}
+
+static void modulationFacts()
+{
+    Program tri;
+    programInit(tri);
+    tri.layer[0][L_O1_SHAPE] = SH_TRI;
+    /* slot and route amounts 0-254 (127 is 0), destinations 0-52; pitch bend range 0-12 */
+    {
+        std::vector<std::pair<int, int>> fields = {{L_MW_AMT, L_MW_DST},   {L_AT_AMT, L_AT_DST}, {L_BR_AMT, L_BR_DST},
+                                                   {L_VEL_AMT, L_VEL_DST}, {L_FT_AMT, L_FT_DST}};
+        for (int k = 0; k < 8; k++)
+            fields.push_back({L_MOD1 + k * MOD_N + MOD_AMT, L_MOD1 + k * MOD_N + MOD_DST});
+        for (const auto &[amt, dst] : fields) {
+            const ParamDef &a = LAYER[amt], &d = LAYER[dst];
+            CHECK(a.lo == 0 && a.hi == 254 && a.def == 127 && d.lo == 0 && d.hi == MD_FX_P2, "%s %d-%d at %d, %s %d-%d",
+                  a.name, a.lo, a.hi, a.def, d.name, d.lo, d.hi);
+        }
+        const ParamDef &pb = LAYER[L_PB_RANGE];
+        CHECK(pb.lo == 0 && pb.hi == 12, "%s %d-%d", pb.name, pb.lo, pb.hi);
+    }
+    /* a negative amount: DC at -24 to Osc 1 Freq plays an octave down */
+    {
+        const float hz = noteHz(withSlot(tri, MS_DC, -24, MD_OSC1_FREQ), 69);
+        CHECK(std::fabs(1200.0f * std::log2(hz / 220.0f)) < 5.0f, "DC -24 to Osc 1 Freq at A4: %.1f Hz, not 220", hz);
+    }
+    /* Note Number at +127 to Osc 1 Freq moves it half a semitone a key */
+    {
+        Program keys = withSlot(tri, MS_NOTE, 127, MD_OSC1_FREQ);
+        keys.layer[0][L_O1_KEY] = 0;
+        const float cents = 1200.0f * std::log2(noteHz(keys, 72) / noteHz(keys, 48)) - 1200.0f;
+        CHECK(std::fabs(cents) < 10.0f, "Note Number +127, KEY off: notes 48 and 72 %+.1f cents from an octave", cents);
+    }
+    /* AMP ENV AMOUNT 127 is the top: DC at +127 to Amp Env Amount adds nothing */
+    {
+        auto level = [](const Program &p) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(57, 1.0f);
+            run(e, 4800);
+            return run(e, 4800).rms;
+        };
+        Program half = tri;
+        half.layer[0][L_ASUS] = 64;                /* (at full sustain the VCA's own limit hides the sum) */
+        const float plain = level(half), raised = level(withSlot(half, MS_DC, 127, MD_AENV_AMT));
+        CHECK(plain > 0.01f && std::fabs(raised / plain - 1.0f) < 0.001f,
+              "DC +127 to Amp Env Amount at 127: rms %.4f, not %.4f", raised, plain);
+    }
+    /* Pan Mod Mode Alternate: DC at +127 to Pan at PAN SPREAD 0 plays as PAN SPREAD 127 */
+    {
+        auto play = [](const Program &p) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(48, 1.0f);
+            e.noteOn(60, 1.0f);
+            std::vector<float> L(4800), R(4800);
+            e.render(L.data(), R.data(), 4800);
+            L.insert(L.end(), R.begin(), R.end());
+            return L;
+        };
+        Program spread = tri;
+        spread.layer[0][L_PAN_SPREAD] = 127;
+        const std::vector<float> moved = play(withSlot(tri, MS_DC, 127, MD_PAN)), wide = play(spread);
+        float diff = 0.0f;
+        for (size_t i = 0; i < wide.size(); i++)
+            diff = std::max(diff, std::fabs(moved[i] - wide[i]));
+        CHECK(diff < 1e-6f, "Alternate: DC +127 to Pan at PAN SPREAD 0 differs from PAN SPREAD 127 by %.3g", diff);
+    }
+}
 
 /* a mono signal through one effect at 48 kHz: the left output */
 static std::vector<float> throughFx(std::vector<float> in, int type, float mix, float p1, float p2, bool synced = false,
