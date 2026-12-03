@@ -318,6 +318,96 @@ static void oscillatorFacts()
         const int free = period(noteSamples(p, 57)), locked = period(noteSamples(synced, 57));
         CHECK(free == 146 && locked == 218, "SYNC off, on: periods %d, %d samples, not 146, 218", free, locked);
     }
+    /* SHAPE MOD 0 plays the plain saw and triangle (Paul Dither and andy_seq, forum topic 1573 #8, #19) */
+    {
+        Program p;
+        programInit(p);
+        const auto saw = noteSamples(p, 57);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        const auto tri = noteSamples(p, 57);
+        auto harmonicDb = [](const std::vector<float> &x, int n) {
+            return 20.0f * std::log10(amplitudeAt(x, 220.0 * n) / amplitudeAt(x, 220.0));
+        };
+        const float saw2 = harmonicDb(saw, 2), saw3 = harmonicDb(saw, 3), tri2 = harmonicDb(tri, 2);
+        CHECK(std::fabs(saw2 + 6.0f) < 0.5f && std::fabs(saw3 + 9.5f) < 0.5f,
+              "SHAPE MOD 0: the saw's 2nd and 3rd harmonics at %.1f, %.1f dB", saw2, saw3);
+        CHECK(tri2 < -40.0f, "SHAPE MOD 0: the triangle's 2nd harmonic at %.1f dB", tri2);
+    }
+    /* SHAPE MOD 50 reshapes Saw+Tri and the triangle too (andy_seq, forum topic 1573 #19) */
+    {
+        auto reshaped = [](int shape) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = (int16_t)shape;
+            p.layer[0][L_O1_RESET] = 1;
+            const auto plain = noteSamples(p, 57);
+            p.layer[0][L_O1_SHMOD] = 50;
+            const auto shaped = noteSamples(p, 57);
+            auto close = [](float a, float b) { return std::fabs(a - b) <= 0.05f; };
+            return std::mismatch(plain.begin(), plain.end(), shaped.begin(), close).first != plain.end();
+        };
+        const bool sawTri = reshaped(SH_SAWTRI), tri = reshaped(SH_TRI);
+        CHECK(sawTri && tri, "SHAPE MOD 50 reshapes Saw+Tri: %d, the triangle: %d", sawTri, tri);
+    }
+    /* REEVES's fit: SHAPE MOD 25, 50 and 75 put the saw's second drop at 73, 40 and 7 % of the cycle (its recordings
+     * of a Rev2) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_RESET] = 1;
+        const float cycle = 48000.0f / 110.0f;
+        auto steepestFall = [](const std::vector<float> &x, size_t from, size_t to) {
+            size_t at = from;
+            for (size_t i = from; i < to; i++)
+                at = x[i] - x[i + 1] > x[at] - x[at + 1] ? i : at;
+            return at;
+        };
+        /* the wrap: the plain saw's only drop */
+        const size_t wrap = steepestFall(noteSamples(p, 45), 0, 437);
+        auto dropPercent = [&](int shapeMod) {
+            p.layer[0][L_O1_SHMOD] = (int16_t)shapeMod;
+            return 100.0f * (float)(steepestFall(noteSamples(p, 45), wrap + 20, wrap + 417) - wrap) / cycle;
+        };
+        const float at25 = dropPercent(25), at50 = dropPercent(50), at75 = dropPercent(75);
+        CHECK(std::fabs(at25 - 73.0f) < 2.0f && std::fabs(at50 - 40.0f) < 2.0f && std::fabs(at75 - 7.0f) < 2.0f,
+              "SHAPE MOD 25, 50, 75: the saw's second drop at %.1f, %.1f, %.1f %% of the cycle", at25, at50, at75);
+    }
+    /* '08 SHAPE: 0 Off, 1 Sawtooth, 2 Triangle, 3 Saw/Tri, 4-103 a pulse of width 0-99 (P08 manual p.45) */
+    {
+        /* osc 1's SHAPE byte in, 100 x SHAPE + SHAPE MOD out */
+        auto read = [](uint8_t shape) {
+            uint8_t raw[P08_BYTES] = {};
+            raw[2] = shape;
+            Program p;
+            p08ToProgram(raw, p);
+            return p.layer[0][L_O1_SHAPE] * 100 + p.layer[0][L_O1_SHMOD];
+        };
+        const int got[5] = {read(0), read(1), read(2), read(3), read(54)};
+        const int want[5] = {SH_OFF * 100, SH_SAW * 100, SH_TRI * 100, SH_SAWTRI * 100, SH_PULSE * 100 + 50};
+        CHECK(std::equal(got, got + 5, want), "'08 SHAPE 0, 1, 2, 3, 54 read as %d, %d, %d, %d, %d", got[0], got[1],
+              got[2], got[3], got[4]);
+    }
+    /* '08 mode: modulation past the end turns a pulse off too (P08 manual p.14); the Rev2's narrowest still sounds */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_PULSE;
+        p.layer[0][L_O1_SHMOD] = 50;
+        p.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
+        p.layer[0][L_MOD1 + MOD_AMT] = 127 - 60;
+        p.layer[0][L_MOD1 + MOD_DST] = MD_OSC1_SHAPE;
+        auto level = [&p](bool p08) {
+            p.fromP08 = p08;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(48, 1.0f);
+            run(e, 4800);
+            return run(e, 9600).rms;
+        };
+        const float rev2 = level(false), p08 = level(true);
+        CHECK(rev2 > 0.002f && p08 < 0.0002f, "pulse 50, DC -60 to its shape: rms %.4f, '08 mode %.5f", rev2, p08);
+    }
 }
 
 static void filterFacts() {}
