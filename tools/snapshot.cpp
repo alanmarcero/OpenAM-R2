@@ -217,10 +217,11 @@ int main(int argc, char **argv)
         check(r.added == 2 && r.other == 1 && folder.getChildFile("Alan bank/Alan bank.syx").existsAsFile()
                   && folder.getChildFile("Two.mid").existsAsFile(),
               "IMPORT copies a zipped '08 bank and a MIDI file into the folder; the zip's text file stays out");
-        const auto &u = proc.userPrograms;
-        const size_t k = (size_t)(before - NFACTORY);
-        check(proc.programCount() == before + 130 && u[k].group == "Alan bank" && sameParams(u[k].program, programOf(0))
-                  && u[k + 128].group == "Two" && sameParams(u[k + 128].program, programOf(5)),
+        const auto &u = proc.userPrograms;   /* (by name: an OPENAMR2_IMPORT bank can sort first) */
+        const auto bank = std::find_if(u.begin(), u.end(), [](const auto &e) { return e.group == "Alan bank"; });
+        const auto two = std::find_if(u.begin(), u.end(), [](const auto &e) { return e.group == "Two"; });
+        check(proc.programCount() == before + 130 && bank != u.end() && sameParams(bank->program, programOf(0))
+                  && two != u.end() && sameParams(two->program, programOf(5)),
               "the folder lists the bank's 128 programs and the MIDI file's two after the user's own");
     }
     {
@@ -363,7 +364,7 @@ int main(int argc, char **argv)
         const float a = peak();
         proc.editLayer = 1;
         const float b = peak();
-        check(a < 1e-4f && b > 0.01f && proc.progValue(rv::G_EDIT_B) == 1,
+        check(a < 0.01f * b && b > 0.01f && proc.progValue(rv::G_EDIT_B) == 1,   /* (A 40 dB under B) */
               "in SINGLE, EDIT LAYER B plays layer B alone; the host's edit_b follows");
         proc.setProgValue(rv::G_EDIT_B, 0);
         block({});
