@@ -372,7 +372,7 @@ class Readout : public Part, public Panel::Live
 {
 public:
     Readout(Panel &p, juce::Point<float> cell, std::function<Panel::Entry()> e)
-        : window(cell.x - 9.0f, cell.y + 10.5f, 18.0f, 4.4f), panel(p), entry(std::move(e))
+        : window(cell.x - 10.0f, cell.y + 10.5f, 20.0f, 4.4f), panel(p), entry(std::move(e))
     {
         place(window);
     }
@@ -522,6 +522,8 @@ public:
         auto &proc = panel.proc;
         const int l = panel.layer();
         const auto s = proc.seqCopy(l);
+        if (s.length == 0)
+            g.fillAll(col::glass);   /* (no step lines under the words below) */
         /* the notes' span (two octaves at least, round its middle, a spare row above and below) */
         int lo = 127, hi = 0;
         for (const auto &st : s.note)
