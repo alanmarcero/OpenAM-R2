@@ -59,6 +59,20 @@ static void chord(Engine &e, bool on)
         on ? e.noteOn(n, 0.8f) : e.noteOff(n);
 }
 
+/* renders one second and returns its pitch */
+static float pitchHz(Engine &e, double sr)
+{
+    int frames = (int)sr, first = 0, last = 0, n = 0;
+    std::vector<float> L(frames), R(frames);
+    e.render(L.data(), R.data(), frames);
+    for (int i = 1; i < frames; i++)
+        if (L[i - 1] < 0.0f && L[i] >= 0.0f) {
+            first = n++ ? first : i;
+            last = i;
+        }
+    return n > 1 ? (float)(n - 1) * (float)sr / (float)(last - first) : 0.0f;
+}
+
 int main()
 {
     /* every factory program, three rates */
@@ -279,7 +293,7 @@ int main()
             CHECK(e.voicesSounding() == 8, "'08 unison%s: %d voices", stack ? " in STACK" : "", e.voicesSounding());
         }
     }
-    /* Alan's programs at 44.1 and 96 kHz: finite, audible, under 0 dBFS */
+    /* the '08 bank in presets/, mod wheel down and up (FX Filter fx needs it up) */
     {
         std::ifstream in(OPENAMR2_BANK, std::ios::binary);
         const std::vector<uint8_t> file{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -290,18 +304,23 @@ int main()
             for (const auto &d : dumps) {
                 Program p;
                 p08ToProgram(d.raw.data(), p);
-                Engine e;
-                e.prepare(sr);
-                e.setProgram(p);
-                chord(e, true);
-                Stats a = run(e, (int)(sr * 1.5));
-                chord(e, false);
-                Stats b = run(e, (int)sr);
-                CHECK(!a.nan && !b.nan && a.peak < 1.0f && b.peak < 1.0f, "%s @%g: peak %.3f / %.3f", p.name, sr,
-                      a.peak, b.peak);
-                CHECK(a.rms > 0.001f, "%s @%g: too quiet (rms %.5f)", p.name, sr, a.rms);
-                hot = std::max(hot, a.peak);
-                quiet = std::min(quiet, a.rms);
+                float loud = 0.0f;
+                for (float wheel : {0.0f, 1.0f}) {
+                    Engine e;
+                    e.prepare(sr);
+                    e.setProgram(p);
+                    e.modWheel(wheel);
+                    chord(e, true);
+                    Stats a = run(e, (int)(sr * 1.5));
+                    chord(e, false);
+                    Stats b = run(e, (int)sr);
+                    CHECK(!a.nan && !b.nan && a.peak < 1.0f && b.peak < 1.0f, "%s @%g, wheel %g: peak %.3f / %.3f",
+                          p.name, sr, wheel, a.peak, b.peak);
+                    hot = std::max(hot, a.peak);
+                    loud = std::max(loud, a.rms);
+                }
+                CHECK(loud > 0.001f, "%s @%g: too quiet (rms %.5f)", p.name, sr, loud);
+                quiet = std::min(quiet, loud);
             }
         std::printf("  Alan's bank: hottest peak %.3f, quietest rms %.4f\n", hot, quiet);
     }
@@ -319,15 +338,7 @@ int main()
         e.setProgram(p);
         e.noteOn(note, 1.0f);
         run(e, 44100);
-        std::vector<float> L(44100), R(44100);
-        e.render(L.data(), R.data(), 44100);
-        int first = 0, last = 0, n = 0;
-        for (int i = 1; i < 44100; i++)
-            if (L[i - 1] < 0.0f && L[i] >= 0.0f) {
-                first = n++ ? first : i;
-                last = i;
-            }
-        float hz = n > 1 ? (float)(n - 1) * 44100.0f / (float)(last - first) : 0.0f;
+        float hz = pitchHz(e, 44100.0);
         float cents = hz > 0.0f ? 1200.0f * std::log2(hz / (440.0f * std::exp2((float)(note - 69) / 12.0f))) : 999.0f;
         Stats a = run(e, 44100);
         std::printf("  self-oscillation at note %d: %+.1f cents, rms %.3f\n", note, cents, a.rms);
@@ -351,6 +362,52 @@ int main()
         Stats a = run(e, 44100);
         std::printf("  resonance 90 %%: rms %.4f\n", a.rms);
         CHECK(a.rms < 0.01f, "the 4-pole sings already at 90 %% (rms %.4f)", a.rms);
+    }
+    /* modulation depths: an octave each */
+    {
+        auto hz = [](const Program &p, int note) {
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(note, 1.0f);
+            run(e, 24000);
+            return pitchHz(e, 48000.0);
+        };
+        auto dc = [](Program p, int amt, int dst) {
+            p.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
+            p.layer[0][L_MOD1 + MOD_AMT] = (int16_t)(127 + amt);
+            p.layer[0][L_MOD1 + MOD_DST] = (int16_t)dst;
+            return p;
+        };
+        Program tri, sing;
+        programInit(tri);
+        tri.layer[0][L_O1_SHAPE] = SH_TRI;
+        Program lfo = tri, seq = tri;
+        int16_t *Q = lfo.layer[0] + L_LFO1;
+        Q[LFO_FREQ] = 0;                         /* (the square holds 1 for 10 s) */
+        Q[LFO_SHAPE] = LS_SQUARE;
+        Q[LFO_AMT] = 96;
+        Q[LFO_DEST] = MD_OSC1_FREQ;
+        Q[LFO_KEY] = 1;
+        seq.layer[0][L_SEQ_ON] = 1;
+        seq.layer[0][L_SEQ_TYPE] = ST_GATED;
+        seq.layer[0][L_SEQ_D1] = MD_OSC1_FREQ;
+        for (auto &s : seq.seq[0].gated[0])
+            s = 24;
+        programInit(sing);                       /* (Filter Test) */
+        sing.layer[0][L_O1_SHAPE] = SH_OFF;
+        sing.layer[0][L_RESO] = 127;
+        sing.layer[0][L_CUTOFF] = 24;
+        sing.layer[0][L_KEYAMT] = 64;
+        sing.layer[0][L_NOISE] = 2;
+        const char *what[4] = {"matrix 24 to pitch", "LFO 96 to pitch", "sequencer 24 to pitch", "matrix 12 to cutoff"};
+        float got[4] = {hz(dc(tri, 24, MD_OSC1_FREQ), 57), hz(lfo, 57), hz(seq, 57), hz(dc(sing, 12, MD_CUTOFF), 57)};
+        float want[4] = {440.0f, 440.0f, 440.0f, hz(sing, 69)};
+        for (int i = 0; i < 4; i++) {
+            float cents = 1200.0f * std::log2(got[i] / want[i]);
+            std::printf("  %s: %+.1f cents from an octave\n", what[i], cents);
+            CHECK(std::fabs(cents) < 5.0f, "%s: %.1f Hz, not %.1f", what[i], got[i], want[i]);
+        }
     }
     /* the filter envelope's attack takes the Rev2's measured time (50 %: 366 ms) */
     {

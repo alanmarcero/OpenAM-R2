@@ -125,12 +125,6 @@ inline float reso4(float r)
 inline float reso2(float r) { return 1.0f / (0.7071f + 0.2929f * clampf(r, 0.0f, 1.0f)); }
 inline float delaySec(float v) { return v <= 0.5f ? 0.0f : 0.001f * std::exp2(v * (13.3f / 127.0f)); }   /* .. 10 s */
 inline float glideSec(float v) { return 0.0005f * std::exp2(v * (14.3f / 127.0f)); }                    /* .. 10 s */
-inline float freqSemis(float a)                     /* a destination's amount (-127..127 a unit) in semitones */
-{
-    float x = clampf(a, -254.0f, 254.0f) * (1.0f / 127.0f);
-    return 48.0f * x * std::fabs(x);
-}
-inline bool isFreq(int d) { return d == MD_OSC1_FREQ || d == MD_OSC2_FREQ || d == MD_OSC_FREQ; }
 } // namespace
 
 /* ------------------------------------------------------------------- setup --- */
@@ -1057,12 +1051,11 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     const int16_t *P = ly.P;
     const float *old = v.dst;                    /* (the last chunk's: what modulates the modulation) */
     float d[NMODDST] = {};
-    float semi[3] = {};                          /* the gated sequencer straight to pitch: semitones */
-    /* the LFOs */
+    /* the LFOs: AMOUNT is a quarter of a matrix amount (measured on pitch, estimated elsewhere) */
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
         float amt = clampf((float)Q[LFO_AMT] + old[MD_LFO1_AMT + k] + old[MD_LFO_AMT], 0.0f, 127.0f);
-        d[Q[LFO_DEST]] += src[MS_LFO1 + k] * amt;
+        d[Q[LFO_DEST]] += src[MS_LFO1 + k] * amt * 0.25f;
     }
     /* ENV 3 */
     {
@@ -1090,17 +1083,12 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
             int dd = P[L_SEQ_D1 + t];
             if (dd == MD_OFF || dd >= NMODDST)
                 continue;
-            float val = ly.gVal[t];
-            if (isFreq(dd))
-                semi[dd - MD_OSC1_FREQ] += val;
-            else
-                d[dd] += val;
+            d[dd] += ly.gVal[t];
         }
     d[MD_OFF] = 0.0f;
-    /* pitch: semitones (the matrix's amounts on a curve, so small amounts are a vibrato) */
-    d[MD_OSC1_FREQ] = freqSemis(d[MD_OSC1_FREQ]) + semi[0];
-    d[MD_OSC2_FREQ] = freqSemis(d[MD_OSC2_FREQ]) + semi[1];
-    d[MD_OSC_FREQ] = freqSemis(d[MD_OSC_FREQ]) + semi[2];
+    /* pitch: half a semitone a unit */
+    for (int i = MD_OSC1_FREQ; i <= MD_OSC_FREQ; i++)
+        d[i] *= 0.5f;
     for (int i = 0; i < NMODDST; i++)
         v.dst[i] = d[i];
 }
@@ -1268,8 +1256,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
     float inc1 = minf(hzOf(n1) * isr, 0.45f), inc2 = minf(hzOf(n2) * isr, 0.45f);
     Wave w1, w2;
-    float m1 = (float)P[L_O1_SHMOD] + (d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE]) * (99.0f / 127.0f);
-    float m2 = (float)P[L_O2_SHMOD] + (d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE]) * (99.0f / 127.0f);
+    float m1 = (float)P[L_O1_SHMOD] + d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE];   /* (a step a unit: estimate) */
+    float m2 = (float)P[L_O2_SHMOD] + d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE];
     /* '08 mode: SHAPE MOD reaches only the pulse; widths 0 and 99 are silent */
     auto shapeOf = [this](int sh, float &m) {
         if (!prog.fromP08)
@@ -1298,7 +1286,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.kCut += (((float)P[L_CUTOFF] - 24.43f - 15.487f) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
-    float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 127.0f) + v.vel * (float)P[L_FVEL] * 0.6f;
+    float cutU = v.kCut + d[MD_CUTOFF] * (164.0f / 120.0f) + v.vel * (float)P[L_FVEL] * 0.6f;   /* a semitone a unit */
     float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f;
     float envOct = famt * (0.96f / 12.0f);   /* (measured: 0.96 semitone a step, 127 opens it 121.9) */
     float reso = clampf(v.kRes + d[MD_RESO], 0.0f, 127.0f) / 127.0f;
