@@ -558,16 +558,22 @@ int main(int argc, char **argv)
         for (auto *q : params)
             kept.push_back(q->getValue());
         const int keptLayer = proc.editLayer;
+        const int picks[4] = {panel->lfoSel, panel->modSlot, panel->track, panel->step};
         checkPrevNext(proc, *panel);
         proc.setCurrentProgram(prog);
         checkControls(proc, *panel, runBlock);
         checkNameFits(proc, *panel);
         std::printf("host and editor checks: %d failed\n", fails);
-        /* (the checks undone: the parameters, the program, the layer, the display's line) */
+        /* (the checks undone: the parameters, the program, the layer, the LFO, mod slot, track and step picked, the
+         * display's line) */
         for (int i = 0; i < params.size(); i++)
             params[i]->setValueNotifyingHost(kept[(size_t)i]);
         proc.setCurrentProgram(prog);
         proc.editLayer = keptLayer;
+        panel->lfoSel = picks[0];
+        panel->modSlot = picks[1];
+        panel->track = picks[2];
+        panel->step = picks[3];
         panel->shownParam = -1;
         panel->shownGlobal = nullptr;
         panel->openPage(ReevesPanel::P_HOME);
