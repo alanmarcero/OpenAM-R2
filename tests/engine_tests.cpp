@@ -2405,8 +2405,8 @@ static void arpSetUp(Engine &e, int mode, int range)
     e.host(false, 0.0, 120.0, false);
 }
 
-/* the next steps' notes, each from the pitch in its first half */
-static std::string arpWalk(Engine &e, int steps)
+/* the notes of the next 1 s steps at 48 kHz, each from the pitch in the step's first half */
+static std::string stepNotes(Engine &e, int steps)
 {
     std::string notes;
     std::vector<float> L(48000), R(48000);
@@ -2453,7 +2453,7 @@ static void voiceFacts()
         e.noteOn(48, 1.0f);
         e.noteOn(52, 1.0f);
         e.noteOn(55, 1.0f);
-        const std::string walk = arpWalk(e, 6);
+        const std::string walk = stepNotes(e, 6);
         CHECK(walk == "48 60 52 64 55 67", "Assign over 2 octaves plays %s, not 48 60 52 64 55 67", walk.c_str());
     }
     /* HOLD with the arp (Rev2 UG 1.2.4 p.40, p.59): released keys keep arpeggiating and a new key joins */
@@ -2465,9 +2465,9 @@ static void voiceFacts()
         e.noteOn(52, 1.0f);
         e.noteOff(48);
         e.noteOff(52);
-        const std::string held = arpWalk(e, 4);
+        const std::string held = stepNotes(e, 4);
         e.noteOn(55, 1.0f);
-        const std::string joined = arpWalk(e, 3);
+        const std::string joined = stepNotes(e, 3);
         CHECK(held == "48 52 48 52" && joined == "55 48 52" && e.voicesSounding() < 3,
               "HOLD with the arp: %s, then %s with 55, %d voices sounding", held.c_str(), joined.c_str(),
               e.voicesSounding());
