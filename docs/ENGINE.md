@@ -42,7 +42,7 @@ Where a row gives two tiers, the second names the less certain part.
 
 | What | Value | Source | Tier | Code |
 |---|---|---|---|---|
-| Voices | 24 by default; VOICES picks 8, 16 or 24. A Rev2 has 8 or 16, an '08 8 | UG p.7; P08 p.23 | design | `Engine.cpp:setVoices` |
+| Voices | 24 by default; the global VOICES setting picks 8, 16 or 24. A Rev2 has 8 or 16, an '08 8 | UG p.7; P08 p.23 | design | `Engine.cpp:setVoices` |
 | Control rate | the engine runs in chunks of 16 samples (0.36 ms at 44.1 kHz): modulation updates once a chunk and ramps across it, envelope levels move every sample, and a note starts at the next chunk | not published | design | `Engine.h:CH`; `Engine.cpp:voiceChunk` |
 | SINGLE | the layer EDIT LAYER names takes the keys and every voice, so EDIT LAYER B plays layer B alone | UG p.6 | documented (one source) | `Engine.cpp:cap`, `layerActive`, `noteOn` |
 | STACK | each key plays both layers, each on half the voices | UG p.7 | documented (one source) | `Engine.cpp:cap`, `noteOn` |
@@ -272,10 +272,10 @@ example; estimate; `Engine.cpp:modulate`, `voiceChunk`).
 | Playback | PLAY steps it on the layer's clock; notes play at their stored velocity for half a step | UG pp.47-48 | documented (one source); velocity and length an estimate | `Engine.cpp:polyStep`, `clockChunk` |
 | Ties | a tie in slot 1 holds the step before; in slots 2 to 6 it plays as a rest | UG p.47 | documented (one source); slots 2 to 6 an estimate | `Engine.cpp:polyStep` |
 | Length | on load, to the last step with a note, a tie or a slot-1 rest | the Rev2 bank | estimate | `Rev2Syx.cpp:layerFrom` |
-| Recording | RECORD with the sequence stopped clears it and starts at step 1; a chord is a step, and notes added while a key stays down join it; the panel has REST, TIE and BACK; step 64 wraps to 1 | UG pp.47-48 | documented (one source); the clear and wrap an estimate | `Engine.cpp:seqRecord`, `layerKey` |
-| RECORD while playing | does nothing; a Rev2 transposes the sequence | UG p.48 | design | `Engine.cpp:seqRecord` |
-| Program change | stops the sequence; a Rev2 plays on into the new one | UG p.46 | design | `Engine.cpp:setProgram` |
-| PLAY off | stops only the sequence; a Rev2 also stops the arp and gated sequencer | UG p.46 | design | `Engine.cpp:seqPlay` |
+| Recording | RECORD with the sequence stopped starts at step 1 and rewrites each step it reaches; the steps after stay, and the length grows to cover the steps recorded; a chord is a step, and notes added while a key stays down join it; the panel has REST, TIE and BACK; step 64 wraps to 1 | UG pp.47-48 | documented (one source); the rewrite, length and wrap an estimate | `Engine.cpp:seqRecord`, `layerKey` |
+| RECORD while playing | held, a key transposes every playing sequence by its distance from middle C, from the next step; the key does not sound, notes past 0 to 127 drop, and the transpose lasts until PLAY stops (a program change keeps it). The panel's RECORD holds while it is down; NRPN 16383 on holds and off lets go | UG p.48 | documented (one source); the layers, the silent key, the range and how long it lasts an estimate | `src/PluginProcessor.cpp:handleMidi`, `nrpnIn`; `Engine.cpp:seqTranspose`, `polyStep` |
+| Program change | PLAY plays on into the new program's poly sequences, in each layer the new program plays with one; a layer that starts takes the playing layer's step, clock and transpose | UG p.46 | documented (one source); the step, clock and layers an estimate | `Engine.cpp:setProgram` |
+| PLAY off | stops the sequence and turns its layer's Arp On off until a recall; Seq On, which the stop clears, is also the gated sequencer's switch | UG p.46 | documented (one source); its layer only an estimate | `Engine.cpp:seqPlay` |
 | HOLD and the pedal | sustain the sequence's notes | none | estimate | `Engine.cpp:stopNote` |
 | UNISON | one stack a step, on the note the key mode picks; Last takes the last slot's | UG p.54 | documented (one source); the pick an estimate | `Engine.cpp:polyStep` |
 
@@ -322,6 +322,8 @@ The engine leaves out these Rev2 features:
 | Multi Mode | two channels, two programs' A layers | one program on every channel | UG pp.15-16 |
 | Outputs | Global Mono; the B jacks carry layer B | one stereo pair | UG p.13, p.16 |
 | Pedals | Sustain Arp, Foot Assign, Polarity, Seq Pedal Mode | CC 64 sustains; CC 4 is Foot only | UG pp.18-19 |
+| Poly sequence NRPNs | 276 to 1043 (layer B 2324 to 3091) set each step's notes and velocities | not received; a dump or RECORD fills the sequence | UG p.94 |
+| Global NRPNs | 4096 to 4121 and 4190 set the global settings | only 4190, the edit layer | UG p.89 |
 
 ## '08 mode
 
