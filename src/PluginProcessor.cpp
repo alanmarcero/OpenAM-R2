@@ -295,11 +295,11 @@ void ReevesProcessor::loadUserPrograms()
     userGroup.clear();
     auto folder = programFolder();
     auto load = [&](const juce::File &dir, const juce::String &group) {
-        auto files = dir.findChildFiles(juce::File::findFiles, false, "*.reeves");
+        auto files = dir.findChildFiles(juce::File::findFiles, false, juce::String("*") + PROGRAM_EXT);
         files.sort();
         for (auto &f : files)
             if (auto xml = juce::XmlDocument::parse(f))
-                if (xml->hasTagName("REEVESPROGRAM")) {
+                if (xml->hasTagName(PROGRAM_TAG)) {
                     Program p;
                     if (programFromXml(*xml, p)) {
                         list.push_back(p);
@@ -332,9 +332,9 @@ int ReevesProcessor::importRev2(const juce::File &syx)
         juce::String at = r.bank >= 0 ? juce::String(r.bank + 1) + "-" + juce::String(r.number).paddedLeft('0', 3)
                                       : "E-" + juce::String(k).paddedLeft('0', 3);
         k++;
-        juce::XmlElement xml("REEVESPROGRAM");
+        juce::XmlElement xml(PROGRAM_TAG);
         programToXml(r.program, xml);
-        auto f = dir.getChildFile(juce::File::createLegalFileName(at + " " + juce::String(r.program.name)) + ".reeves");
+        auto f = dir.getChildFile(juce::File::createLegalFileName(at + " " + juce::String(r.program.name)) + PROGRAM_EXT);
         if (xml.writeTo(f))
             n++;
     }
@@ -350,11 +350,11 @@ int ReevesProcessor::writeProgram(const juce::String &name)
         return -1;
     Program p = currentProgram();
     std::snprintf(p.name, NAME_LEN, "%s", clean.toRawUTF8());
-    juce::XmlElement xml("REEVESPROGRAM");
+    juce::XmlElement xml(PROGRAM_TAG);
     programToXml(p, xml);
     auto folder = programFolder();
     folder.createDirectory();
-    if (!xml.writeTo(folder.getChildFile(juce::File::createLegalFileName(clean) + ".reeves")))
+    if (!xml.writeTo(folder.getChildFile(juce::File::createLegalFileName(clean) + PROGRAM_EXT)))
         return -1;
     setProgramName(clean);
     loadUserPrograms();
@@ -729,7 +729,7 @@ void ReevesProcessor::getStateInformation(juce::MemoryBlock &destData)
     state.setProperty("uiScaleSet", uiScaleSet.load(), nullptr);
     state.setProperty("editLayer", editLayer.load(), nullptr);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
-    auto *pg = xml->createNewChildElement("REEVESPROGRAM");
+    auto *pg = xml->createNewChildElement(PROGRAM_TAG);
     programToXml(currentProgram(), *pg);
     copyXmlToBinary(*xml, destData);
 }
@@ -741,7 +741,7 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
         return;
     Program p;
     bool hasProg = false;
-    if (auto *pg = xml->getChildByName("REEVESPROGRAM")) {
+    if (auto *pg = xml->getChildByName(PROGRAM_TAG)) {
         hasProg = programFromXml(*pg, p);
         xml->removeChildElement(pg, true);
     }

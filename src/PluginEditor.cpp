@@ -1024,7 +1024,7 @@ void Panel::writeDialog()
     dialog = w;
     pdlg::showInside(*this, w);
     w->enterModalState(true, juce::ModalCallbackFunction::create([self, w](int r) {
-                           if (self && pfio::handle(r, *self, ReevesProcessor::programFolder(), ".reeves", "program", [self] { if (self) { self->proc.rescanUser(); self->repaint(); } }, true))
+                           if (self && pfio::handle(r, *self, ReevesProcessor::programFolder(), ReevesProcessor::PROGRAM_EXT, "program", [self] { if (self) { self->proc.rescanUser(); self->repaint(); } }, true))
                                return;
                            if (self && r == 1)
                                pdlg::checked(self->proc.writeProgram(w->getTextEditorContents("name")), *self);

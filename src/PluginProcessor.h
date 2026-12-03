@@ -90,6 +90,8 @@ public:
     std::vector<rv::Program> userPrograms;
     std::vector<juce::String> userGroup;
     static juce::File programFolder();
+    static constexpr const char *PROGRAM_EXT = ".oamr2";   /* the plugin's own program file */
+    static constexpr const char *PROGRAM_TAG = "OAMR2PROGRAM";
     void loadUserPrograms();
     /* the folder read again (after an import): the sound playing keeps its number */
     void rescanUser()
