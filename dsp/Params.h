@@ -119,7 +119,7 @@ void paramText(int p, int v, char *out, int n, bool synced = false);
 
 /* the gated sequencer's and the poly sequencer's data: in the program, not host parameters */
 constexpr int GSEQ_STEPS = 16, GSEQ_TRACKS = 4, GSEQ_RESET = 126, GSEQ_REST = 127;
-/* REST is for track 1 only (the '08 manual) */
+/* REST is for track 1 only (the '08 manual); estimate: on tracks 2-4 a 127 is 0 */
 inline uint8_t gatedValue(int track, int v)
 {
     return (uint8_t)(v == GSEQ_REST ? (track == 0 ? GSEQ_REST : 0) : v < 0 ? 0 : v > GSEQ_RESET ? GSEQ_RESET : v);

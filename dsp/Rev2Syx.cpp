@@ -96,6 +96,7 @@ void layerFrom(const uint8_t *b, int bytes, int16_t *L, SeqData &s, int8_t *chor
     set(L_KEY_MODE, b[122]);
     set(L_UNISON, b[123]);
     set(L_UNI_MODE, b[124] == 16 ? UNI_CHORD : b[124]);
+    /* estimate: each byte is a note, taken from the first, so 60 60 60 60 is four voices on the key */
     for (int i = 0; i < 4; i++)                  /* the chord: up to 4 notes, above the first (127: none) */
         chord[i] = (int8_t)(b[126 + i] == 127 ? -1 : b[126 + i] - b[126]);
     set(L_BPM, b[130]);
@@ -137,7 +138,7 @@ void layerFrom(const uint8_t *b, int bytes, int16_t *L, SeqData &s, int8_t *chor
                     last = std::max(last, i);  /* (a rest step still counts in the sequence's length) */
             }
         }
-    s.length = (uint8_t)(last + 1);
+    s.length = (uint8_t)(last + 1);   /* estimate: to the last step with a note, a tie or a slot-1 rest */
 }
 } // namespace
 
