@@ -27,6 +27,24 @@ const std::vector<Program> &factory()
     }();
     return bank;
 }
+
+/* a MIDI file's SysEx events, or another file's bytes */
+juce::MemoryBlock sysexIn(const juce::File &f)
+{
+    juce::MemoryBlock mb;
+    if (!f.hasFileExtension("mid")) {
+        f.loadFileAsData(mb);
+        return mb;
+    }
+    juce::FileInputStream in(f);
+    juce::MidiFile midi;
+    if (in.openedOk() && midi.readFrom(in))
+        for (int t = 0; t < midi.getNumTracks(); t++)
+            for (const auto *e : *midi.getTrack(t))
+                if (e->message.isSysEx())
+                    mb.append(e->message.getRawData(), (size_t)e->message.getRawDataSize());
+    return mb;
+}
 } // namespace
 
 /* ------------------------------------------------------------------------------- parameters --- */
@@ -158,7 +176,7 @@ void ReevesProcessor::setCurrentProgram(int index)
         return;
     program = index;
     compare = false;
-    applyProgram(index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)], true);
+    applyProgram(index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)].program, true);
     updateHostDisplay(ChangeDetails().withProgramChanged(true));
 }
 
@@ -167,7 +185,7 @@ const juce::String ReevesProcessor::getProgramName(int index)
     if (index >= 0 && index < NFACTORY)
         return programNumber(index) + " " + factory()[(size_t)index].name;
     if (index >= NFACTORY && index < programCount())
-        return juce::String(userPrograms[(size_t)(index - NFACTORY)].name);
+        return juce::String(userPrograms[(size_t)(index - NFACTORY)].program.name);
     return {};
 }
 
@@ -225,7 +243,8 @@ void ReevesProcessor::setCompare(bool on)
     if (on) {
         editKept = currentProgram();
         compare = true;
-        applyProgram(program < NFACTORY ? factory()[(size_t)program] : userPrograms[(size_t)(program - NFACTORY)], true);
+        applyProgram(program < NFACTORY ? factory()[(size_t)program]
+                                        : userPrograms[(size_t)(program - NFACTORY)].program, true);
     } else {
         compare = false;
         applyProgram(editKept, true);
@@ -289,58 +308,53 @@ bool ReevesProcessor::programFromXml(const juce::XmlElement &x, Program &p)
     return true;
 }
 
-void ReevesProcessor::loadUserPrograms()
+/* the own program file, or the '08 and Rev2 programs in SysEx */
+std::vector<Program> ReevesProcessor::programsIn(const juce::File &f)
 {
     std::vector<Program> list;
-    userGroup.clear();
-    auto folder = programFolder();
-    auto load = [&](const juce::File &dir, const juce::String &group) {
-        auto files = dir.findChildFiles(juce::File::findFiles, false, juce::String("*") + PROGRAM_EXT);
-        files.sort();
-        for (auto &f : files)
-            if (auto xml = juce::XmlDocument::parse(f))
-                if (xml->hasTagName(PROGRAM_TAG)) {
-                    Program p;
-                    if (programFromXml(*xml, p)) {
-                        list.push_back(p);
-                        userGroup.push_back(group);
-                    }
-                }
-    };
-    load(folder, {});                    /* the user's own first, then each imported bank */
-    auto dirs = folder.findChildFiles(juce::File::findDirectories, false);
-    dirs.sort();
-    for (auto &d : dirs)
-        load(d, d.getFileName());
-    juce::SpinLock::ScopedLockType lock(progLock);   /* (the audio thread reads it on a program change) */
-    userPrograms.swap(list);
+    if (f.hasFileExtension(PROGRAM_EXT)) {
+        Program p;
+        auto xml = juce::XmlDocument::parse(f);
+        if (xml != nullptr && xml->hasTagName(PROGRAM_TAG) && programFromXml(*xml, p))
+            list.push_back(p);
+        return list;
+    }
+    const juce::MemoryBlock mb = sysexIn(f);
+    const auto *d = (const uint8_t *)mb.getData();
+    for (const auto &dump : p08ReadSyx(d, mb.getSize())) {
+        Program p;
+        p08ToProgram(dump.raw.data(), p);
+        list.push_back(p);
+    }
+    for (const auto &r : rev2ReadSyx(d, mb.getSize()))
+        list.push_back(r.program);
+    return list;
 }
 
-int ReevesProcessor::importRev2(const juce::File &syx)
+void ReevesProcessor::loadUserPrograms()
 {
-    juce::MemoryBlock mb;
-    if (!syx.loadFileAsData(mb) || mb.getSize() == 0)
-        return 0;
-    auto found = rev2ReadSyx((const uint8_t *)mb.getData(), mb.getSize());
-    if (found.empty())
-        return 0;
-    auto dir = programFolder().getChildFile(juce::File::createLegalFileName(syx.getFileNameWithoutExtension()));
-    dir.createDirectory();
-    int n = 0, k = 0;
-    for (auto &r : found) {
-        /* the file named after its place on the Rev2 (bank 1-4, program 0-127), so the bank keeps its order */
-        juce::String at = r.bank >= 0 ? juce::String(r.bank + 1) + "-" + juce::String(r.number).paddedLeft('0', 3)
-                                      : "E-" + juce::String(k).paddedLeft('0', 3);
-        k++;
-        juce::XmlElement xml(PROGRAM_TAG);
-        programToXml(r.program, xml);
-        auto f = dir.getChildFile(juce::File::createLegalFileName(at + " " + juce::String(r.program.name)) + PROGRAM_EXT);
-        if (xml.writeTo(f))
-            n++;
+    constexpr juce::int64 MAXBYTES = 4 << 20;   /* IMPORT's limit */
+    const auto folder = programFolder();
+    auto files = folder.findChildFiles(juce::File::findFiles, true, "*" + juce::String(IMPORT_EXT).replace(";", ";*"));
+    std::sort(files.begin(), files.end(), [](const juce::File &a, const juce::File &b) {
+        return a.getFullPathName().compareNatural(b.getFullPathName()) < 0;
+    });
+    std::vector<UserProgram> list;
+    for (const auto &f : files) {
+        if (f.getFileName().startsWith("._") || f.getSize() > MAXBYTES)
+            continue;
+        const auto programs = programsIn(f);
+        const auto dir = f.getParentDirectory();
+        auto group = dir == folder ? juce::String() : dir.getRelativePathFrom(folder);
+        if (group.isEmpty() && programs.size() > 1)
+            group = f.getFileNameWithoutExtension();
+        for (const auto &p : programs)
+            list.push_back({p, group});
     }
-    loadUserPrograms();
-    updateHostDisplay(ChangeDetails().withProgramChanged(true));
-    return n;
+    /* banks last */
+    std::stable_partition(list.begin(), list.end(), [](const UserProgram &u) { return u.group.isEmpty(); });
+    juce::SpinLock::ScopedLockType lock(progLock);   /* (the audio thread reads it on a program change) */
+    userPrograms.swap(list);
 }
 
 int ReevesProcessor::writeProgram(const juce::String &name)
@@ -359,7 +373,7 @@ int ReevesProcessor::writeProgram(const juce::String &name)
     setProgramName(clean);
     loadUserPrograms();
     for (size_t i = 0; i < userPrograms.size(); i++)
-        if (juce::String(userPrograms[i].name) == clean) {
+        if (juce::String(userPrograms[i].program.name) == clean) {
             program = NFACTORY + (int)i;
             updateHostDisplay(ChangeDetails().withProgramChanged(true));
             return program;
@@ -439,7 +453,7 @@ void ReevesProcessor::programChange(int pc)
     else {
         juce::SpinLock::ScopedTryLockType lock(progLock);   /* (if the list is locked, the timer sets it) */
         if (lock.isLocked() && index - NFACTORY < (int)userPrograms.size())
-            setEngineProgram(userPrograms[(size_t)(index - NFACTORY)]);
+            setEngineProgram(userPrograms[(size_t)(index - NFACTORY)].program);
     }
     for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
         f.store(-1);

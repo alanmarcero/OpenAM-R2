@@ -43,14 +43,18 @@ inline void put(const juce::File &folder, const juce::String &fileName, const ju
         r.failed++;
 }
 
-/* files and zips into the folder; ext: the sounds' extension (".p67"); zipToBank: a zip's sounds into a folder of
- * their own, named after the zip (for plugins that show such folders as banks) */
+/* files and zips into the folder; ext: the sounds' extension (".p67"), or several (".syx;.mid"); zipToBank: a zip's
+ * sounds into a folder of their own, named after the zip (for plugins that show such folders as banks) */
 inline Result importFiles(const juce::Array<juce::File> &files, const juce::File &folder, const juce::String &ext, bool zipToBank = false)
 {
     constexpr int MAXBYTES = 4 << 20;   /* a sound is a few kB: anything bigger is not one */
     Result r;
     folder.createDirectory();
-    auto wanted = [&ext](const juce::String &name) { return name.endsWithIgnoreCase(ext) && !name.startsWith("._"); };
+    const auto exts = juce::StringArray::fromTokens(ext, ";", "");
+    auto wanted = [&exts](const juce::String &name) {
+        auto ends = [&name](const juce::String &e) { return name.endsWithIgnoreCase(e); };
+        return !name.startsWith("._") && std::any_of(exts.begin(), exts.end(), ends);
+    };
     for (auto &f : files) {
         if (f.hasFileExtension("zip")) {
             juce::ZipFile zip(f);
@@ -135,8 +139,8 @@ inline void choose(juce::Component &owner, const juce::File &folder, const juce:
 {
     auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
     auto start = home.getChildFile("Downloads").isDirectory() ? home.getChildFile("Downloads") : home;
-    auto *fc = new juce::FileChooser("Import " + word + "s (" + ext + " files, or a .zip of them)", start, "*" + ext + ";*.zip",
-                                     true, false, &window(owner));
+    auto *fc = new juce::FileChooser("Import " + word + "s (" + ext.replace(";", ", ") + " files, or a .zip of them)",
+                                     start, "*" + ext.replace(";", ";*") + ";*.zip", true, false, &window(owner));
     juce::Component::SafePointer<juce::Component> sp(&owner);
     fc->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                         | juce::FileBrowserComponent::canSelectMultipleItems,

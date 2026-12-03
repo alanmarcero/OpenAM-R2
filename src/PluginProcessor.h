@@ -85,13 +85,17 @@ public:
     rv::SeqData seqCopy(int layer) const;
     std::array<int8_t, 16> chordCopy(int layer) const;
 
-    /* the user's programs (WRITE): files in Documents/OpenAM-R2/Programs, after the factory ones; those in a folder
-     * there (an imported bank) keep its name as their group */
-    std::vector<rv::Program> userPrograms;
-    std::vector<juce::String> userGroup;
+    /* the user's programs (Documents/OpenAM-R2/Programs); group: its folder's or bank file's name */
+    struct UserProgram {
+        rv::Program program;
+        juce::String group;
+    };
+    std::vector<UserProgram> userPrograms;
     static juce::File programFolder();
     static constexpr const char *PROGRAM_EXT = ".oamr2";   /* the plugin's own program file */
     static constexpr const char *PROGRAM_TAG = "OAMR2PROGRAM";
+    /* what IMPORT copies, also from a .zip */
+    static constexpr const char *IMPORT_EXT = ".oamr2;.syx;.mid";
     void loadUserPrograms();
     /* the folder read again (after an import): the sound playing keeps its number */
     void rescanUser()
@@ -107,9 +111,6 @@ public:
         updateHostDisplay(ChangeDetails().withProgramChanged(true));
     }
     int writeProgram(const juce::String &name);
-    /* a Rev2's SysEx file (.syx): each program in it kept as one of the user's, in a folder named after the file;
-     * the number of programs (0: none in it) */
-    int importRev2(const juce::File &syx);
     rv::Program currentProgram() const;         /* the sound as it is now, whole */
     void loadBasicProgram();
     bool compare = false;                       /* COMPARE: the stored program heard, the edit kept aside */
@@ -162,6 +163,7 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     static void programToXml(const rv::Program &p, juce::XmlElement &x);
     static bool programFromXml(const juce::XmlElement &x, rv::Program &p);
+    static std::vector<rv::Program> programsIn(const juce::File &f);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ReevesProcessor)
 };

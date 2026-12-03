@@ -952,7 +952,7 @@ void Panel::programMenu(juce::Rectangle<int> screen)
     };
     for (int i = NFACTORY; i < proc.programCount(); i++) {
         size_t u = (size_t)(i - NFACTORY);
-        const juce::String &g = proc.userGroup[u];
+        const juce::String &g = proc.userPrograms[u].group;
         bool cur = i == proc.getCurrentProgram();
         if (g.isEmpty()) {
             m.addItem(i + 1, "U" + juce::String(++own).paddedLeft('0', 2) + "   " + proc.getProgramName(i), true, cur);
@@ -973,11 +973,11 @@ void Panel::programMenu(juce::Rectangle<int> screen)
     if (proc.userPrograms.empty())
         m.addItem(-1, "(WRITE keeps the sound as a program of your own)", false, false);
     m.addSeparator();
-    m.addItem(IMPORT, "Import Rev2 SysEx file (.syx)...");
+    m.addItem(IMPORT, "Import programs (.syx, .mid, .zip)...");
     juce::Component::SafePointer<Panel> self(this);
     m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screen).withMinimumWidth(260), [self](int r) {
         if (self && r == IMPORT) {
-            self->importDialog();
+            self->folderButton(pfio::IMPORT);
         } else if (self && r > 0) {
             self->proc.setCurrentProgram(r - 1);
             self->shownParam = -1;
@@ -987,29 +987,17 @@ void Panel::programMenu(juce::Rectangle<int> screen)
     });
 }
 
-void Panel::importDialog()
+bool Panel::folderButton(int result)
 {
-    chooser = std::make_unique<juce::FileChooser>("Import Rev2 programs (SysEx)",
-                                                  juce::File::getSpecialLocation(juce::File::userHomeDirectory), "*.syx;*.SYX");
     juce::Component::SafePointer<Panel> self(this);
-    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [self](const juce::FileChooser &fc) {
-        if (!self)
-            return;
-        auto f = fc.getResult();
-        if (f == juce::File())
-            return;
-        int n = self->proc.importRev2(f);
-        juce::String msg = n > 0 ? juce::String(n) + " programs imported. They are under YOUR PROGRAMS, in \"" +
-                                       juce::File::createLegalFileName(f.getFileNameWithoutExtension()) + "\"."
-                                 : juce::String("No Rev2 programs found in this file.");
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions()
-                                         .withIconType(juce::MessageBoxIconType::NoIcon)
-                                         .withTitle("IMPORT")
-                                         .withMessage(msg)
-                                         .withButton("OK")
-                                         .withAssociatedComponent(self.getComponent()),
-                                     nullptr);
-    });
+    auto reload = [self] {
+        if (self) {
+            self->proc.rescanUser();
+            self->repaint();
+        }
+    };
+    return pfio::handle(result, *this, ReevesProcessor::programFolder(), ReevesProcessor::IMPORT_EXT, "program file", reload,
+                        true);
 }
 
 void Panel::writeDialog()
@@ -1024,7 +1012,7 @@ void Panel::writeDialog()
     dialog = w;
     pdlg::showInside(*this, w);
     w->enterModalState(true, juce::ModalCallbackFunction::create([self, w](int r) {
-                           if (self && pfio::handle(r, *self, ReevesProcessor::programFolder(), ReevesProcessor::PROGRAM_EXT, "program", [self] { if (self) { self->proc.rescanUser(); self->repaint(); } }, true))
+                           if (self && self->folderButton(r))
                                return;
                            if (self && r == 1)
                                pdlg::checked(self->proc.writeProgram(w->getTextEditorContents("name")), *self);

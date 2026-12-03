@@ -2,10 +2,9 @@
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 /* Reading a Prophet Rev2's own program files: SysEx program dumps (F0 01 2F 02 bank program <2339 packed bytes> F7,
  * or the edit buffer: F0 01 2F 03 <packed> F7), as a Rev2 sends them or librarians keep them (.syx). Each becomes a
- * REEVES program: both layers, A/B mode and split point, the gated and the poly sequence, the name.
+ * program: both layers, A/B mode and split point, the gated and the poly sequence, the name.
  *
- * REEVES carries none of these sounds itself: the user loads the file they have (their own Rev2's, or a bank they
- * own), and the programs are kept with their own (Documents/REEVES/Programs). */
+ * The plugin reads these files in Documents/OpenAM-R2/Programs, where IMPORT copies them. */
 #pragma once
 #include "Params.h"
 #include <cstddef>

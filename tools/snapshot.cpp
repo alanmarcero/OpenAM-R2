@@ -4,6 +4,10 @@
  *   OpenAMR2Shot out.png [scale] [program] [layer B: 0/1] [display page] [line] */
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "BinaryData.h"
+#include "P08Program.h"
+#include "P08Syx.h"
+#include "PatchFolderIO.h"
 #include <filesystem>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -51,10 +55,13 @@ int main(int argc, char **argv)
     float scale = argc > 2 ? (float)std::atof(argv[2]) : 1.0f;
     int prog = argc > 3 ? std::atoi(argv[3]) : 0;
     ReevesProcessor proc;
-    /* OPENAMR2_IMPORT=<file.syx>: a Rev2 SysEx file imported first (its programs then follow the factory ones) */
+    /* OPENAMR2_IMPORT=<file>: IMPORT takes the file first */
     auto imp = juce::SystemStats::getEnvironmentVariable("OPENAMR2_IMPORT", {});
-    if (imp.isNotEmpty())
-        std::printf("imported %d programs; %d in all\n", proc.importRev2(juce::File(imp)), proc.getNumPrograms());
+    if (imp.isNotEmpty()) {
+        pfio::importFiles({juce::File(imp)}, ReevesProcessor::programFolder(), ReevesProcessor::IMPORT_EXT, true);
+        proc.rescanUser();
+        std::printf("%d programs in all\n", proc.programCount());
+    }
     proc.setCurrentProgram(prog);
     if (argc > 4)
         proc.editLayer = std::atoi(argv[4]);
@@ -118,6 +125,50 @@ int main(int argc, char **argv)
         programChange({juce::MidiMessage::controllerEvent(1, 32, 9), juce::MidiMessage::programChange(1, 0)});
         check(proc.getCurrentProgram() == u, "a program change past the last program changes nothing");
         programChange({juce::MidiMessage::controllerEvent(1, 32, 0), juce::MidiMessage::programChange(1, prog)});
+    }
+    {
+        /* a zipped bank with a text file, and a MIDI file of two dumps */
+        const auto src = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("import");
+        src.createDirectory();
+        const juce::MemoryBlock bank(BinaryData::AlanM_Prophet_08_Patches_rev4_syx,
+                                     (size_t)BinaryData::AlanM_Prophet_08_Patches_rev4_syxSize);
+        const juce::MemoryBlock text("notes", 5);
+        juce::ZipFile::Builder zip;
+        zip.addEntry(new juce::MemoryInputStream(bank, false), 9, "Alan bank/Alan bank.syx", juce::Time());
+        zip.addEntry(new juce::MemoryInputStream(text, false), 9, "Alan bank/readme.txt", juce::Time());
+        const auto zipFile = src.getChildFile("Alan bank.zip");
+        {
+            juce::FileOutputStream os(zipFile);
+            zip.writeToStream(os, nullptr);
+        }
+        const auto dumps = rv::p08ReadSyx((const uint8_t *)bank.getData(), bank.getSize());
+        juce::MidiMessageSequence seq;
+        for (int i : {5, 6}) {
+            const auto bytes = rv::p08WriteSyx(dumps[(size_t)i]);
+            seq.addEvent(juce::MidiMessage::createSysExMessage(bytes.data() + 1, (int)bytes.size() - 2), i);
+        }
+        juce::MidiFile midi;
+        midi.addTrack(seq);
+        const auto midFile = src.getChildFile("Two.mid");
+        {
+            juce::FileOutputStream os(midFile);
+            midi.writeTo(os);
+        }
+        const int before = proc.programCount();
+        const auto folder = ReevesProcessor::programFolder();
+        const auto r = pfio::importFiles({zipFile, midFile}, folder, ReevesProcessor::IMPORT_EXT, true);
+        proc.rescanUser();
+        check(r.added == 2 && r.other == 1 && folder.getChildFile("Alan bank/Alan bank.syx").existsAsFile()
+                  && folder.getChildFile("Two.mid").existsAsFile(),
+              "IMPORT copies a zipped '08 bank and a MIDI file into the folder; the zip's text file stays out");
+        rv::Program first, sixth;
+        rv::p08ToProgram(dumps[0].raw.data(), first);
+        rv::p08ToProgram(dumps[5].raw.data(), sixth);
+        const auto &u = proc.userPrograms;
+        const size_t k = (size_t)(before - NFACTORY);
+        check(proc.programCount() == before + 130 && u[k].group == "Alan bank" && sameParams(u[k].program, first)
+                  && u[k + 128].group == "Two" && sameParams(u[k + 128].program, sixth),
+              "the folder lists the bank's 128 programs and the MIDI file's two after the user's own");
     }
     auto ccs = [&](std::initializer_list<std::pair<int, int>> list) {
         juce::MidiBuffer m;
