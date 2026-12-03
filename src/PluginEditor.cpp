@@ -75,20 +75,7 @@ public:
 
 protected:
     virtual void paintMm(juce::Graphics &) = 0;
-    /* where the mouse is, in face mm */
-    juce::Point<float> faceMm(const juce::MouseEvent &e) const
-    {
-        return (e.position + getPosition().toFloat()) / MM + juce::Point<float>(X0, Y0);
-    }
-    /* area: what it draws on; where: what takes the mouse (the area if none) */
-    void place(juce::Rectangle<float> area, juce::Rectangle<float> where = {})
-    {
-        setBounds(toPanel(area).getSmallestIntegerContainer());
-        hit = toPanel(where.isEmpty() ? area : where) - getPosition().toFloat();
-    }
-
-private:
-    juce::Rectangle<float> hit;                  /* (its own pixels) */
+    juce::Rectangle<float> hit;                  /* (what takes the mouse, in its own pixels) */
 };
 
 /* ------------------------------------------------------------------------------- a knob --- */
@@ -101,7 +88,10 @@ public:
     Knob(juce::Point<float> at, Target t, std::function<void(juce::RangedAudioParameter *)> touched, float sz = 1.0f)
         : c(at), size(sz), target(std::move(t)), onTouch(std::move(touched))
     {
-        place(juce::Rectangle<float>(12.4f * size, 13.4f * size).withCentre(c.translated(0.0f, -0.5f * size)));
+        const auto area =
+            toPanel(juce::Rectangle<float>(12.4f * size, 13.4f * size).withCentre(c.translated(0.0f, -0.5f * size)));
+        setBounds(area.getSmallestIntegerContainer());
+        hit = area - getPosition().toFloat();
         setComponentID("knob");                 /* (the snapshot tool's checks find the controls by these) */
     }
     Knob(juce::Point<float> at, std::function<void(int)> turn) : Knob(at, Target(), {})
@@ -255,7 +245,9 @@ public:
         : c(at), wide(isWide), onPress(std::move(press)), isOn(std::move(on))
     {
         setRepaintsOnMouseActivity(true);
-        place(buttonBezel(c, wide).expanded(1.6f), buttonBezel(c, wide));   /* (lit, its glow spills 1.5 mm) */
+        /* (lit, its glow spills 1.5 mm) */
+        setBounds(toPanel(buttonBezel(c, wide).expanded(1.6f)).getSmallestIntegerContainer());
+        hit = toPanel(buttonBezel(c, wide)) - getPosition().toFloat();
     }
     const juce::Point<float> c;
     const bool wide;
@@ -318,7 +310,8 @@ public:
         juce::Rectangle<float> area;
         for (auto p : at)
             area = area.getUnion(juce::Rectangle<float>(7.2f, 6.4f).withCentre(p));   /* (a lit one's glow) */
-        place(area);
+        setBounds(toPanel(area).getSmallestIntegerContainer());
+        hit = toPanel(area) - getPosition().toFloat();
     }
     const std::vector<juce::Point<float>> at;
     std::vector<juce::String> names;
@@ -349,7 +342,7 @@ public:
             return;
         if (!pick)
             return;
-        const auto p = faceMm(e);
+        const auto p = (e.position + getPosition().toFloat()) / MM + juce::Point<float>(X0, Y0);
         size_t best = 0;
         for (size_t i = 1; i < at.size(); i++)
             if (at[i].getDistanceFrom(p) < at[best].getDistanceFrom(p))
@@ -374,7 +367,8 @@ public:
     Readout(Panel &p, juce::Point<float> cell, std::function<Panel::Entry()> e)
         : window(cell.x - 10.0f, cell.y + 10.5f, 20.0f, 4.4f), panel(p), entry(std::move(e))
     {
-        place(window);
+        setBounds(toPanel(window).getSmallestIntegerContainer());
+        hit = toPanel(window) - getPosition().toFloat();
     }
     const juce::Rectangle<float> window;
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the CC menu) */
@@ -418,17 +412,15 @@ private:
 class StepGrid : public Part, public Panel::Live
 {
 public:
-    StepGrid(Panel &p, juce::Rectangle<float> g) : glass(g), panel(p)
+    StepGrid(Panel &p, juce::Rectangle<float> g)
+        : glass(g), stepW(g.getWidth() / (float)GSEQ_STEPS), trackH(g.getHeight() / (float)GSEQ_TRACKS), panel(p)
     {
-        place(glass);
+        setBounds(toPanel(glass).getSmallestIntegerContainer());
+        hit = toPanel(glass) - getPosition().toFloat();
         setComponentID("steps");
     }
     const juce::Rectangle<float> glass;
-    juce::Rectangle<float> cell(int t, int i) const
-    {
-        const float w = glass.getWidth() / (float)GSEQ_STEPS, h = glass.getHeight() / (float)GSEQ_TRACKS;
-        return {glass.getX() + w * (float)i, glass.getY() + h * (float)t, w, h};
-    }
+    const float stepW, trackH;                   /* (a step's width, a track's height) */
     void poll() override
     {
         const int l = panel.layer();
@@ -445,7 +437,8 @@ public:
         const auto s = panel.proc.seqCopy(l);
         for (int t = 0; t < GSEQ_TRACKS; t++)
             for (int i = 0; i < GSEQ_STEPS; i++) {
-                const auto r = cell(t, i).reduced(0.8f, 0.9f);
+                const float x = glass.getX() + stepW * (float)i, y = glass.getY() + trackH * (float)t;
+                const auto r = juce::Rectangle<float>(x, y, stepW, trackH).reduced(0.8f, 0.9f);
                 const int v = s.gated[t][i];
                 if (v >= GSEQ_RESET) {
                     const char *word = v == GSEQ_REST ? "Rest" : "Reset";
@@ -458,28 +451,14 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
-        const auto p = faceMm(e);
-        held = juce::jlimit(0, GSEQ_TRACKS - 1, (int)((p.y - glass.getY()) / cell(0, 0).getHeight()));
-        step(p, e.mods.isPopupMenu());
-    }
-    void mouseDrag(const juce::MouseEvent &e) override
-    {
-        if (!e.mods.isPopupMenu())
-            step(faceMm(e), false);
-    }
-
-private:
-    /* the held track's step under p: set from the mouse's height in it, or (list) its menu */
-    void step(juce::Point<float> p, bool list)
-    {
-        const int i = juce::jlimit(0, GSEQ_STEPS - 1, (int)((p.x - glass.getX()) / cell(0, 0).getWidth()));
-        const int l = panel.layer(), t = held;
-        if (!list) {
-            const auto r = cell(t, i).reduced(0.8f, 0.9f);
-            const int v = juce::jlimit(0, 125, (int)std::lround((r.getBottom() - p.y) / r.getHeight() * 125.0f));
-            panel.proc.command(ReevesProcessor::C_GSTEP, l, t, i, v);
+        const auto p = (e.position + getPosition().toFloat()) / MM + juce::Point<float>(X0, Y0);
+        held = juce::jlimit(0, GSEQ_TRACKS - 1, (int)((p.y - glass.getY()) / trackH));
+        if (!e.mods.isPopupMenu()) {
+            mouseDrag(e);   /* (a click sets the step as a drag does) */
             return;
         }
+        const int i = juce::jlimit(0, GSEQ_STEPS - 1, (int)((p.x - glass.getX()) / stepW));
+        const int l = panel.layer(), t = held;
         juce::PopupMenu m;
         m.addSectionHeader("Track " + juce::String(t + 1) + ", step " + juce::String(i + 1));
         m.addItem(GSEQ_RESET, "Reset (the track ends here)");
@@ -491,6 +470,20 @@ private:
                 self->panel.proc.command(ReevesProcessor::C_GSTEP, l, t, i, r);
         });
     }
+    /* the held track's step under the mouse: set from the mouse's height in it */
+    void mouseDrag(const juce::MouseEvent &e) override
+    {
+        if (e.mods.isPopupMenu())
+            return;
+        const auto p = (e.position + getPosition().toFloat()) / MM + juce::Point<float>(X0, Y0);
+        const int i = juce::jlimit(0, GSEQ_STEPS - 1, (int)((p.x - glass.getX()) / stepW));
+        const float x = glass.getX() + stepW * (float)i, y = glass.getY() + trackH * (float)held;
+        const auto r = juce::Rectangle<float>(x, y, stepW, trackH).reduced(0.8f, 0.9f);
+        const int v = juce::jlimit(0, 125, (int)std::lround((r.getBottom() - p.y) / r.getHeight() * 125.0f));
+        panel.proc.command(ReevesProcessor::C_GSTEP, panel.layer(), held, i, v);
+    }
+
+private:
     Panel &panel;
     juce::String shown;
     int held = 0;
@@ -503,7 +496,11 @@ private:
 class PolyRoll : public Part, public Panel::Live
 {
 public:
-    PolyRoll(Panel &p, juce::Rectangle<float> g) : glass(g), panel(p) { place(glass); }
+    PolyRoll(Panel &p, juce::Rectangle<float> g) : glass(g), panel(p)
+    {
+        setBounds(toPanel(glass).getSmallestIntegerContainer());
+        hit = toPanel(glass) - getPosition().toFloat();
+    }
     const juce::Rectangle<float> glass;
     void poll() override
     {
@@ -578,7 +575,11 @@ private:
 class Oled : public Part, public Panel::Live
 {
 public:
-    explicit Oled(Panel &p) : panel(p) { place(GLASS); }
+    explicit Oled(Panel &p) : panel(p)
+    {
+        setBounds(toPanel(GLASS).getSmallestIntegerContainer());
+        hit = toPanel(GLASS) - getPosition().toFloat();
+    }
     void poll() override
     {
         juce::String s = signature();
@@ -1915,10 +1916,14 @@ void Panel::paintBackground(juce::Graphics &g)
         if (auto *sg = dynamic_cast<StepGrid *>(c)) {
             drawGlass(g, sg->glass);
             g.setColour(col::oled.withAlpha(0.12f));
-            for (int i = 4; i < GSEQ_STEPS; i += 4)
-                g.fillRect(snapped(g, {sg->cell(0, i).getX() - 0.1f, sg->glass.getY(), 0.2f, sg->glass.getHeight()}));
-            for (int t = 1; t < GSEQ_TRACKS; t++)
-                g.fillRect(snapped(g, {sg->glass.getX(), sg->cell(t, 0).getY() - 0.1f, sg->glass.getWidth(), 0.2f}));
+            for (int i = 4; i < GSEQ_STEPS; i += 4) {
+                const float x = sg->glass.getX() + sg->stepW * (float)i;
+                g.fillRect(snapped(g, {x - 0.1f, sg->glass.getY(), 0.2f, sg->glass.getHeight()}));
+            }
+            for (int t = 1; t < GSEQ_TRACKS; t++) {
+                const float y = sg->glass.getY() + sg->trackH * (float)t;
+                g.fillRect(snapped(g, {sg->glass.getX(), y - 0.1f, sg->glass.getWidth(), 0.2f}));
+            }
         }
         if (auto *pr = dynamic_cast<PolyRoll *>(c)) {
             drawGlass(g, pr->glass);
