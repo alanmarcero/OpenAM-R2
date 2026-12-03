@@ -79,6 +79,7 @@ std::vector<Field> makeFields(int all)
         one(at + 3, 43, q + LFO_DEST, dest);
         one(at + 4, 1, q + LFO_KEY, same);
     }
+    // estimate: the '08's four slots load into slots 1-4, and slots 5-8 stay Off
     for (int k = 0; k < 4; k++) {
         int q = L_MOD1 + k * MOD_N;
         one(65 + 3 * k, 20, q + MOD_SRC, same);
