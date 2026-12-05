@@ -19,6 +19,30 @@ The newest first. To release a new version, raise the number in VERSION and put 
   - Added `1..16` step ruler and alternating 4-step beat shading to `GATED SEQUENCER`, and aligned `1..61` bar/beat ruler,
     legible `C2/C3/C4` badges, beat shading, and clearer empty prompt to `POLY SEQUENCER`.
   - Anchored the `EDIT` layer and view tabs inside a recessed toolbar tray separating the header from the edit body.
+- Fixed 10 additional UI interaction, display, theming, and usability issues:
+  - Fixed section zoom leaking active zoom state when switching views (`szoom::Driver::setSections`), added pill-backed
+    hover tabs, and added hover feedback + `ESC` hint to the zoom close button.
+  - Fixed endless encoders showing no tooltips (`Knob::tip`), extended tooltip discovery to readouts, OLED, sequencer
+    grids, and toolbar status (removing 3 compiler warnings), expanded `TipsText.h`, and polished tooltip layout/chrome.
+  - Synced OLED display on `Knob` double-click reset (`onTouch`), added beveled shadow to knob pointers, and added
+    hover/drag rim feedback plus a rotating indicator dot when turning endless encoders.
+  - Upgraded pressed button depth shading + hover rim contrast (`drawButtonState`), added pointer cursors across buttons
+    and readouts, and added hover target rings to clickable waveform/mode `Leds` strips.
+  - Polished OLED subpages: inverted monochrome `CMP` and `REC` badges, distinct `-` (Rest) vs `X` (Reset) constrained
+    marks and persistent playhead + beat ticks on `P_STEPS`, header dividers, proportional right-edge scrollbars and next
+    hints on paged menus, and safe step-drag guards.
+  - Upgraded `StepGrid` with hover cell highlighting and live value HUD, track destination tags inside the glass, dimmed
+    steps past `Reset` with a stop-bar, midpoint guides, and an expanded right-click menu (Clear step, Mid 64, Clear track,
+    checkmarks).
+  - Added OLED micro-meter value bars to numeric/bipolar `EDIT` readouts and synced the OLED when editing via readout
+    menus or scroll wheel.
+  - Displayed context-aware Rev2 `EFFECT` `PARAM 1` / `PARAM 2` names (`FX Time`, `FX Feedback`, `FX Rate`, `FX Depth`,
+    `FX Colour`, `FX Tuning`, `FX Tracking`, `FX Gain`, `FX Tone`, `FX Cutoff`, `FX Resonance`) on the OLED and readout
+    menus, and dimmed inactive FX / unsynced `SYNC TIME` readouts.
+  - Completed dark-steel theming in `rvui::Look` for `ComboBox`, `AlertWindow`, `TextEditor`, `TextButton`, `Label`, and
+    `ScrollBar`, plus double-bordered popup menus with ruled section headers.
+  - Made `EDIT` toolbar labels (`Layer A`, `Layer B`, and view tab names) clickable with hover highlights, and added a
+    live clickable layer/routing status pill (`LAYER A | STACK A+B`, `SPLIT AT ...`, etc.) in the `EDIT` toolbar tray.
 
 ## 0.1.3
 

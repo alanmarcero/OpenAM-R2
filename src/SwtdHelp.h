@@ -148,15 +148,14 @@ private:
     struct Look : juce::LookAndFeel_V4 {
         static juce::Font nameFont() { return rvui::font(rvui::Face::bold, 15.0f); }
         static juce::Font textFont() { return rvui::font(rvui::Face::oled, 14.0f); }
-        static constexpr int W = 270, P = 10;
+        static constexpr int W = 280, P = 10;
         juce::Rectangle<int> getTooltipBounds(const juce::String &tip, juce::Point<int> pos, juce::Rectangle<int> area) override
         {
-            auto lines = juce::StringArray::fromLines(tip);
-            float w = 0;
+            float w = 0.0f;
             juce::AttributedString as = text(tip);
-            juce::TextLayout tl; tl.createLayout(as, (float)(W - 2 * P));
+            juce::TextLayout tl; tl.createLayout(as, (float)(W - 2 * P - 4));
             for (int i = 0; i < tl.getNumLines(); ++i) w = juce::jmax(w, tl.getLine(i).getLineBoundsX().getLength());
-            int ww = juce::jmin(W, (int)std::ceil(w) + 2 * P + 2), hh = (int)std::ceil(tl.getHeight()) + 2 * P - 2;
+            int ww = juce::jmin(W, (int)std::ceil(w) + 2 * P + 6), hh = (int)std::ceil(tl.getHeight()) + 2 * P;
             int x = pos.x + 14, y = pos.y + 20;
             if (x + ww > area.getRight()) x = pos.x - ww - 6;
             if (y + hh > area.getBottom()) y = pos.y - hh - 8;
@@ -164,11 +163,13 @@ private:
         }
         void drawTooltip(juce::Graphics &g, const juce::String &tip, int w, int h) override
         {
-            auto r = juce::Rectangle<float>(0, 0, (float)w, (float)h).reduced(0.5f);
-            g.setColour(rvui::col::menu.withAlpha(0.95f)); g.fillRoundedRectangle(r, 4.0f);
-            g.setColour(rvui::col::ink.withAlpha(0.3f)); g.drawRoundedRectangle(r, 4.0f, 1.0f);
-            juce::TextLayout tl; tl.createLayout(text(tip), (float)(W - 2 * P));
-            tl.draw(g, juce::Rectangle<float>((float)P, (float)P - 2.0f, (float)(w - 2 * P), (float)(h - 2 * P + 2)));
+            auto r = juce::Rectangle<float>(0.0f, 0.0f, (float)w, (float)h).reduced(0.5f);
+            g.setColour(rvui::col::menu.withAlpha(0.97f)); g.fillRoundedRectangle(r, 4.0f);
+            g.setColour(rvui::col::litBody.withAlpha(0.75f));
+            g.fillRoundedRectangle(r.getX() + 1.0f, r.getY() + 4.0f, 2.2f, r.getHeight() - 8.0f, 1.0f);
+            g.setColour(rvui::col::ink.withAlpha(0.28f)); g.drawRoundedRectangle(r, 4.0f, 1.0f);
+            juce::TextLayout tl; tl.createLayout(text(tip), (float)juce::jmax(1, w - 2 * P - 4));
+            tl.draw(g, juce::Rectangle<float>((float)P + 3.0f, (float)P - 1.0f, (float)(w - 2 * P - 4), (float)(h - 2 * P + 2)));
         }
         static juce::AttributedString text(const juce::String &tip)
         {

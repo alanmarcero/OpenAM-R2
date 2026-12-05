@@ -11,6 +11,8 @@ namespace rvart {
  * the panel's knob (EDIT's are smaller) */
 void knobBody(juce::Graphics &g, juce::Point<float> c, float size = 1.0f);
 /* a pot's pointer: the white line on its top, angle in radians (0 up, clockwise) */
-void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle, float size = 1.0f);
+void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle, float size = 1.0f, bool active = false);
+/* subtle hover/drag chrome rim glow, plus a rotating dot on endless encoders while hovered or turned */
+void knobFeedback(juce::Graphics &g, juce::Point<float> c, float size, bool dragging, bool encoder, float encAngle);
 
 } // namespace rvart

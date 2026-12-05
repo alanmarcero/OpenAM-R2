@@ -54,6 +54,8 @@ public:
         return font(Face::bold, juce::jmin(16.0f, (float)h * 0.6f));
     }
     void drawPopupMenuBackground(juce::Graphics &, int w, int h) override;
+    void drawPopupMenuSectionHeader(juce::Graphics &, const juce::Rectangle<int> &area,
+                                    const juce::String &sectionName) override;
     void drawCornerResizer(juce::Graphics &, int w, int h, bool isMouseOver, bool isMouseDragging) override;
 };
 

@@ -103,13 +103,17 @@ public:
     }
     void paint(juce::Graphics &g) override
     {
-        if (!hover)   /* (the panel as it is: the magnifier only under the mouse) */
+        if (!hover)   /* (the panel as it is: the pill and magnifier only under the mouse) */
             return;
         auto b = getLocalBounds().toFloat();
+        g.setColour(juce::Colour(0xff232427).withAlpha(0.88f));
+        g.fillRoundedRectangle(b.reduced(0.5f), 3.0f);
+        g.setColour(colour.withMultipliedAlpha(0.32f));
+        g.drawRoundedRectangle(b.reduced(0.5f), 3.0f, 1.0f);
         float d = juce::jmin(b.getHeight() * 0.62f, 11.0f);
-        juce::Point<float> c(b.getRight() - d * 0.5f - 2.0f, b.getCentreY() - d * 0.08f);
+        juce::Point<float> c(b.getRight() - d * 0.5f - 2.5f, b.getCentreY() - d * 0.08f);
         auto ring = juce::Rectangle<float>(d * 0.72f, d * 0.72f).withCentre(c.translated(-d * 0.1f, -d * 0.1f));
-        g.setColour(colour.withMultipliedAlpha(0.9f));
+        g.setColour(colour.withMultipliedAlpha(0.92f));
         g.drawEllipse(ring, juce::jmax(1.2f, d * 0.13f));
         auto h0 = ring.getCentre() + juce::Point<float>(ring.getWidth() * 0.36f, ring.getWidth() * 0.36f);
         g.drawLine(h0.x, h0.y, h0.x + d * 0.3f, h0.y + d * 0.3f, juce::jmax(1.6f, d * 0.18f));
@@ -160,25 +164,48 @@ public:
         auto c = closeBox();   /* the X: a round dark button, the cross in the panel's own colour */
         g.setColour(Colours::black.withAlpha(0.55f));
         g.fillEllipse(c.translated(0.0f, 2.0f));
-        g.setGradientFill(
-            ColourGradient(closeTop, c.getX(), c.getY(), closeBottom, c.getRight(), c.getBottom(), false));
+        g.setGradientFill(ColourGradient(hoverClose ? closeTop.brighter(0.24f) : closeTop, c.getX(), c.getY(),
+                                         hoverClose ? closeBottom.brighter(0.14f) : closeBottom, c.getRight(),
+                                         c.getBottom(), false));
         g.fillEllipse(c);
-        g.setColour(Colours::white.withAlpha(0.18f));
-        g.drawEllipse(c.reduced(0.7f), 1.2f);
-        g.setColour(accent);
+        g.setColour(hoverClose ? accent.withMultipliedAlpha(0.55f) : Colours::white.withAlpha(0.18f));
+        g.drawEllipse(c.reduced(0.7f), hoverClose ? 1.5f : 1.2f);
+        g.setColour(hoverClose ? Colours::white : accent);
         auto x = c.reduced(c.getWidth() * 0.33f);
         g.drawLine({x.getTopLeft(), x.getBottomRight()}, 2.4f);
         g.drawLine({x.getTopRight(), x.getBottomLeft()}, 2.4f);
+        if (hoverClose) {
+            auto hint = Rectangle<float>(34.0f, 16.0f).withCentre({c.getCentreX(), c.getBottom() + 11.0f})
+                            .constrainedWithin(getLocalBounds().toFloat().reduced(2.0f));
+            g.setColour(Colours::black.withAlpha(0.78f));
+            g.fillRoundedRectangle(hint, 3.0f);
+            g.setColour(accent.withMultipliedAlpha(0.85f));
+            g.setFont(Font(FontOptions(10.5f, Font::bold)));
+            g.drawText("ESC", hint.toNearestInt(), Justification::centred);
+        }
     }
     void mouseDown(const juce::MouseEvent &) override;
     void mouseMove(const juce::MouseEvent &e) override
     {
-        setMouseCursor(closeBox().contains(e.position) ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        const bool over = closeBox().contains(e.position);
+        setMouseCursor(over ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        if (over == hoverClose)
+            return;
+        hoverClose = over;
+        repaint();
+    }
+    void mouseExit(const juce::MouseEvent &) override
+    {
+        if (!hoverClose)
+            return;
+        hoverClose = false;
+        repaint();
     }
     bool keyPressed(const juce::KeyPress &k) override;
 
 private:
     juce::Colour accent, closeTop, closeBottom;
+    bool hoverClose = false;
 };
 
 class Driver : private juce::Timer
@@ -197,9 +224,17 @@ public:
     }
     ~Driver() override { stopTimer(); }
 
-    /* the sections (their names get clickable on the panel) */
+    /* the sections (their names get clickable on the panel; changing views exits any active zoom cleanly) */
     void setSections(std::vector<Section> s)
     {
+        if (zoomed >= 0) {
+            stopTimer();
+            setMoving(false);
+            zoomed = -1;
+            shade.setVisible(false);
+            setSharp({}, 1.0f);
+            panel.setTransform(transform(-1));
+        }
         tabs.clear();
         sections = std::move(s);
         for (int i = 0; i < (int)sections.size(); i++) {

@@ -60,9 +60,23 @@ Look::Look()
     setColour(PopupMenu::headerTextColourId, col::oledDim);
     setColour(AlertWindow::backgroundColourId, col::menu);
     setColour(AlertWindow::textColourId, col::ink);
+    setColour(AlertWindow::outlineColourId, col::ink.withAlpha(0.28f));
     setColour(TextEditor::backgroundColourId, col::field);
     setColour(TextEditor::textColourId, col::ink);
+    setColour(TextEditor::outlineColourId, col::ink.withAlpha(0.22f));
+    setColour(TextEditor::focusedOutlineColourId, col::litBody.withAlpha(0.75f));
+    setColour(TextEditor::highlightColourId, col::menuHighlight.withAlpha(0.65f));
+    setColour(TextEditor::highlightedTextColourId, Colours::white);
+    setColour(ComboBox::backgroundColourId, col::field);
+    setColour(ComboBox::textColourId, col::ink);
+    setColour(ComboBox::outlineColourId, col::ink.withAlpha(0.25f));
+    setColour(ComboBox::arrowColourId, col::oledDim);
     setColour(TextButton::buttonColourId, col::dialogButton);
+    setColour(TextButton::buttonOnColourId, col::menuHighlight);
+    setColour(TextButton::textColourOffId, col::ink);
+    setColour(TextButton::textColourOnId, Colours::white);
+    setColour(Label::textColourId, col::ink);
+    setColour(ScrollBar::thumbColourId, col::cap);
 }
 
 juce::Typeface::Ptr Look::getTypefaceForFont(const juce::Font &f) { return get().t[f.isBold() ? 0 : 2]; }
@@ -70,8 +84,21 @@ juce::Typeface::Ptr Look::getTypefaceForFont(const juce::Font &f) { return get()
 void Look::drawPopupMenuBackground(juce::Graphics &g, int w, int h)
 {
     g.fillAll(findColour(juce::PopupMenu::backgroundColourId));
-    g.setColour(col::ink.withAlpha(0.35f));
+    g.setColour(col::gap);
     g.drawRect(0, 0, w, h, 1);
+    g.setColour(col::ink.withAlpha(0.24f));
+    g.drawRect(1, 1, w - 2, h - 2, 1);
+}
+
+void Look::drawPopupMenuSectionHeader(juce::Graphics &g, const juce::Rectangle<int> &area,
+                                      const juce::String &sectionName)
+{
+    g.setFont(font(Face::bold, 13.5f));
+    g.setColour(col::oledDim);
+    auto r = area.reduced(10, 0);
+    g.drawFittedText(sectionName.toUpperCase(), r.withTrimmedBottom(3), juce::Justification::centredLeft, 1);
+    g.setColour(col::ink.withAlpha(0.14f));
+    g.fillRect(r.getX(), area.getBottom() - 2, r.getWidth(), 1);
 }
 
 /* the window's resize corner: only shown under the mouse, keeping the wood clean at rest */
@@ -328,9 +355,18 @@ void drawButtonState(juce::Graphics &g, juce::Point<float> c, bool wide, bool li
     }
     if (!down && !over)
         return;
-    const auto tone = down ? Colours::black : Colours::white;
-    g.setColour(tone.withAlpha(down ? 0.28f : 0.06f));
+    if (down) {
+        g.setColour(Colours::black.withAlpha(0.34f));
+        g.fillRoundedRectangle(cap, 0.8f);
+        g.setColour(Colours::black.withAlpha(0.50f));
+        g.fillRect(cap.getX() + 0.3f, cap.getY(), cap.getWidth() - 0.6f, 0.38f);
+        g.fillRect(cap.getX(), cap.getY() + 0.3f, 0.32f, cap.getHeight() - 0.6f);
+        return;
+    }
+    g.setColour(Colours::white.withAlpha(lit ? 0.12f : 0.09f));
     g.fillRoundedRectangle(cap, 0.8f);
+    g.setColour(Colours::white.withAlpha(0.24f));
+    g.drawRoundedRectangle(bezel.reduced(0.15f), 1.35f, 0.28f);
 }
 
 /* --------------------------------------------------------------------------------- the LEDs --- */

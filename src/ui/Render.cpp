@@ -190,11 +190,31 @@ void knobBody(juce::Graphics &g, juce::Point<float> c, float size)
     g.drawImageTransformed(img, at);
 }
 
-void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle, float size)
+void knobPointer(juce::Graphics &g, juce::Point<float> c, float angle, float size, bool active)
 {
     const auto t = c.translated(0.0f, -H * TILT * size);   /* (the top's centre, as seen) */
     const juce::Point<float> d(std::sin(angle) * size, -std::cos(angle) * size);
-    g.setColour(rvui::col::ink);
-    g.drawLine({t + d * 1.2f, t + d * 4.3f}, 0.6f * size);
+    const juce::Point<float> a = t + d * 1.15f, b = t + d * 4.35f;
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.drawLine({a.translated(0.18f * size, 0.22f * size), b.translated(0.18f * size, 0.22f * size)}, 0.72f * size);
+    g.setColour(active ? juce::Colours::white : rvui::col::ink);
+    g.drawLine({a, b}, (active ? 0.68f : 0.60f) * size);
+}
+
+void knobFeedback(juce::Graphics &g, juce::Point<float> c, float size, bool dragging, bool encoder, float encAngle)
+{
+    const auto t = c.translated(0.0f, -H * TILT * size);
+    const float r = (R_RIM - 0.15f) * size;
+    g.setColour((dragging ? rvui::col::oled : juce::Colours::white).withAlpha(dragging ? 0.42f : 0.22f));
+    g.drawEllipse(juce::Rectangle<float>(2.0f * r, 2.0f * r).withCentre(t), (dragging ? 0.45f : 0.30f) * size);
+    if (!encoder)
+        return;
+    const juce::Point<float> d(std::sin(encAngle) * size, -std::cos(encAngle) * size);
+    const auto dot = t + d * 2.9f;
+    const float dia = 1.05f * size;
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillEllipse(juce::Rectangle<float>(dia, dia).withCentre(dot.translated(0.12f * size, 0.14f * size)));
+    g.setColour((dragging ? rvui::col::oled : rvui::col::ink).withAlpha(dragging ? 0.92f : 0.62f));
+    g.fillEllipse(juce::Rectangle<float>(dia, dia).withCentre(dot));
 }
 } // namespace rvart
