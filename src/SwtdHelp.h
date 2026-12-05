@@ -165,7 +165,7 @@ private:
         void drawTooltip(juce::Graphics &g, const juce::String &tip, int w, int h) override
         {
             auto r = juce::Rectangle<float>(0, 0, (float)w, (float)h).reduced(0.5f);
-            g.setColour(juce::Colour(0xf21d1e21)); g.fillRoundedRectangle(r, 4.0f);
+            g.setColour(rvui::col::menu.withAlpha(0.95f)); g.fillRoundedRectangle(r, 4.0f);
             g.setColour(rvui::col::ink.withAlpha(0.3f)); g.drawRoundedRectangle(r, 4.0f, 1.0f);
             juce::TextLayout tl; tl.createLayout(text(tip), (float)(W - 2 * P));
             tl.draw(g, juce::Rectangle<float>((float)P, (float)P - 2.0f, (float)(w - 2 * P), (float)(h - 2 * P + 2)));

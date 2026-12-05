@@ -47,8 +47,8 @@ static void line(juce::Graphics &g, const juce::String &t, Face f, float cap, ju
     const float x = at.x - b.getWidth() * 0.5f * (float)(align + 1), y = at.y + 0.5f * (cap + fit.cap);
     const float ox = std::round((x - X0) * sc) / sc + X0, oy = std::round((y - Y0) * sc) / sc + Y0;
     p.applyTransform(juce::AffineTransform::translation(-b.getX() + ox, oy));
-    g.setColour(c.withMultipliedAlpha(0.14f));
-    g.strokePath(p, juce::PathStrokeType(0.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(c.withMultipliedAlpha(0.11f));
+    g.strokePath(p, juce::PathStrokeType(0.28f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setColour(c);
     g.fillPath(p);
 }
@@ -591,9 +591,9 @@ public:
             const float y = glass.getBottom() - h * (float)(n - bottom);
             g.setColour(col::oled.withAlpha(0.12f));
             g.fillRect(snapped(g, {glass.getX(), y - 0.08f, glass.getWidth(), 0.16f}));
-            line(g, "C" + juce::String(n / 12 - 2), Face::oled, 2.0f,
-                 {glass.getX() + 0.7f, juce::jmax(glass.getY() + 0.4f, y - 2.3f)}, -1,
-                 col::oledDim.withAlpha(0.75f), 8.0f);
+            line(g, "C" + juce::String(n / 12 - 2), Face::oled, 2.15f,
+                 {glass.getX() + 0.7f, juce::jmax(glass.getY() + 0.4f, y - 2.4f)}, -1,
+                 col::oled.withAlpha(0.45f), 8.0f);
         }
         const bool rec = proc.recording[l].load();
         const auto &steps = rec ? proc.recStepNow : proc.seqStepNow;
@@ -678,18 +678,18 @@ public:
             /* the program and the layer, the tempo (CMP while comparing); the name, a rule; the parameter in hand and
              * its value */
             const String number = proc.programNumber(proc.getCurrentProgram()) + (l ? " B" : " A");
-            line(g, number, Face::condensed, 3.3f, {left, 23.9f}, -1, col::oled, 18.0f);
+            line(g, number, Face::condensed, 3.3f, {left, 24.5f}, -1, col::oled, 18.0f);
             String tempo((int)std::lround(proc.bpmNow.load()));
             if (proc.compare)
                 tempo = "CMP";
-            line(g, tempo, Face::bold, small, {right, 24.58f}, 1);
-            line(g, proc.programName(), Face::oled, small, {left, 28.9f}, -1);
+            line(g, tempo, Face::bold, small, {right, 25.18f}, 1);
+            line(g, proc.programName(), Face::oled, small, {left, 29.4f}, -1);
             g.setColour(col::oled);
-            g.fillRect(snapped(g, {left, 33.0f, right - left, 0.3f}));
+            g.fillRect(snapped(g, {left, 33.5f, right - left, 0.3f}));
             String name, val;
             what(name, val);
-            line(g, name, Face::oled, small, {mid, 36.4f}, 0);
-            line(g, val, Face::condensed, large, {mid, 42.7f}, 0);
+            line(g, name, Face::oled, small, {mid, 36.7f}, 0);
+            line(g, val, Face::condensed, large, {mid, 42.8f}, 0);
             return;
         }
         if (page == Panel::P_STEPS) {
@@ -825,7 +825,8 @@ private:
         int l = panel.layer();
         juce::String s;
         s << (int)panel.page << "|" << panel.item << "|" << l << "|" << proc.getCurrentProgram() << "|"
-          << (int)std::lround(proc.bpmNow.load()) << "|" << (int)proc.compare << "|" << panel.shownParam << "|" << panel.shownLayer;
+          << (int)std::lround(proc.bpmNow.load()) << "|" << (int)proc.compare << "|" << panel.shownParam << "|" << panel.shownLayer
+          << "|" << (int)(panel.shownGlobal != nullptr);
         juce::String n, v;
         if (panel.page == Panel::P_HOME) {
             what(n, v);
@@ -1402,8 +1403,8 @@ void Panel::build()
     auto P = [this](int p) { return [this, p]() -> juce::RangedAudioParameter * { return proc.lp(layer(), p); }; };
     auto touchP = [this](int p) { return [this, p](juce::RangedAudioParameter *) { touch(layer(), p); }; };
     /* a layer parameter's knob: a pot with its scale, or (no scale) an encoder */
-    auto knob = [&](float x, float y, int p, std::optional<Scale> s, const char *label, float sz = 1.0f) {
-        auto *k = add<Knob>(Pt(x, y), P(p), touchP(p), sz);
+    auto knob = [&](float x, float y, int p, std::optional<Scale> s, const char *label) {
+        auto *k = add<Knob>(Pt(x, y), P(p), touchP(p));
         k->scale = s;
         k->label = label;
         return k;
@@ -1455,8 +1456,8 @@ void Panel::build()
             [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
             [this](juce::RangedAudioParameter *) { openPage(P_MOD, 3); })
             ->label = "AMOUNT";
-        knob(99.6f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE", 0.8f)->labelDrop = 7.6f;
-        knob(99.6f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES", 0.8f)->labelDrop = 7.6f;
+        knob(98.8f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE");
+        knob(98.8f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES");
         knob(117.4f, 22.5f, L_O1_GLIDE, Scale::plain, "RATE/TIME")->afterSet = [this](int v) {
             proc.setValue(layer(), L_O2_GLIDE, v);
         };
@@ -1489,7 +1490,7 @@ void Panel::build()
         for (int d : {-1, 1}) {
             auto *b = button(245.75f + 5.45f * (float)d, 57.6f, false, d < 0 ? "PREV" : "NEXT",
                              [this, d] { stepProgram(d); }, [] { return false; });
-            b->labelAt = {5.0f * (float)d, 1.5f};
+            b->labelAt = {5.4f * (float)d, 1.5f};
             b->labelAlign = -d;
             b->repeats = true;
         }
@@ -1784,7 +1785,7 @@ void Panel::build()
             proc.setProgValue(G_EDIT_B, 1);
         },
         [this] { return layer() == 1; });
-    const float viewX[3] = {366.55f, 410.7f, 450.75f};
+    const float viewX[3] = {364.8f, 409.5f, 450.5f};
     const char *const viewName[3] = {"Osc / Filter / Amp", "LFO / Mod / FX", "Seq / Arp / Global"};
     for (int v = 1; v <= 3; v++)
         key(viewX[v - 1], viewName[v - 1], [this, v] { showView(v); }, [this, v] { return view == v; });
@@ -1973,13 +1974,14 @@ void Panel::paintBackground(juce::Graphics &g)
         if (view == 0 || p.top < TOP_STRIP)
             drawPrint(g, p.text, p.role, {p.x, p.top});
     {
-        const auto gap = titleGap({44.0f, 14.5f, 45.3f, 0.0f}, "MODULATION");
-        drawRule(g, {44.0f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
-        drawRule(g, {gap.getEnd(), 14.5f}, {89.3f, 14.5f}, 0.9f);
-        drawPrint(g, "MODULATION", Role::title, {66.65f, 13.0f});
-        /* unison grouping: links DETUNE and VOICES to the UNISON key, clear of MODULATION */
-        drawRule(g, {99.6f, 34.0f}, {99.6f, 43.8f}, 0.45f);
-        drawRule(g, {105.6f, 50.2f}, {110.8f, 50.2f}, 0.45f);
+        const auto gap = titleGap({43.5f, 14.5f, 46.5f, 0.0f}, "MODULATION");
+        drawRule(g, {43.5f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
+        drawRule(g, {gap.getEnd(), 14.5f}, {90.0f, 14.5f}, 0.9f);
+        drawPrint(g, "MODULATION", Role::title, {66.75f, 13.0f});
+    }
+    if (view > 0) {
+        g.setColour(col::ink.withAlpha(0.22f));
+        g.fillRect(snapped(g, {6.6f, 62.6f, 478.5f, 0.25f}));
     }
     if (view == 0) {
         drawBox(g, {216.7f, 82.9f, 14.8f, 5.5f}, 1.0f, 0.6f);
