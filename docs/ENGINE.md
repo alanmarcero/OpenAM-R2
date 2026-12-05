@@ -43,7 +43,7 @@ Where a row gives two tiers, the second names the less certain part.
 | What | Value | Source | Tier | Code |
 |---|---|---|---|---|
 | Voices | 24 by default; the global POLYPHONY setting (`voices`) picks 8, 16 or 24. A Rev2 has 8 or 16, an '08 8 | UG p.7; P08 p.23 | design | `Engine.cpp:setVoices` |
-| Control rate | the engine runs in chunks of 16 samples (0.36 ms at 44.1 kHz): modulation updates once a chunk and ramps across it, envelope levels move every sample, and a note starts at the next chunk | not published | design | `Engine.h:CH`; `Engine.cpp:voiceChunk` |
+| Control rate | the engine renders in chunks of 16 samples (0.36 ms at 44.1 kHz): slow controls ramp across each chunk, while envelopes (levels and stage transitions), audio-rate LFOs, Audio Out and Noise modulation update per sample, and filters plus AUDIO MOD run at 4x (HIGH) or 2x (ECO) | not published | design | `Engine.h:CH`; `Engine.cpp:voiceChunk` |
 | SINGLE | the layer EDIT LAYER names takes the keys and every voice, so EDIT LAYER B plays layer B alone | UG p.6 | documented (one source) | `Engine.cpp:cap`, `layerActive`, `noteOn` |
 | STACK | each key plays both layers, each on half the voices | UG p.7 | documented (one source) | `Engine.cpp:cap`, `noteOn` |
 | SPLIT | keys below the split point play layer A, the rest layer B, each on half the voices; the split point runs 0 to 127 (the '08's range; a Rev2 stores 0 to 120), default 60 | UG p.9, p.66; P08 p.23 | documented | `Engine.cpp:noteOn`; `Params.cpp:PROGRAM` |
@@ -65,7 +65,7 @@ saws or a stack in phase (0.980) stay under 0 dBFS.
 | A voice | 0.9 x 0.13 x PROGRAM VOLUME / 100 | this project | design | `Engine.cpp:VOICE_GAIN`, `voiceChunk` |
 | PROGRAM VOLUME | 0 to 127, linear, per voice after the VCA: 64 sits 6 dB under 127 | UG p.57; P08 p.19 (the range and use); the law: none | documented; the law an estimate | `Engine.cpp:voiceChunk` |
 | UNISON level | each stacked voice keeps its full level, with no 1/√N | UG p.57 warns unison is loud | estimate | `Engine.cpp:voiceChunk` |
-| Clipping | Curtis filter input (`satCurtis`: soft clip with subtle even-harmonic warmth as drive rises), four saturating OTA stages (`L = 1.20`), and mild per-voice VCA soft-clipping (`vcaSat`: linear through working levels, gently asymmetric above 0.65) | P08 p.19 (lower volume cures VCA clipping); SOS '08 | estimate | `Dsp.h:satCurtis`, `ota`, `vcaSat` |
+| Clipping | Curtis filter input (`satCurtis`), four ZDF saturating OTA stages (`otaGain`), mild per-voice VCA soft-clipping (`vcaSat`), and per-channel analog summing op-amp glue (`busSat`: linear to 0.35, gentle compression into rails before `safe`) | P08 p.19 (lower volume cures VCA clipping); SOS '08 | estimate | `Dsp.h:satCurtis`, `otaGain`, `vcaSat`, `busSat` |
 | DC blocker and warmth | an 8 Hz high-pass and a gentle 20 kHz analog output-stage one-pole rolloff on each layer, before its effect | REEVES; analog output stage | design | `Engine.cpp:chunk` |
 | MASTER VOLUME | 0 to 1, a gain of 2v²: -0.2 dB at the default 0.7, +6 dB at 1 | this project | design | `Engine.h:volumeGain` |
 | The safety | after MASTER VOLUME: linear to 0.8 (-1.9 dB), then 0.8 + 0.18 x tanh((a - 0.8) / 0.18), so nothing passes 0.98 | REEVES; this project (the ceiling) | design | `Engine.cpp:chunk` |
@@ -78,7 +78,7 @@ saws or a stack in phase (0.980) stay under 0 dBFS.
 | Drawing | straight segments, each corner band-limited by PROPHET 67's step tables, aliasing about 80 dB down | PROPHET 67 | design | `Dsp.h:Wave` |
 | SHAPE | Off, Sawtooth, Saw+Tri, Triangle, Pulse | UG p.21 | documented | `Params.h:OscShape` |
 | Off | silent but running: an Off Osc 2 still syncs Osc 1, an Off Osc 1 still drives the sub | none | estimate | `Dsp.h:Osc::tick` |
-| Sawtooth | rises, then drops at the cycle's end | UG p.21 (the shape); the direction is not published | estimate | `Dsp.h:Wave::at` |
+| Sawtooth | rises with subtle PA397 integrator capacitor curvature and mild differential waveshaper compression, then drops at the cycle's end | UG p.21; AS3397/PA397 | estimate | `Dsp.h:Wave::at`, `Osc::tick` |
 | Triangle | symmetric, its peak at half the cycle | UG p.21 | documented (one source) | `Dsp.h:Wave::set` |
 | Saw+Tri | 0.45 of a saw plus 0.697 of a triangle peaking at 0.675 of the cycle | REEVES, from a user's recordings (600 notes, E0 to G6) | estimate | `Dsp.h:Wave::set` |
 | SHAPE MOD | 0 to 99, on all four waves; 0 to 4 play the plain wave | UG p.21; staff (topic 1573) | documented | `Dsp.h:Wave::set` |
@@ -106,28 +106,28 @@ saws or a stack in phase (0.980) stay under 0 dBFS.
 | OSC MIX | 0 is all Osc 1, 127 all Osc 2; the gains are 0.5 x (1 - mix) and 0.5 x mix, so each oscillator sits 6 dB down at 64 and unrelated waves dip about 3 dB, as owners hear | UG p.22; P08 p.14 (the ends, 50-50 at 64); AS3397 (a balance); topic 2098 (the dip) | documented; the law an estimate | `Engine.cpp:voiceChunk` |
 | SUB OCTAVE | 0 to 127: a square an octave under Osc 1, flipping at each Osc 1 cycle, so it follows Osc 1's sync, glide and slop | UG p.22 | documented (one source); the flip an estimate | `Engine.cpp:voiceChunk` |
 | Sub level | linear, 0.168 x SUB / 127: at 100 its fundamental sits 5.5 dB under an Osc 1 saw's | REEVES, from a user's recordings | estimate | `Engine.cpp:voiceChunk` |
-| NOISE | 0 to 127: white, a new value each sample, into the filter; like the sub, outside OSC MIX | UG p.22; P08 p.14 | documented | `Engine.cpp:voiceChunk` |
+| NOISE | 0 to 127: Gaussian-distributed (4-draw Irwin-Hall) white noise rolled softly above 14 kHz, into the filter; like the sub, outside OSC MIX | UG p.22; P08 p.14 | documented; Gaussian/LP estimate | `Engine.cpp:gaussNoise`, `voiceChunk` |
 | Noise level | linear, 0.6 x NOISE / 127 at 44.1 kHz, the same level per hertz at any rate | none | estimate | `Engine.cpp:voiceChunk` |
 
 ## Filter
 
 | What | Value | Source | Tier | Code |
 |---|---|---|---|---|
-| 4-pole | 24 dB an octave: four saturating OTA stages in a feedback loop, modelled on the Curtis part the Rev2 and '08 share | UG p.23; SOS '08; CEM3396; REEVES (the model) | documented; the model a design | `Engine.cpp:voiceChunk`; `Dsp.h:ota` |
-| 2-pole | 12 dB an octave: a state-variable low-pass | UG p.23; no source shows the circuit | documented; the circuit an estimate | `Engine.cpp:voiceChunk` |
-| Oversampling | QUALITY HIGH runs the filter at 4x, ECO at 2x; halved above 80 kHz, 1x above 160 kHz; de Soras' half-band filters, 91 dB down from 24.7 kHz at 88.2 kHz | REEVES | design | `Dsp.h:HalfBand` |
-| CUTOFF | 0 to 164, a semitone a step; CUTOFF and RESONANCE ease over 20 ms | UG p.23; P08 p.14; REEVES (the easing) | documented; the easing a design | `Params.cpp:LAYER` |
-| The filter's note | CUTOFF - 24 + key x KEY AMOUNT / 64, less 0.43 semitone with frequency-compensated coefficient. At KEY AMOUNT 64 and RESONANCE 127, CUTOFF 24 sings each key within 3 cents from note 36 to 84 | Filter Test (Rev2 bank 3-125, '08 bank 1-127); Nuthin'ButFilter ('08 bank 1-107) | measured | `Engine.cpp:voiceChunk` |
+| 4-pole | 24 dB an octave: four zero-delay-feedback (TPT) saturating OTA stages with feedback VCA compression, modelled on the Curtis PA397 | UG p.23; SOS '08; CEM3396 | documented; the model a design | `Engine.cpp:voiceChunk`; `Dsp.h:otaGain` |
+| 2-pole | 12 dB an octave: stages 1 and 2 of the same Curtis ZDF OTA ladder with bandpass-type feedback for musical Q without self-oscillation | UG p.23; CEM3396/PA397 | documented; the tap an estimate | `Engine.cpp:voiceChunk` |
+| Oversampling | QUALITY HIGH runs the filter and AUDIO MOD at 4x, ECO at 2x; halved above 80 kHz, 1x above 160 kHz; de Soras' half-band filters, 91 dB down from 24.7 kHz at 88.2 kHz | REEVES | design | `Dsp.h:HalfBand`; `Engine.cpp:voiceChunk` |
+| CUTOFF | 0 to 164, a semitone a step; CUTOFF and RESONANCE ease over 2.5 ms (analog DAC/RC CV smoothing) | UG p.23; P08 p.14 | documented; the easing a design | `Params.cpp:LAYER`; `Engine.cpp:voiceChunk` |
+| The filter's note | CUTOFF - 24 + key x KEY AMOUNT / 64 (exact bilinear ZDF prewarp). At KEY AMOUNT 64 and RESONANCE 127, CUTOFF 24 sings within 2 cents across notes 36 to 84 (0.1 cent spread) | Filter Test (Rev2 bank 3-125, '08 bank 1-127); Nuthin'ButFilter ('08 bank 1-107) | measured | `Engine.cpp:voiceChunk` |
 | KEY AMOUNT 0 | self-oscillation sings 440 Hz at CUTOFF 93: 60 is 65.4 Hz, 126 is 2.96 kHz | the row above and the open top; creativespiral's table (topic 3203) reads an octave lower | estimate | `Engine.cpp:voiceChunk` |
 | KEY AMOUNT | 0 to 127, linear: 64 tracks a semitone a key, 32 half; tracking pivots at MIDI note 0 and follows Osc 1's gliding pitch | UG p.24; P08 p.15; Pro 2 owners (topic 1382, the pivot); the Evolver manual (the glide) | documented; the law, pivot and glide an estimate | `Engine.cpp:voiceChunk` |
 | Range | CUTOFF, envelope, modulation and AUDIO MOD together stop at CUTOFF 164 (25.9 kHz), where the filter is fully open, and at 7.07 Hz | UG p.24 (the top) | documented (one source); the bottom an estimate | `Engine.cpp:voiceChunk` |
 | RESONANCE, 4-pole | 0 to 127. To 78 %, a Q on a log scale (0.5, 0.6, 1.4, 2.75 at 0, 20, 40, 50 %, toward 25) sets the feedback k = 1.04(a - 0.25) / (1 + a), a = 0.7071Q; above, k rises straight from 0.882 to 1.2, singing from RESONANCE 112 (113 at 2x). At 0, k is 0.08 | REEVES (the curve up to 78 %); '08 bank (BD at 114, Drop Da Bomb at 116) | estimate | `Engine.cpp:reso4` |
 | Self-oscillation | the 4-pole sings at full RESONANCE, close to a sine | UG p.23; P08 p.14; creativespiral (topic 3203) | documented | `Engine.cpp:voiceChunk` |
-| RESONANCE, 2-pole | Q 0.707 to 2.0: musical resonant peak without self-oscillation | BH p.23; P08 p.14 | documented (one source); the Q an estimate | `Engine.cpp:reso2` |
+| RESONANCE, 2-pole | Q 0.707 to 1.50 in stages 1 and 2 of the Curtis OTA ladder: musical resonant peak without self-oscillation | BH p.23; P08 p.14 | documented (one source); the Q an estimate | `Engine.cpp:reso2` |
 | Bass and resonance | the 4-pole's output rises by 1 + 0.30k, keeping Curtis resonance focused while thinning bass modestly | users hear the low end thin (topics 1765, 4128, 6760); SOS '08 | estimate | `Engine.cpp:voiceChunk` |
-| Hiss | 2e-5 of noise enters each filter, so self-oscillation starts from silence | REEVES | estimate | `Engine.cpp:voiceChunk` |
+| Hiss and bleed | 2e-5 of Gaussian noise enters each filter (starting self-oscillation from silence), plus ~-90 dB on-chip PA397 oscillator bleed | REEVES; CEM3396 datasheet | estimate | `Engine.cpp:voiceChunk` |
 | Filter ENV AMOUNT | -127 to +127, stored 0 to 254; 0.96 semitone a unit at the envelope's peak, so +127 opens 121.9 semitones | UG p.23 (the range); REEVES, no source (the scale); '08 programs that open from CUTOFF 0 on +127 alone | documented; the scale an estimate | `Engine.cpp:voiceChunk` |
-| AUDIO MOD | 0 to 127: Osc 1, before OSC MIX, scales the cutoff by 1 + AUDIO MOD / 127 x s, s being Osc 1's wave rescaled to 0 to 1; an Off Osc 1 counts as 1, so 127 doubles the cutoff | UG p.24; P08 p.15 (the tap); CEM3396 (up to 2x); topics 3203, 7265 (an octave with Osc 1 off) | documented; the law an estimate | `Engine.cpp:voiceChunk` |
+| AUDIO MOD | 0 to 127: Osc 1, before OSC MIX, modulates cutoff exponentially by 2^(AUDIO MOD / 127 x s) interpolated across every 2x/4x filter substep, s being Osc 1 rescaled to 0 to 1; an Off Osc 1 counts as 1 (+1 octave at 127, +0.5 octave at 64) | UG p.24; P08 p.15; CEM3396 (exponential V/oct, up to 2x); topics 3203, 7265 | documented; the law an estimate | `Engine.cpp:voiceChunk` |
 
 ## Amplifier and pan
 
@@ -139,7 +139,7 @@ saws or a stack in phase (0.980) stay under 0 dBFS.
 | VCA law | linear: the envelope alone shapes the level | creativespiral's attack recording supports it | estimate | `Engine.cpp:voiceChunk` |
 | PAN SPREAD | 0 to 127: at 0 every voice is centred; above, each voice sits at its own fixed place, every other voice on the other side | UG p.28, p.58; P08 p.15 | documented | `Engine.cpp:voiceChunk` |
 | Pan places | at 127 the first voice sits hard left, the second hard right, the rest 0.4 to 0.95 of the way | SOS Rev2 (alternate sides) | estimate | `Engine.cpp:PAN_SLOT` |
-| Pan law | a balance: the far side falls straight to silence, the near side stays full | not published | estimate | `Engine.cpp:voiceChunk` |
+| Pan law | constant-power: `cos((p + 1) * pi / 4) * sqrt(2)` and `sin(...) * sqrt(2)`, keeping unity center gain and equal stereo power across hard pan | analog pan circuit | estimate | `Engine.cpp:voiceChunk` |
 | Pan Mod Mode | Alternate (the default): modulation adds to PAN SPREAD, held to 0 to 127. Fixed: each voice sits at its place x PAN SPREAD / 127, and modulation pans the whole layer, +127 hard right | UG p.65; Robot Heart (topic 1086) | documented; the sums an estimate | `Engine.cpp:voiceChunk` |
 
 ## Envelopes
@@ -151,7 +151,7 @@ The filter, amp and ENV 3 envelopes share one model.
 | ATTACK | the time to full level, 17 points on a log scale: 3 ms at 0, 75 ms at 23, 605 ms at 63, 3.06 s at 103, 24.66 s at 127 | creativespiral (topic 3203) | measured (one source) | `Engine.cpp:attSec` |
 | Attack curve | one pole aimed about 9 % past full, so it rises fast, levels off and arrives at the ATTACK time; it ends at 0.9999 | creativespiral's recording (topic 3203); REEVES (Dafonk) | measured (one source); the end an estimate | `Engine.cpp:envChunk` |
 | DECAY | the ATTACK table, as the time to fall 40 dB toward SUSTAIN | SOS Rev2 (about 25 s at the top); Tugdual (topic 3203: one profile for all stages) | estimate | `Engine.cpp:envChunk` |
-| RELEASE | the time to -40 dB on a log scale: 40 ms at 0, 95 ms at 23, 249 ms at 40, 758 ms at 64, 2.47 s at 96, 37 s at 127 | REEVES (Dafonk) | estimate | `Engine.cpp:relSec` |
+| RELEASE | the time to -40 dB on a log scale: 4.8 ms at 0 (ATT 0 x 1.6), 95 ms at 23, 249 ms at 40, 758 ms at 64, 2.47 s at 96, 37 s at 127 | `env_lfo.md` (ATT x 1.6); REEVES (Dafonk) | estimate | `Engine.cpp:relSec` |
 | Decay and release curves | exponential, 40 dB in the stage time | not published; a user's filter decay, via REEVES, looks straight in semitones | estimate | `Engine.cpp:envChunk` |
 | DELAY | 0.24 s x (1.026^v - 1): 1 s at 64, 6 s at 127 | skrohmer (topic 2222); SOS Rev2 | estimate | `Engine.cpp:delaySec` |
 | Strike level | a strike keeps the current level: DELAY holds it, then the attack rises from it | UG p.26 (zero from silence); topic 3558 (a user) | estimate | `Engine.cpp:envGate` |

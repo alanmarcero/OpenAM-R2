@@ -3,6 +3,23 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.1.3
+
+- Resolved 10 core DSP authenticity issues across modulation, filters, oscillators, envelopes, noise, panning, and summing:
+  - True per-sample audio-rate modulation for active LFOs, Audio Out (`MS_AUDIO`), and Noise (`MS_NOISE`) routes instead of
+    decimating them to 16-sample chunks.
+  - Exponential V/oct `AUDIO MOD` (`2^(am * s)`) interpolated per substep across 2x/4x filter oversampling.
+  - Replaced explicit Euler 4-pole ladder and separate 2-pole SVF with a unified Zero-Delay Feedback (TPT) PA397 Curtis OTA
+    ladder core: 4-pole tracks within 0.1 cents across notes 36 to 84 (`+1.7/+1.8/+1.7 cents`), and 2-pole taps stages 1 and 2
+    of the same Curtis core with bandpass-type feedback (`Q` up to 1.50, zero self-oscillation).
+  - Added subtle PA397 DCO integrator capacitor curvature, mild differential waveshaper compression, and ~-90 dB on-chip bleed.
+  - Replaced uniform PRNG noise with 4-draw Irwin-Hall Gaussian white noise plus a gentle 14 kHz analog noise-amp rolloff.
+  - Made envelope stage transitions (`DELAY`, `ATTACK`, `DECAY`, `REPEAT`) sample-accurate and shortened minimum `RELEASE 0`
+    from 40 ms to 4.8 ms (`ATTACK 0 x 1.6`).
+  - Upgraded stereo panning to constant-power (`cos/sin x sqrt(2)`, preserving unity center gain and equal power at edges).
+  - Tightened `CUTOFF`/`RESONANCE` knob smoothing from 20 ms to 2.5 ms analog DAC/RC CV smoothing.
+  - Added per-channel analog summing op-amp glue (`busSat`) before the master safety limiter.
+
 ## 0.1.2
 
 - Improved Prophet '08 analog voice character across the Curtis filter, VCA, voice calibration, and OSC SLOP:

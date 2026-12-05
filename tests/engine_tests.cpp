@@ -921,7 +921,7 @@ static void envelopeFacts()
         run(e, 14520);                             /* (0.3025 s) */
         CHECK(e.voiceLevel(0) > 0.6f, "ATTACK 63 at half its time: %.3f of full", e.voiceLevel(0));
     }
-    /* RELEASE, the time to -40 dB: 40 ms at 0, 37 s at 127 */
+    /* RELEASE, the time to -40 dB: 4.8 ms at 0 (ATT 0 x 1.6), 37 s at 127 */
     {
         Program p;
         programInit(p);
@@ -939,8 +939,8 @@ static void envelopeFacts()
         fast.noteOff(60);
         slow.noteOff(60);
         float a = secondsTo(fast, 0.01f, false, 1.0f), b = secondsTo(slow, 0.01f, false, 40.0f);
-        CHECK(std::fabs(a / 0.04f - 1.0f) < 0.05f && std::fabs(b / 37.0f - 1.0f) < 0.05f,
-              "RELEASE 0 and 127: %.4f s and %.2f s, not 0.040 and 37", a, b);
+        CHECK(std::fabs(a - 0.0048f) < 0.001f && std::fabs(b / 37.0f - 1.0f) < 0.05f,
+              "RELEASE 0 and 127: %.4f s and %.2f s, not 0.0048 and 37", a, b);
     }
     /* SUSTAIN 64 holds the level at 64/127 while the key is held */
     {
@@ -3169,6 +3169,8 @@ static void voiceFacts()
         Program stack = e.program();
         stack.prog[G_LAYER_MODE] = LM_STACK;
         stack.layer[1][L_AREL] = 0;
+        stack.layer[1][L_BPM] = 60;
+        stack.layer[1][L_DIVIDE] = DV_QUARTER;
         stack.seq[0].length = stack.seq[1].length = 1;
         stack.seq[0].note[0][0] = stack.seq[1].note[0][0] = 62 + 2;
         Program single = stack;
@@ -4211,6 +4213,66 @@ int main(int argc, char **argv)
             float lin = vcaSat(0.5f), pos = vcaSat(1.5f), neg = vcaSat(-1.5f);
             CHECK(std::fabs(lin - 0.5f) < 1e-6f && pos > 1.0f && pos < 1.35f && pos > -neg,
                   "Curtis VCA sat: 0.5->%.5f, +1.5->%.3f, -1.5->%.3f", lin, pos, neg);
+        }
+
+        /* exponential AUDIO MOD: at 64 with Osc 1 off, lifts Filter Test half an octave (+600 cents) */
+        {
+            Program halfAm = filterTest();
+            halfAm.layer[0][L_AUDIOMOD] = 64;
+            const float cents = 1200.0f * std::log2(noteHz(halfAm, 60) / noteHz(filterTest(), 60));
+            std::printf("  AUDIO MOD 64 (Osc 1 off): %+.1f cents (exp half-octave ~605)\n", cents);
+            CHECK(std::fabs(cents - 604.7f) < 20.0f, "AUDIO MOD 64 exp: %+.1f cents, not ~605", cents);
+        }
+
+        /* constant-power pan law: hard-panned voice keeps equal stereo power (sqrt(2) x single-side amplitude) */
+        {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_TRI;
+            p.layer[0][L_PAN_SPREAD] = 0;
+            const float centerL = noteRms(p, 69);
+            p.layer[0][L_PAN_SPREAD] = 127;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(69, 1.0f);
+            run(e, 4800);
+            std::vector<float> L(9600), R(9600);
+            e.render(L.data(), R.data(), 9600);
+            double sL = 0.0;
+            for (float x : L)
+                sL += x * x;
+            const float hardL = (float)std::sqrt(sL / (double)L.size());
+            const float ratio = hardL / centerL;
+            std::printf("  constant-power pan: hard-left / center-left = %.3f (target 1.414)\n", ratio);
+            CHECK(std::fabs(ratio - 1.4142f) < 0.03f, "constant-power pan ratio %.3f, not 1.414", ratio);
+        }
+
+        /* Gaussian analog noise: excess kurtosis well above uniform (-1.2) */
+        {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = SH_OFF;
+            p.layer[0][L_NOISE] = 64;
+            const auto x = noteSamples(p, 57);
+            double m2 = 0.0, m4 = 0.0;
+            for (float v : x) {
+                double v2 = (double)v * (double)v;
+                m2 += v2;
+                m4 += v2 * v2;
+            }
+            m2 /= (double)x.size();
+            m4 /= (double)x.size();
+            const float exKurt = (float)(m4 / (m2 * m2) - 3.0);
+            std::printf("  Gaussian noise excess kurtosis: %+.2f (uniform is -1.20)\n", exKurt);
+            CHECK(exKurt > -0.6f, "noise excess kurtosis %+.2f looks uniform", exKurt);
+        }
+
+        /* analog summing bus glue: linear below knee, gently compressed above */
+        {
+            float lo = busSat(0.25f), hi = busSat(0.75f);
+            CHECK(std::fabs(lo - 0.25f) < 1e-6f && hi < 0.75f && hi > 0.55f,
+                  "busSat: 0.25->%.5f, 0.75->%.3f", lo, hi);
         }
     }
     /* the real-time factor of UNISON 24 at 48 kHz in each QUALITY */

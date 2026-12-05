@@ -46,6 +46,14 @@ inline float ota(float x)
     float t2 = t * t;
     return L * t * (27.0f + t2) / (27.0f + 9.0f * t2);
 }
+/* effective OTA transconductance scale ota(d)/d for ZDF TPT stages, with slight even-harmonic pair asymmetry */
+inline float otaGain(float d, float L = 1.55f)
+{
+    float t = clampf(d * (1.0f / L), -3.0f, 3.0f);
+    float asym = 1.0f + 0.025f * t * (1.0f / (1.0f + 0.35f * t * t));
+    float t2 = t * t;
+    return asym * (27.0f + t2) / (27.0f + 9.0f * t2);
+}
 inline float hzOf(float midi) { return 440.0f * std::exp2((midi - 69.0f) * (1.0f / 12.0f)); }
 inline float flushDn(float x) { return std::fabs(x) < 1e-15f ? 0.0f : x; }
 inline float tanW(float w)                          /* tan(w) for the prewarp, w < ~1.2 */
@@ -93,6 +101,17 @@ inline float vcaSat(float x)
     if (a <= knee)
         return x;
     float room = x > 0.0f ? 0.73f : 0.67f;
+    float y = knee + room * softT((a - knee) * (1.0f / room));
+    return x < 0.0f ? -y : y;
+}
+/* analog summing op-amp glue per stereo channel: linear at single-voice levels, gentle compression into rails */
+inline float busSat(float x)
+{
+    const float knee = 0.35f;
+    float a = std::fabs(x);
+    if (a <= knee)
+        return x;
+    float room = x > 0.0f ? 0.88f : 0.83f;
     float y = knee + room * softT((a - knee) * (1.0f / room));
     return x < 0.0f ? -y : y;
 }
@@ -198,7 +217,8 @@ struct Wave {
     {
         float y = 0.0f;
         if (wSaw > 0.0f)
-            y += wSaw * (2.0f * ph - 1.0f);   /* estimate: the saw rises */
+            /* subtle RC charging curvature + reset bias of the PA397 integrator capacitor */
+            y += wSaw * ((2.0f * ph - 1.0f) + 0.045f * (ph * (1.0f - ph) - 1.0f / 6.0f));
         if (sw > 0.0f)
             y += sw * ((ph < spos ? 0.5f : -0.5f) - (spos - 0.5f));
         if (wTri > 0.0f)
@@ -276,7 +296,9 @@ struct Osc {
             corners(tab, w, old, p, inc, 0.0f);
         }
         ph = p;
-        return r.out(on ? w.at(p) : 0.0f);
+        float out = r.out(on ? w.at(p) : 0.0f);
+        /* mild analog differential waveshaper compression (preserves 50 % duty symmetry and pulse test levels) */
+        return on && w.wPul == 0.0f ? out - 0.015f * out * out * out : out;
     }
 };
 

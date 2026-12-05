@@ -95,10 +95,12 @@ static const float ATT_V[17] = {0, 7, 15, 23, 31, 39, 47, 55, 63, 71, 79, 87, 95
 static const float ATT_SEC[17] = {0.003f, 0.010f, 0.031f, 0.075f, 0.135f, 0.195f, 0.260f, 0.390f, 0.605f,
                                   0.735f, 0.950f, 1.260f, 1.830f, 3.060f, 6.080f, 14.22f, 24.66f};
 inline float attSec(float v) { return logInterp(ATT_V, ATT_SEC, 17, v); }
-/* estimate: RELEASE, the time to -40 dB, from Dafonk's recordings (not published) */
+/* estimate: RELEASE, the time to -40 dB (ATTACK * 1.6 at 0 -> 4.8 ms, scaling smoothly through Dafonk's curve to 37 s) */
 static const float AREL_V[6] = {0.0f, 23.0f, 40.0f, 64.0f, 96.0f, 127.0f};
-static const float AREL_SEC[6] = {0.04f, 0.095f, 0.249f, 0.758f, 2.469f, 37.0f};
+static const float AREL_SEC[6] = {0.0048f, 0.095f, 0.249f, 0.758f, 2.469f, 37.0f};
 inline float relSec(float v) { return logInterp(AREL_V, AREL_SEC, 6, v); }
+/* Gaussian-like white noise via 4-sample Irwin-Hall sum (unit-uniform RMS = 1/sqrt(3) preserved) */
+inline float gaussNoise(uint32_t &s) { return 0.5f * (rndF(s) + rndF(s) + rndF(s) + rndF(s)); }
 /* estimate: VELOCITY x velocity adds to an envelope amount, away from zero */
 inline float velAmt(float amt, int velocity, float vel)
 {
@@ -124,16 +126,20 @@ inline float reso4(float r)
     float k0 = kOf(0.78f);
     return k0 + (1.2f - k0) * (r - 0.78f) / 0.22f;
 }
-/* estimate: the 2-pole's Curtis resonance: Q 0.707 to 2.0, musical peak without self-oscillation */
+/* estimate: the 2-pole's Curtis resonance via bandpass feedback in the first two OTA stages (Q 0.707 to 1.50, never oscillates) */
 inline float reso2(float r)
 {
-    float t = clampf(r, 0.0f, 1.0f);
-    return 1.0f / (0.7071f + 1.2929f * t * t);
+    float q = 0.7071f + 0.7929f * clampf(r, 0.0f, 1.0f);
+    return 2.0f - 1.0f / q;
 }
 /* estimate: DELAY, a curve through 1 s at 64 and 6 s at 127 */
 inline float delaySec(float v) { return 0.24f * (std::pow(1.026f, v) - 1.0f); }
 /* estimate: the glide time, 0.5 ms at 0 to 10 s at 127 */
 inline float glideSec(float v) { return 0.0005f * std::exp2(v * (14.3f / 127.0f)); }
+struct FastRoute {
+    uint8_t src = 0, dst = 0;
+    float w = 0.0f;
+};
 } // namespace
 
 /* ------------------------------------------------------------------- setup --- */
@@ -183,6 +189,7 @@ void Engine::prepare(double sampleRate)
     }
     dcR = 1.0f - 2.0f * PI * 8.0f / sr;
     lpK = 1.0f - std::exp(-2.0f * PI * 20000.0f / sr);
+    noiseLpK = 1.0f - std::exp(-2.0f * PI * 14000.0f / sr);
     volNow = vol;
     for (float &c : ctl)
         c = 0.0f;
@@ -580,6 +587,10 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
     if (fresh) {
         for (float &d : v.dst)
             d = 0.0f;
+        for (float &fs : v.f)
+            fs = 0.0f;
+        v.prevO1 = 0.0f;
+        v.noiseLp = 0.0f;
         v.smOk = false;
         v.e[0].v = v.e[1].v = v.e[2].v = 0.0f;
     }
@@ -1192,25 +1203,36 @@ static inline float lfoShape(int sh, float ph, float held)
     }
 }
 
-void Engine::modulate(Voice &v, Layer &ly, float *src)
+/* estimate: the matrix, LFO and ENV 3 routes; slow sources go to slowDst while audio-rate LFOs, Audio Out and
+ * Noise record into fast[] for per-sample updates in voiceChunk */
+static int buildRoutes(const int16_t *P, const float *gVal, const float *old, float vel,
+                       const float *slowSrc, float *slowDst, FastRoute *fast)
 {
-    const int16_t *P = ly.P;
-    const float *old = v.dst;                    /* estimate: the last chunk's, for the modulation of an amount */
-    float d[NMODDST] = {};
-    /* the LFOs: AMOUNT is a quarter of a slot's unit on pitch (measured) and a full unit on the VCA, where a square
-     * at 127 opens it fully (Rev2 guide p.29) */
-    /* estimate: a full unit on the other destinations; AMOUNT sets the peak, not peak to peak */
+    int nFast = 0;
+    std::memset(slowDst, 0, sizeof(float) * NMODDST);
+    auto add = [&](int src, int dst, float w) {
+        if (src == MS_OFF || dst == MD_OFF || dst >= NMODDST || w == 0.0f)
+            return;
+        if (src == MS_AUDIO || src == MS_NOISE || (src >= MS_LFO1 && src <= MS_LFO4)) {
+            fast[nFast++] = {(uint8_t)src, (uint8_t)dst, w};
+            return;
+        }
+        slowDst[dst] += slowSrc[src] * w;
+    };
+    auto pScale = [](int dst, float w) {
+        return dst >= MD_OSC1_FREQ && dst <= MD_OSC_FREQ ? 0.5f * w : w;
+    };
+    /* the LFOs: AMOUNT is 1/8 semitone a unit on pitch (measured: 96 = 12 semitones) and a full unit elsewhere */
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
         float amt = clampf((float)Q[LFO_AMT] + old[MD_LFO1_AMT + k] + old[MD_LFO_AMT], 0.0f, 127.0f);
         const bool pitch = Q[LFO_DEST] >= MD_OSC1_FREQ && Q[LFO_DEST] <= MD_OSC_FREQ;
-        d[Q[LFO_DEST]] += src[MS_LFO1 + k] * amt * (pitch ? 0.25f : 1.0f);
+        add(MS_LFO1 + k, Q[LFO_DEST], amt * (pitch ? 0.125f : 1.0f));
     }
-    /* estimate: ENV 3 adds amount x level in the destination's own units, as a matrix slot does (on pitch, 2 units a
-     * semitone) */
+    /* ENV 3 */
     {
-        float amt = velAmt((float)(P[L_E3_AMT] - 127) + old[MD_ENV3_AMT] + old[MD_ENV_AMT], P[L_E3_VEL], v.vel);
-        d[P[L_E3_DEST]] += src[MS_ENV3] * amt;
+        float amt = velAmt((float)(P[L_E3_AMT] - 127) + old[MD_ENV3_AMT] + old[MD_ENV_AMT], P[L_E3_VEL], vel);
+        add(MS_ENV3, P[L_E3_DEST], pScale(P[L_E3_DEST], amt));
     }
     /* the eight slots */
     for (int k = 0; k < 8; k++) {
@@ -1218,53 +1240,43 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
         if (Q[MOD_SRC] == MS_OFF || Q[MOD_DST] == MD_OFF)
             continue;
         float amt = clampf((float)(Q[MOD_AMT] - 127) + old[MD_MOD1_AMT + k], -127.0f, 127.0f);
-        d[Q[MOD_DST]] += src[Q[MOD_SRC]] * amt;
+        add(Q[MOD_SRC], Q[MOD_DST], pScale(Q[MOD_DST], amt));
     }
-    /* the dedicated ones; estimate: each counts as a slot does, half a semitone a unit on pitch */
-    d[P[L_MW_DST]] += src[MS_MODWHEEL] * (float)(P[L_MW_AMT] - 127);
-    d[P[L_AT_DST]] += src[MS_PRESSURE] * (float)(P[L_AT_AMT] - 127);
-    d[P[L_BR_DST]] += src[MS_BREATH] * (float)(P[L_BR_AMT] - 127);
-    d[P[L_VEL_DST]] += src[MS_VELOCITY] * (float)(P[L_VEL_AMT] - 127);
-    d[P[L_FT_DST]] += src[MS_FOOT] * (float)(P[L_FT_AMT] - 127);
-    /* the gated sequencer's tracks, straight to their destinations (estimate: one value a layer, in their units) */
+    /* the dedicated routes */
+    add(MS_MODWHEEL, P[L_MW_DST], pScale(P[L_MW_DST], (float)(P[L_MW_AMT] - 127)));
+    add(MS_PRESSURE, P[L_AT_DST], pScale(P[L_AT_DST], (float)(P[L_AT_AMT] - 127)));
+    add(MS_BREATH, P[L_BR_DST], pScale(P[L_BR_DST], (float)(P[L_BR_AMT] - 127)));
+    add(MS_VELOCITY, P[L_VEL_DST], pScale(P[L_VEL_DST], (float)(P[L_VEL_AMT] - 127)));
+    add(MS_FOOT, P[L_FT_DST], pScale(P[L_FT_DST], (float)(P[L_FT_AMT] - 127)));
+    /* the gated sequencer's tracks */
     if (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED)
         for (int t = 0; t < 4; t++) {
             int dd = P[L_SEQ_D1 + t];
             if (dd == MD_OFF || dd >= NMODDST)
                 continue;
-            d[dd] += ly.gVal[t];
+            slowDst[dd] += pScale(dd, gVal[t]);
         }
-    d[MD_OFF] = 0.0f;
-    /* pitch: half a semitone a unit */
-    for (int i = MD_OSC1_FREQ; i <= MD_OSC_FREQ; i++)
-        d[i] *= 0.5f;
-    /* estimate: a destination stored 0-127 moves a step a unit */
+    slowDst[MD_OFF] = 0.0f;
+    return nFast;
+}
+
+void Engine::modulate(Voice &v, Layer &ly, float *src)
+{
+    FastRoute fast[16];
+    float slowDst[NMODDST];
+    int nFast = buildRoutes(ly.P, ly.gVal, v.dst, v.vel, src, slowDst, fast);
     for (int i = 0; i < NMODDST; i++)
-        v.dst[i] = d[i];
+        v.dst[i] = slowDst[i];
+    for (int i = 0; i < nFast; i++)
+        v.dst[fast[i].dst] += src[fast[i].src] * fast[i].w;
+    v.dst[MD_OFF] = 0.0f;
 }
 
 void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, float *k)
 {
     static const int BASE[3] = {L_FDEL, L_ADEL, L_E3DEL};
     const int16_t *Q = P + BASE[ei];
-    float dt = (float)CH / sr;
-    if (e.st == ES_DELAY) {
-        e.dly -= dt;
-        if (e.dly <= 0.0f)
-            e.st = ES_ATT;
-    }
-    /* estimate: the attack ends at full level */
-    if (e.st == ES_ATT && e.v >= 0.9999f)
-        e.st = ES_DEC;
-    float sus = (float)Q[3] / 127.0f;
-    /* estimate: REPEAT loops when decay comes within 0.004 of SUSTAIN, from the level there */
-    if (ei == 2 && P[L_E3_REPEAT] && e.st == ES_DEC && std::fabs(e.v - sus) < 0.004f) {
-        e.dly = delaySec((float)Q[0]);           /* REPEAT: delay, attack and decay again */
-        e.st = e.dly > 0.0f ? ES_DELAY : ES_ATT;
-    }
     /* all three envelopes: the attack aims past full to reach it on time */
-    /* estimate: the attack is one pole over 2.5 time constants; decay and release fall 40 dB in their times; a
-     * modulation adds to a stage's value, a step a unit */
     switch (e.st) {
     case ES_ATT: {
         const float c = 2.5f, over = std::exp(-c) / (1.0f - std::exp(-c));
@@ -1274,7 +1286,7 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
         break;
     }
     case ES_DEC:
-        *tgt = sus;
+        *tgt = (float)Q[3] / 127.0f;
         *k = 1.0f - std::exp(-4.6f / (attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * v.calEnv * sr));
         break;
     case ES_REL:
@@ -1287,28 +1299,52 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
     }
 }
 
+void Engine::envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, float &tgt, float &k)
+{
+    static const int BASE[3] = {L_FDEL, L_ADEL, L_E3DEL};
+    const int16_t *Q = P + BASE[ei];
+    if (e.st == ES_DELAY) {
+        e.dly -= 1.0f / sr;
+        if (e.dly <= 0.0f) {
+            e.dly = 0.0f;
+            e.st = ES_ATT;
+            envChunk(e, ei, v, P, &tgt, &k);
+        }
+        return;
+    }
+    if (e.st == ES_IDLE)
+        return;
+    e.v = clampf(e.v + (tgt - e.v) * k, 0.0f, 1.0f);
+    if (e.st == ES_ATT && e.v >= 0.9999f) {
+        e.st = ES_DEC;
+        envChunk(e, ei, v, P, &tgt, &k);
+    }
+    float sus = (float)Q[3] / 127.0f;
+    if (ei == 2 && P[L_E3_REPEAT] && e.st == ES_DEC && std::fabs(e.v - sus) < 0.004f) {
+        e.dly = delaySec((float)Q[0]);
+        e.st = e.dly > 0.0f ? ES_DELAY : ES_ATT;
+        envChunk(e, ei, v, P, &tgt, &k);
+    }
+}
+
 /* --------------------------------------------------------------- the voice --- */
 void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
 {
     Layer &ly = L_[v.layer];
     const int16_t *P = ly.P;
     const float dt = (float)CH / sr, isr = 1.0f / sr;
-    /* the sources */
+    /* slow and chunk-start modulation sources */
     float src[NMODSRC];
     src[MS_OFF] = 0.0f;
     for (int t = 0; t < 4; t++)   /* estimate: a track as a source is its value / 125 */
         src[MS_SEQ1 + t] = (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED) ? ly.gVal[t] / 125.0f : 0.0f;
+    float lfoInc[4];
+    int lfoShp[4];
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
-        float hz = lfoHz(ly, k, v.dst[MD_LFO1_FREQ + k] + v.dst[MD_LFO_FREQ]);
-        float ph = v.lph[k] + hz * dt;
-        /* estimate: Random takes a new value at each cycle's start, uniform over -1..1 */
-        if (ph >= 1.0f) {
-            ph -= std::floor(ph);
-            v.lsh[k] = rndF(v.seed);
-        }
-        v.lph[k] = ph;
-        src[MS_LFO1 + k] = lfoShape(Q[LFO_SHAPE], ph, v.lsh[k]);
+        lfoInc[k] = lfoHz(ly, k, v.dst[MD_LFO1_FREQ + k] + v.dst[MD_LFO_FREQ]) * isr;
+        lfoShp[k] = Q[LFO_SHAPE];
+        src[MS_LFO1 + k] = lfoShape(lfoShp[k], v.lph[k], v.lsh[k]);
     }
     /* estimate: an envelope gives its level, without its ENV AMOUNT */
     src[MS_ENV_LPF] = v.e[0].v;
@@ -1323,27 +1359,48 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     src[MS_EXPRESSION] = ctl[5];
     src[MS_VELOCITY] = v.vel;
     src[MS_NOTE] = (float)v.note / 127.0f;     /* estimate: / 127 (the research reads / 128) */
-    src[MS_NOISE] = rndF(v.seed);              /* estimate: a new value each chunk */
+    src[MS_NOISE] = v.noiseLp;
     src[MS_DC] = 1.0f;
     src[MS_AUDIO] = v.lastOut;                 /* after its VCA (Rev2 guide p.72); estimate: with PROGRAM VOLUME */
-    modulate(v, ly, src);
+    FastRoute fast[16];
+    float slowDst[NMODDST];
+    int nFast = buildRoutes(P, ly.gVal, v.dst, v.vel, src, slowDst, fast);
+    bool lfoFast[4] = {};
+    for (int fi = 0; fi < nFast; fi++) {
+        if (fast[fi].src >= MS_LFO1 && fast[fi].src <= MS_LFO4)
+            lfoFast[fast[fi].src - MS_LFO1] = true;
+    }
+    /* advance free LFOs that have no audio-rate route in one chunk step; active ones step per sample below */
+    for (int k = 0; k < 4; k++) {
+        if (lfoFast[k])
+            continue;
+        float ph = v.lph[k] + lfoInc[k] * (float)CH;
+        if (ph >= 1.0f) {
+            ph -= std::floor(ph);
+            v.lsh[k] = rndF(v.seed);
+        }
+        v.lph[k] = ph;
+    }
+    for (int i = 0; i < NMODDST; i++)
+        v.dst[i] = slowDst[i];
+    for (int fi = 0; fi < nFast; fi++)
+        v.dst[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
+    v.dst[MD_OFF] = 0.0f;
     const float *d = v.dst;
 
     /* OSC SLOP: per-note thermal offset plus slow organic wander ('08 SLOP 0..5 spans up to 10 cents) */
-    float slopRaw = clampf((float)P[L_SLOP] + d[MD_SLOP], 0.0f, 127.0f);
-    float slopCents = prog.fromP08 ? minf(slopRaw, 14.0f) : slopRaw * (14.0f / 127.0f);
-    float slop1 = 0.0f, slop2 = 0.0f;
-    if (slopCents > 0.0f) {
+    float slopRawBase = (float)P[L_SLOP];
+    float slopRate = clampf(slopRawBase + d[MD_SLOP], 0.0f, 127.0f);
+    float slopInitCents = prog.fromP08 ? minf(slopRate, 14.0f) : slopRate * (14.0f / 127.0f);
+    if (slopInitCents > 0.0f) {
         if (--v.drn <= 0) {
-            v.dt1 = rndF(v.seed) * 0.75f * slopCents;
-            v.dt2 = rndF(v.seed) * 0.75f * slopCents;
+            v.dt1 = rndF(v.seed) * 0.75f * slopInitCents;
+            v.dt2 = rndF(v.seed) * 0.75f * slopInitCents;
             v.drn = (int)((0.2f + 0.5f * (float)(rndU(v.seed) & 1023u) / 1023.0f) / dt);
         }
         float kd = 1.0f - std::exp(-dt / 0.35f);
         v.dr1 += (v.dt1 - v.dr1) * kd;
         v.dr2 += (v.dt2 - v.dr2) * kd;
-        slop1 = v.dr1 + 0.45f * v.ds1 * slopCents;
-        slop2 = v.dr2 + 0.45f * v.ds2 * slopCents;
     } else {
         v.dr1 = v.dr2 = 0.0f;
     }
@@ -1361,94 +1418,82 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float bendS = ctl[0] * (float)P[L_PB_RANGE];
     /* estimate: FREQ 24 plays the key's pitch; with KEY off the key counts as note 24, so FREQ 60 plays 261.6 Hz */
     float k1 = P[L_O1_KEY] ? v.p1 : 24.0f, k2 = P[L_O2_KEY] ? v.p2 : 24.0f;
-    float n1 = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (slop1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
-    v.n1 = n1;
-    /* estimate: UNISON detune moves oscillator 2 0.7 x as far as oscillator 1, the other way */
-    float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (slop2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
-    /* estimate: MIDI note 0 to 120 (8.2 Hz to 8.4 kHz), and under 0.45 of the sample rate */
-    float inc1 = minf(hzOf(clampf(n1, 0.0f, 120.0f)) * isr, 0.45f);
-    float inc2 = minf(hzOf(clampf(n2, 0.0f, 120.0f)) * isr, 0.45f);
-    Wave w1, w2;
-    /* estimate: a quarter step a unit; a full step sweeps many factory pulses past their silent ends */
-    float m1 = (float)P[L_O1_SHMOD] + 0.25f * (d[MD_OSC1_SHAPE] + d[MD_OSC_SHAPE]);
-    float m2 = (float)P[L_O2_SHMOD] + 0.25f * (d[MD_OSC2_SHAPE] + d[MD_OSC_SHAPE]);
-    /* '08 mode: SHAPE MOD reaches only the pulse; widths 0 and 99 are silent */
-    auto shapeOf = [this](int sh, float &m) {
-        if (!prog.fromP08)
-            return sh;
-        if (sh != SH_PULSE)
-            m = 0.0f;
-        /* estimate: a modulated width is off below 0.5 and from 98.5 */
-        return sh == SH_PULSE && (m < 0.5f || m >= 98.5f) ? (int)SH_OFF : sh;
-    };
-    int s1 = shapeOf(P[L_O1_SHAPE], m1), s2 = shapeOf(P[L_O2_SHAPE], m2);
-    w1.set(s1, m1 / 99.0f);
-    w2.set(s2, m2 / 99.0f);
-    bool sync = P[L_SYNC] != 0;
+
     float et[3], ek[3];
     for (int i = 0; i < 3; i++)
         envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
-    /* the filter: cutoff in its units (0..164 over ten octaves from 20 Hz) */
-    float famt = velAmt((float)(P[L_FENV_AMT] - 127) + d[MD_FENV_AMT] + d[MD_ENV_AMT], P[L_FVEL], v.vel);
-    const float cut20 = 24.43f + 15.487f;   /* the CUTOFF at 20 Hz, KEY AMOUNT 0 */
-    /* knobs ease over about 20 ms: a controller or automation steps them, and a jumping filter crackles */
+    /* the filter: ZDF cutoff in its units (0..164 over ten octaves from 20 Hz) */
+    const float cut20 = 23.86f + 15.4868f;   /* theoretical 20 Hz reference, compensated for OTA self-osc compression */
+    /* analog DAC/RC knob smoothing over ~2.5 ms: keeps sweeps instantaneous without stepping/crackle */
     {
-        float ka = v.smOk ? 1.0f - std::exp(-(float)CH / (0.02f * sr)) : 1.0f;
-        /* filter note = CUTOFF - 24 + key x KEY AMOUNT / 64 (Filter Test), less 0.43 since this ladder sings sharp;
-         * 164 units span ten octaves from 20 Hz */
+        float ka = v.smOk ? 1.0f - std::exp(-dt / 0.0025f) : 1.0f;
         v.kCut += (((float)P[L_CUTOFF] - cut20) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
-    /* a semitone a unit; estimate: CC 74 adds 0 to 127 */
-    float cutU = v.kCut + (d[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
-    /* estimate: KEY AMOUNT scales oscillator 1's gliding note from MIDI note 0 */
-    float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f + v.calCut;
-    float envOct = famt * (0.96f / 12.0f);   /* estimate: 0.96 semitone a step, from REEVES with no source */
-    float reso = clampf(v.kRes + d[MD_RESO], 0.0f, 127.0f) / 127.0f;
     bool pole4 = P[L_POLE4] != 0;
-    /* the amplifier */
-    float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN * v.calGain;   /* estimate: linear; UNISON keeps each voice's level */
-    /* the pan */
-    float pan;
-    if (P[L_PAN_MODE] == 0)   /* estimate: Alternate holds PAN SPREAD plus the modulation to 0-127 */
-        pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + d[MD_PAN], 0.0f, 127.0f) / 127.0f;
-    else
-        pan = v.panSlot * (float)P[L_PAN_SPREAD] / 127.0f + d[MD_PAN] / 127.0f;
-    pan = clampf(pan, -1.0f, 1.0f);            /* estimate: Fixed shifts every voice alike; a voice stops at the edge */
-    /* everything a knob or a modulation moves, ramped across the chunk from where the last one ended: no zipper,
-     * no click, at any speed of turning (SM_*) */
-    float tgt[NSM];
-    float mix = clampf((float)P[L_OSC_MIX] + d[MD_OSC_MIX], 0.0f, 127.0f) / 127.0f;
-    /* estimate: as the AS3397's balance, the two gains sum to full level, so each is 6 dB down at 64 */
-    tgt[SM_G1] = 0.5f * (1.0f - mix);
-    tgt[SM_G2] = 0.5f * mix;
-    /* estimate: linear in the value; at 100 the sub is 5.5 dB under the saw, fundamental to fundamental (REEVES's
-     * reading of a user's recordings) */
-    tgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + d[MD_SUB], 0.0f, 127.0f) / 127.0f;
-    /* estimate: uniform samples, linear in the value, 0.6 at 127 (at 44.1 kHz; the same a hertz at any rate) */
-    tgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + d[MD_NOISE], 0.0f, 127.0f) / 127.0f * std::sqrt(sr / 44100.0f);
-    if (prog.fromP08)
-        tgt[SM_GN] *= 2.0f;                      /* estimate: '08 noise is twice as loud (one report) */
-    tgt[SM_CUT] = oct0;
-    tgt[SM_ENV] = envOct;
-    tgt[SM_RES] = pole4 ? clampf(reso4(reso) * v.calRes, 0.0f, 1.22f)
-                        : reso2(clampf(reso * v.calRes, 0.0f, 1.0f));   /* (4-pole feedback, or 2-pole damping) */
-    /* estimate: cutoff x (1 + amount x oscillator 1 at 0..1); oscillator 1 off counts as 1 */
-    tgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + d[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f;
-    /* estimate: VELOCITY x velocity adds to the VCA amount */
-    tgt[SM_AMT] =
-        clampf((float)P[L_AENV_AMT] + d[MD_AENV_AMT] + d[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
-    tgt[SM_BASE] = clampf((float)P[L_VCA_LEVEL] / 127.0f + d[MD_VCA] / 127.0f, 0.0f, 1.0f);
-    tgt[SM_PGM] = pgm;
-    tgt[SM_PAN] = pan;
-    tgt[SM_INC1] = inc1;
-    tgt[SM_INC2] = inc2;
+    float pgmConst = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN * v.calGain;
+    bool sync = P[L_SYNC] != 0;
+    float keyTrack = ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f + v.calCut;
+
+    auto shapeOf = [this](int sh, float &modW) {
+        if (!prog.fromP08)
+            return sh;
+        if (sh != SH_PULSE)
+            modW = 0.0f;
+        /* estimate: a modulated width is off below 0.5 and from 98.5 */
+        return sh == SH_PULSE && (modW < 0.5f || modW >= 98.5f) ? (int)SH_OFF : sh;
+    };
+    auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2) {
+        float srRaw = clampf(slopRawBase + dm[MD_SLOP], 0.0f, 127.0f);
+        float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
+        float sl1 = srCents > 0.0f ? v.dr1 + 0.45f * v.ds1 * srCents : 0.0f;
+        float sl2 = srCents > 0.0f ? v.dr2 + 0.45f * v.ds2 * srCents : 0.0f;
+        float n1Val = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (sl1 + v.uniDet) * 0.01f
+                      + bendS + dm[MD_OSC1_FREQ] + dm[MD_OSC_FREQ];
+        v.n1 = n1Val;
+        float n2Val = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (sl2 - v.uniDet * 0.7f) * 0.01f
+                      + bendS + dm[MD_OSC2_FREQ] + dm[MD_OSC_FREQ];
+        outTgt[SM_INC1] = minf(hzOf(clampf(n1Val, 0.0f, 120.0f)) * isr, 0.45f);
+        outTgt[SM_INC2] = minf(hzOf(clampf(n2Val, 0.0f, 120.0f)) * isr, 0.45f);
+        float mw1 = (float)P[L_O1_SHMOD] + 0.25f * (dm[MD_OSC1_SHAPE] + dm[MD_OSC_SHAPE]);
+        float mw2 = (float)P[L_O2_SHMOD] + 0.25f * (dm[MD_OSC2_SHAPE] + dm[MD_OSC_SHAPE]);
+        ow1.set(shapeOf(P[L_O1_SHAPE], mw1), mw1 / 99.0f);
+        ow2.set(shapeOf(P[L_O2_SHAPE], mw2), mw2 / 99.0f);
+        float famt = velAmt((float)(P[L_FENV_AMT] - 127) + dm[MD_FENV_AMT] + dm[MD_ENV_AMT], P[L_FVEL], v.vel);
+        float cutU = v.kCut + (dm[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
+        float resNorm = clampf(v.kRes + dm[MD_RESO], 0.0f, 127.0f) / 127.0f;
+        float mix = clampf((float)P[L_OSC_MIX] + dm[MD_OSC_MIX], 0.0f, 127.0f) / 127.0f;
+        float pan;
+        if (P[L_PAN_MODE] == 0)
+            pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + dm[MD_PAN], 0.0f, 127.0f) / 127.0f;
+        else
+            pan = v.panSlot * (float)P[L_PAN_SPREAD] / 127.0f + dm[MD_PAN] / 127.0f;
+        outTgt[SM_G1] = 0.5f * (1.0f - mix);
+        outTgt[SM_G2] = 0.5f * mix;
+        outTgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + dm[MD_SUB], 0.0f, 127.0f) / 127.0f;
+        outTgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + dm[MD_NOISE], 0.0f, 127.0f) / 127.0f * std::sqrt(sr / 44100.0f);
+        if (prog.fromP08)
+            outTgt[SM_GN] *= 2.0f;
+        outTgt[SM_CUT] = cutU * (10.0f / 164.0f) + keyTrack;
+        outTgt[SM_ENV] = famt * (0.96f / 12.0f);
+        outTgt[SM_RES] = pole4 ? clampf(reso4(resNorm) * v.calRes, 0.0f, 1.22f)
+                               : reso2(clampf(resNorm * v.calRes, 0.0f, 1.0f));
+        outTgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + dm[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f;
+        outTgt[SM_AMT] =
+            clampf((float)P[L_AENV_AMT] + dm[MD_AENV_AMT] + dm[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
+        outTgt[SM_BASE] = clampf((float)P[L_VCA_LEVEL] / 127.0f + dm[MD_VCA] / 127.0f, 0.0f, 1.0f);
+        outTgt[SM_PGM] = pgmConst;
+        outTgt[SM_PAN] = clampf(pan, -1.0f, 1.0f);
+    };
+
+    Wave w1, w2;
+    float tgt[NSM], cur[NSM], stp[NSM] = {};
+    evalTargets(slowDst, tgt, w1, w2);
     if (!v.smOk) {
         for (int i = 0; i < NSM; i++)
             v.sm[i] = tgt[i];
         v.smOk = true;
     }
-    float cur[NSM], stp[NSM];
     const float inv = 1.0f / (float)CH;
     for (int i = 0; i < NSM; i++) {
         cur[i] = v.sm[i];
@@ -1463,37 +1508,89 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     if (sr > 160000.0f)
         os = 1;
     const float fos = sr * (float)os, wmax = 0.42f * fos;
-    const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);   /* (CUTOFF 164) */
-    const float wk = 2.0f * PI / fos;
-    /* a filter step: the Curtis 4-pole (four OTA stages, the resonance taken from the last, averaged over two
-     * samples; each stage's transconductor saturates, as the chip's do: the resonance rounds off and the stages slew
-     * when driven hard; part of the bass the resonance takes given back), or the 2-pole (a state variable, its band
-     * saturating) */
-    auto f4 = [&v](float x, float g, float k) {
-        float fb = 0.5f * (v.f[3] + v.ffb);
-        v.ffb = v.f[3];
-        float u = satCurtis(x - 4.0f * k * fb);
-        v.f[0] += g * ota(u - v.f[0]);
-        v.f[1] += g * ota(v.f[0] - v.f[1]);
-        v.f[2] += g * ota(v.f[1] - v.f[2]);
-        v.f[3] += g * ota(v.f[2] - v.f[3]);
-        return v.f[3];
-    };
-    /* estimate: no source shows the 2-pole's circuit */
-    auto f2 = [&v](float x, float g, float kd) {
-        float a1 = 1.0f / (1.0f + g * (g + kd)), a2 = g * a1;
-        float v3 = satCurtis(x) - v.f[1], v1 = a1 * v.f[0] + a2 * v3, v2 = v.f[1] + g * v1;
-        v.f[0] = softT(2.0f * v1 - v.f[0]);
-        v.f[1] = 2.0f * v2 - v.f[1];
-        return v2;
+    const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);
+
+    /* unified ZDF PA397 Curtis OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
+    auto fCurtis = [&v, pole4](float xIn, float g, float k) {
+        float xi = satCurtis(xIn);
+        float G = g / (1.0f + g), g1 = 1.0f - G;
+        if (!pole4) {
+            float b = k;
+            float q0 = g1 * v.f[0], q1 = g1 * v.f[1];
+            float u0 = (xi + b * (g1 * q0 - q1)) / (1.0f - b * G * g1);
+            float d0 = g1 * (u0 - v.f[0]), y0p = G * u0 + q0;
+            float d1 = g1 * (y0p - v.f[1]);
+            float g0 = g * otaGain(d0), g1s = g * otaGain(d1);
+            float G0 = g0 / (1.0f + g0), G1 = g1s / (1.0f + g1s);
+            q0 = (1.0f - G0) * v.f[0];
+            q1 = (1.0f - G1) * v.f[1];
+            float u = (xi + b * ((1.0f - G1) * q0 - q1)) / (1.0f - b * G0 * (1.0f - G1));
+            float v0 = G0 * (u - v.f[0]), y0 = v0 + v.f[0];
+            v.f[0] = y0 + v0;
+            float v1 = G1 * (y0 - v.f[1]), y1 = v1 + v.f[1];
+            v.f[1] = y1 + v1;
+            return y1;
+        }
+        float S = g1 * (G * (G * (G * v.f[0] + v.f[1]) + v.f[2]) + v.f[3]);
+        float G2 = G * G, G4 = G2 * G2;
+        float y3Lin = (G4 * xi + S) / (1.0f + 4.0f * k * G4);
+        float kEff = k / (1.0f + 4.5f * y3Lin * y3Lin);
+        float u0 = (xi - 4.0f * kEff * S) / (1.0f + 4.0f * kEff * G4);
+        float d0 = g1 * (u0 - v.f[0]), y0p = G * u0 + g1 * v.f[0];
+        float d1 = g1 * (y0p - v.f[1]), y1p = G * y0p + g1 * v.f[1];
+        float d2 = g1 * (y1p - v.f[2]), y2p = G * y1p + g1 * v.f[2];
+        float d3 = g1 * (y2p - v.f[3]);
+        float g0 = g * otaGain(d0, 2.8f), g1s = g * otaGain(d1, 2.8f);
+        float g2s = g * otaGain(d2, 2.8f), g3 = g * otaGain(d3, 2.8f);
+        float G0 = g0 / (1.0f + g0), G1 = g1s / (1.0f + g1s);
+        float G2s = g2s / (1.0f + g2s), G3 = g3 / (1.0f + g3);
+        float q0 = (1.0f - G0) * v.f[0], q1 = (1.0f - G1) * v.f[1];
+        float q2 = (1.0f - G2s) * v.f[2], q3 = (1.0f - G3) * v.f[3];
+        float Q = G3 * (G2s * (G1 * q0 + q1) + q2) + q3;
+        float u = (xi - 4.0f * kEff * Q) / (1.0f + 4.0f * kEff * G0 * G1 * G2s * G3);
+        float v0 = G0 * (u - v.f[0]), y0 = v0 + v.f[0];
+        v.f[0] = y0 + v0;
+        float v1 = G1 * (y0 - v.f[1]), y1 = v1 + v.f[1];
+        v.f[1] = y1 + v1;
+        float v2 = G2s * (y1 - v.f[2]), y2 = v2 + v.f[2];
+        v.f[2] = y2 + v2;
+        float v3 = G3 * (y2 - v.f[3]), y3 = v3 + v.f[3];
+        v.f[3] = y3 + v3;
+        return y3;
     };
 
+    float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f;
+    float sd[NMODDST];
     for (int s = 0; s < CH; s++) {
-        for (int i = 0; i < NSM; i++)
-            cur[i] += stp[i];
-        /* estimate: the envelope levels move each sample; their stages, the LFOs and the routing change once a chunk */
+        /* Gaussian-shaped noise smoothed mildly above 14 kHz so it serves both signal and MS_NOISE cleanly */
+        float nSample = gaussNoise(v.seed);
+        v.noiseLp += (nSample - v.noiseLp) * noiseLpK;
+
+        if (nFast == 0) {
+            for (int i = 0; i < NSM; i++)
+                cur[i] += stp[i];
+        } else {
+            for (int lfk = 0; lfk < 4; lfk++) {
+                if (!lfoFast[lfk])
+                    continue;
+                v.lph[lfk] += lfoInc[lfk];
+                if (v.lph[lfk] >= 1.0f) {
+                    v.lph[lfk] -= std::floor(v.lph[lfk]);
+                    v.lsh[lfk] = rndF(v.seed);
+                }
+                src[MS_LFO1 + lfk] = lfoShape(lfoShp[lfk], v.lph[lfk], v.lsh[lfk]);
+            }
+            src[MS_NOISE] = v.noiseLp;
+            src[MS_AUDIO] = v.lastOut;
+            std::memcpy(sd, slowDst, sizeof sd);
+            for (int fi = 0; fi < nFast; fi++)
+                sd[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
+            sd[MD_OFF] = 0.0f;
+            evalTargets(sd, cur, w1, w2);
+        }
+
         for (int i = 0; i < 3; i++)
-            v.e[i].v = clampf(v.e[i].v + (et[i] - v.e[i].v) * ek[i], 0.0f, 1.0f);
+            envStepSample(v.e[i], i, v, P, et[i], ek[i]);
         float ae = v.e[1].v;
         if (v.fade < 1.0f) {                     /* taken: out on a smooth curve, then the note it was taken for */
             v.fade -= steal;
@@ -1519,87 +1616,83 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             float f = v.fade;
             ae *= f * f * (3.0f - 2.0f * f);
         }
+
         int wr1 = 0, wr2 = 0;
         float wd1 = 0.0f, wd2 = 0.0f;
         float o2 = v.o2.tick(tab, w2, cur[SM_INC2], -1.0f, wr2, wd2);
         float o1 = v.o1.tick(tab, w1, cur[SM_INC1], sync && wr2 ? wd2 : -1.0f, wr1, wd1);
         /* the sub: a square an octave under oscillator 1, its edges band-limited as the oscillators' */
-        /* estimate: it flips at each Osc 1 cycle (sync resets too), so it follows Osc 1 and sounds with Osc 1 Off */
         if (wr1) {
             v.flip = -v.flip;
             v.subR.add(tab, 2.0f * v.flip, minf(wd1, 0.999f), 0);
         }
         float sub = v.subR.out(v.flip);
-        float x = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
-        x += (cur[SM_GN] + 2e-5f) * rndF(v.seed);   /* estimate: the circuit's hiss, which starts a filter singing */
-        /* the low-pass, oversampled */
+        float rawOsc = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
+        float x = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
+
+        /* the low-pass, 2x/4x oversampled with exponential AUDIO MOD interpolated per substep */
         float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v;
-        float fm = 1.0f + cur[SM_AM] * (w1.shape != SH_OFF ? 0.5f * (o1 + 1.0f) : 1.0f);
-        /* CUTOFF 164 is fully open (Rev2 guide p.24), AUDIO MOD included; estimate: the bottom, 7.07 Hz */
-        float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)) * fm, hzTop);
-        float res = cur[SM_RES], y;
-        if (pole4) {
-            /* (the cutoff as a one-pole's coefficient; frequency-compensated so high notes do not sing sharp) */
-            float w = wk * hz;
-            float g = 1.0f - fexp2(-w * 1.4427f * (1.064f - 0.26f * minf(w, 0.08f)));
-            float k = res;                       /* (reso4: it sings on its own only near the top) */
-            if (os == 4) {
-                float a, b, a0, a1, b0, b1;
-                v.os1.up(x, a, b);
-                v.os2.up(a, a0, a1);
-                v.os2.up(b, b0, b1);
-                a0 = f4(a0, g, k);
-                a1 = f4(a1, g, k);
-                b0 = f4(b0, g, k);
-                b1 = f4(b1, g, k);
-                /* (one after the other: in one expression the compiler may run the second first, MSVC does) */
-                float da = v.os2.down(a0, a1);
-                float db = v.os2.down(b0, b1);
-                y = v.os1.down(da, db);
-            } else if (os == 2) {
-                float a, b;
-                v.os1.up(x, a, b);
-                float fa = f4(a, g, k);
-                float fb = f4(b, g, k);
-                y = v.os1.down(fa, fb);
-            } else
-                y = f4(x, g, k);
-            y *= 1.0f + 0.30f * k;               /* estimate: Curtis resonance holds peak level while thinning bass */
+        float hz0 = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)), hzTop);
+        float am = cur[SM_AM];
+        bool hasAm = am > 1e-6f;
+        float res = cur[SM_RES];
+        float gBase = tanW(minf(PI * hz0 / fos, 1.2f));
+        auto stepSub = [&](float xs, float sVal) {
+            float gs = gBase;
+            if (hasAm) {
+                float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
+                gs = tanW(minf(PI * minf(hz0 * fm, hzTop) / fos, 1.2f));
+            }
+            return fCurtis(xs, gs, res);
+        };
+        float prev1 = v.prevO1;
+        v.prevO1 = o1;
+        float y;
+        if (os == 4) {
+            float a, b, a0, a1, b0, b1;
+            v.os1.up(x, a, b);
+            v.os2.up(a, a0, a1);
+            v.os2.up(b, b0, b1);
+            a0 = stepSub(a0, prev1 + 0.25f * (o1 - prev1));
+            a1 = stepSub(a1, prev1 + 0.50f * (o1 - prev1));
+            b0 = stepSub(b0, prev1 + 0.75f * (o1 - prev1));
+            b1 = stepSub(b1, o1);
+            float da = v.os2.down(a0, a1);
+            float db = v.os2.down(b0, b1);
+            y = v.os1.down(da, db);
+        } else if (os == 2) {
+            float a, b;
+            v.os1.up(x, a, b);
+            float fa = stepSub(a, 0.5f * (prev1 + o1));
+            float fb = stepSub(b, o1);
+            y = v.os1.down(fa, fb);
         } else {
-            float g = tanW(minf(PI * hz / fos, 1.2f)), kd = res;
-            if (os == 4) {
-                float a, b, a0, a1, b0, b1;
-                v.os1.up(x, a, b);
-                v.os2.up(a, a0, a1);
-                v.os2.up(b, b0, b1);
-                a0 = f2(a0, g, kd);
-                a1 = f2(a1, g, kd);
-                b0 = f2(b0, g, kd);
-                b1 = f2(b1, g, kd);
-                /* (one after the other: in one expression the compiler may run the second first, MSVC does) */
-                float da = v.os2.down(a0, a1);
-                float db = v.os2.down(b0, b1);
-                y = v.os1.down(da, db);
-            } else if (os == 2) {
-                float a, b;
-                v.os1.up(x, a, b);
-                float fa = f2(a, g, kd);
-                float fb = f2(b, g, kd);
-                y = v.os1.down(fa, fb);
-            } else
-                y = f2(x, g, kd);
-            y *= 1.0f / (1.0f + 0.14f * (1.4142f - kd));   /* estimate: keeps 2-pole passband full as Q rises */
+            y = stepSub(x, o1);
         }
+        y *= pole4 ? (1.0f + 0.30f * res) : (1.0f / (1.0f + 0.16f * maxf(res - 0.5858f, 0.0f)));
+        /* PA397 on-chip DCO-to-VCA oscillator bleed (~-90 dB, preserving 24 dB/oct filter stopband) */
+        y += 3e-5f * rawOsc;
+
         float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);
         if (cur[SM_BASE] > 0.0f && v.fade < 1.0f)
             amp *= v.fade;
-        float vcaIn = y * amp * (cur[SM_PGM] * (1.0f / VOICE_GAIN));
-        float out = vcaSat(vcaIn) * (VOICE_GAIN * 0.9f);
+        float out = vcaSat(y * amp * (cur[SM_PGM] * (1.0f / VOICE_GAIN))) * (VOICE_GAIN * 0.9f);
         v.lastOut = out;
         float p0 = cur[SM_PAN];
-        float gl = minf(1.0f, 1.0f - p0), gr = minf(1.0f, 1.0f + p0);   /* estimate: a balance law */
+        if (std::fabs(p0 - cachedPan) > 1e-6f) {
+            float th = (p0 + 1.0f) * (PI * 0.25f);
+            gl = std::cos(th) * 1.41421356f;
+            gr = std::sin(th) * 1.41421356f;
+            cachedPan = p0;
+        }
         Lo[s] += out * gl;
         Ro[s] += out * gr;
+    }
+    if (nFast > 0) {
+        for (int i = 0; i < NSM; i++)
+            v.sm[i] = cur[i];
+        for (int i = 0; i < NMODDST; i++)
+            v.dst[i] = sd[i];
     }
     /* finished: its amp envelope at its end, its key let go; with VCA LEVEL above 0 it drones on (Rev2 guide p.66) */
     if (v.e[1].st == ES_REL && v.e[1].v < 3.2e-4f && !v.pend && P[L_VCA_LEVEL] == 0) {
@@ -1610,9 +1703,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         if (!v.gate)
             v.layer = -1;
     }
-    for (float &f : v.f)
-        f = flushDn(f);
-    v.ffb = flushDn(v.ffb);
+    for (float &fs : v.f)
+        fs = flushDn(fs);
+    v.noiseLp = flushDn(v.noiseLp);
     v.os1.flush();
     v.os2.flush();
 }
@@ -1727,8 +1820,8 @@ void Engine::chunk()
     };
     for (int s = 0; s < CH; s++) {
         float g = volNow + (vol - volNow) * (float)(s + 1) / (float)CH;
-        outL[s] = safe(g * (bufL[0][s] + bufL[1][s]));
-        outR[s] = safe(g * (bufR[0][s] + bufR[1][s]));
+        outL[s] = safe(busSat(g * (bufL[0][s] + bufL[1][s])));
+        outR[s] = safe(busSat(g * (bufR[0][s] + bufR[1][s])));
     }
     volNow = vol;
 }

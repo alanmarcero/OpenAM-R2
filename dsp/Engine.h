@@ -16,7 +16,8 @@
  *              and gated sequencer (four tracks of 16 steps, SLEW)
  *   unison     1..24 voices on a note, DETUNE, KEY MODE; CHORD memory
  *
- * The engine renders in chunks of 16 samples (the modulation's rate, 0.36 ms); notes land on the next chunk. All
+ * The engine renders in chunks of 16 samples (0.36 ms at 44.1 kHz); envelopes, audio-rate modulation (LFOs, Audio
+ * Out, Noise), filters, and AUDIO MOD update per sample (or 2x/4x oversampled for filters and AUDIO MOD). All
  * calls from the audio thread. */
 #pragma once
 #include "Dsp.h"
@@ -110,7 +111,7 @@ private:
         float flip = 1.0f;
         Env e[3];
         float lph[4] = {}, lsh[4] = {};
-        float f[4] = {}, ffb = 0.0f;             /* the filter's stages (the 2-pole: the first two), its feedback */
+        float f[4] = {};                         /* the filter's TPT states (2-pole uses the first two stages) */
         HalfBand os1, os2;                       /* its 2x and 4x */
         float sm[NSM] = {};                      /* the ramped values, where the last chunk ended */
         bool smOk = false;
@@ -131,6 +132,8 @@ private:
         float panSlot = 0.0f;                    /* its place in PAN SPREAD (-1..1) */
         float press = 0.0f, pressTo = 0.0f;      /* its key's pressure (poly aftertouch), gliding to pressTo */
         float lastOut = 0.0f;                    /* its last output sample: the Audio Out source */
+        float prevO1 = 0.0f;                     /* previous sample's Osc 1 for oversampled AUDIO MOD */
+        float noiseLp = 0.0f;                    /* gentle analog noise-amp high-frequency rolloff */
     };
 
     struct Layer {
@@ -187,6 +190,7 @@ private:
     float ctlK = 0.0f;                           /* the glide's step this chunk */
     float dcR = 0.999f;
     float lpK = 1.0f;
+    float noiseLpK = 1.0f;
     bool susOn = false, holdOn = false;   /* estimate: HOLD is not program data */
     bool hostPlaying = false, hostSync = true;
     double hostPpq = 0.0, hostBpm = 120.0;
@@ -220,5 +224,6 @@ private:
     float stepsPerBeat(int l) const;
     void envGate(Env &e, const int16_t *P, int base, const Voice &v, int ei);
     void envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, float *k);
+    void envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, float &tgt, float &k);
 };
 } // namespace rv
