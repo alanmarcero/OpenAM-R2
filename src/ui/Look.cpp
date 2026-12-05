@@ -286,14 +286,18 @@ void drawButtonState(juce::Graphics &g, juce::Point<float> c, bool wide, bool li
     using namespace juce;
     const auto bezel = snapped(g, buttonBezel(c, wide)), cap = snapped(g, (wide ? CAP_WIDE : CAP_SQUARE).withCentre(c));
     if (lit) {
-        /* lit from behind: the whole cap red, a pale core, the glow spilling 1.5 mm onto the bezel and the face */
-        for (int i = 6; i >= 1; i--) {
-            g.setColour(col::litBody.withAlpha(0.05f));
-            g.fillRoundedRectangle(bezel.expanded(0.25f * (float)i), 1.5f + 0.25f * (float)i);
-        }
-        ColourGradient glow(col::litCore, cap.getCentreX(), cap.getCentreY(), col::litBody, cap.getRight(),
-                            cap.getCentreY(), true);
-        glow.addColour(0.45, col::litBody.brighter(0.25f));
+        /* lit from behind: smooth glow around the bezel, larger warm core across the rubber cap */
+        const auto halo = bezel.expanded(2.2f);
+        ColourGradient spill(col::litBody.withAlpha(0.40f), cap.getCentreX(), cap.getCentreY(),
+                             col::litBody.withAlpha(0.0f), halo.getRight(), cap.getCentreY(), true);
+        spill.addColour(0.35, col::litBody.withAlpha(0.22f));
+        spill.addColour(0.70, col::litBody.withAlpha(0.06f));
+        g.setGradientFill(spill);
+        g.fillRoundedRectangle(halo, 3.0f);
+        ColourGradient glow(col::litCore, cap.getCentreX(), cap.getCentreY(), col::litBody,
+                            cap.getRight() + 0.8f, cap.getCentreY(), true);
+        glow.addColour(0.32, Colour(0xffffb884));
+        glow.addColour(0.68, col::litBody.brighter(0.18f));
         g.setGradientFill(glow);
         g.fillRoundedRectangle(cap, 0.8f);
         /* the dimples again: lit, they show as deeper red */
@@ -350,8 +354,7 @@ void drawFace(juce::Graphics &g)
     const float right = 506.0f, bottom = 197.0f;
     g.setColour(col::gap);
     g.fillRect(Rectangle<float>(X0, Y0, right - X0, bottom - Y0));
-    /* the end cheeks, oiled mahogany: the grain running front to back, open pores, a satin sheen, the long edge by the
-     * face catching the light, the ends rounded */
+    /* the end cheeks, oiled mahogany: both lit from the top left with broad ribbon grain and open pores */
     struct Cheek { Rectangle<float> r; bool left; int seed; };
     for (const auto &[r, left, seed] : {Cheek{{X0, Y0, -2.9f - X0, bottom - Y0}, true, 3},
                                         Cheek{{494.2f, Y0, right - 494.2f, bottom - Y0}, false, 4}}) {
@@ -359,41 +362,37 @@ void drawFace(juce::Graphics &g)
         Path shape;
         shape.addRoundedRectangle(r, 2.5f);
         g.reduceClipRegion(shape);
-        const float leftEdge = r.getX(), rightEdge = r.getRight();
-        const float inner = left ? rightEdge : leftEdge;
-        const float outer = left ? leftEdge : rightEdge;
-        ColourGradient base(col::wood.darker(0.55f), outer, 0.0f, col::wood.brighter(0.08f), inner, 0.0f, false);
-        base.addColour(0.35, col::wood.darker(0.08f));
-        base.addColour(0.75, col::wood);
+        ColourGradient base(col::wood.brighter(0.05f), r.getX(), 0.0f, col::wood.darker(0.07f), r.getRight(), 0.0f,
+                            false);
+        base.addColour(0.45, col::wood);
         g.setGradientFill(base);
         g.fillRect(r);
         Random rnd(seed);
-        for (int i = 0; i < 70; i++) {
-            const float x0 = r.getX() + rnd.nextFloat() * r.getWidth(), amp = 0.1f + rnd.nextFloat() * 0.5f;
-            const float f = 0.02f + rnd.nextFloat() * 0.05f, ph = rnd.nextFloat() * 6.28f;
+        for (int i = 0; i < 18; i++) {
+            const float x0 = r.getX() + rnd.nextFloat() * r.getWidth(), amp = 0.25f + rnd.nextFloat() * 0.9f;
+            const float f = 0.014f + rnd.nextFloat() * 0.025f, ph = rnd.nextFloat() * 6.28f;
             Path p;
             p.startNewSubPath(x0, r.getY());
-            for (float y = r.getY(); y <= r.getBottom(); y += 2.0f)
-                p.lineTo(x0 + amp * std::sin(y * f + ph) + 0.15f * std::sin(y * f * 3.7f + ph * 2.0f), y);
-            const bool dark = rnd.nextFloat() < 0.65f;
-            const float alpha = rnd.nextFloat();
-            const float a = dark ? 0.12f + 0.25f * alpha : 0.06f + 0.12f * alpha;
+            for (float y = r.getY(); y <= r.getBottom(); y += 2.5f)
+                p.lineTo(x0 + amp * std::sin(y * f + ph) + 0.2f * std::sin(y * f * 2.3f + ph * 1.7f), y);
+            const bool dark = rnd.nextFloat() < 0.6f;
+            const float a = (dark ? 0.05f : 0.04f) + 0.07f * rnd.nextFloat();
             g.setColour((dark ? col::grainDark : col::grainLight).withAlpha(a));
-            g.strokePath(p, PathStrokeType(0.08f + rnd.nextFloat() * 0.35f));
+            g.strokePath(p, PathStrokeType(0.45f + rnd.nextFloat() * 0.85f));
         }
-        for (int i = 0; i < 420; i++) {
-            g.setColour(col::pore.withAlpha(0.2f + 0.3f * rnd.nextFloat()));
+        for (int i = 0; i < 380; i++) {
+            g.setColour(col::pore.withAlpha(0.16f + 0.24f * rnd.nextFloat()));
             const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getY() + rnd.nextFloat() * r.getHeight();
-            g.fillRect(x, y, 0.07f, 0.3f + rnd.nextFloat() * 1.2f);
+            g.fillRect(x, y, 0.07f, 0.35f + rnd.nextFloat() * 1.1f);
         }
-        g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.07f), 0.0f, r.getY(),
-                                         Colours::white.withAlpha(0.0f), 0.0f, r.getY() + r.getHeight() * 0.6f,
+        g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.08f), r.getX(), r.getY(),
+                                         Colours::white.withAlpha(0.0f), r.getRight(), r.getY() + r.getHeight() * 0.65f,
                                          false));
         g.fillRect(r);
-        g.setColour(Colours::white.withAlpha(0.2f));
-        g.fillRect(Rectangle<float>(left ? inner - 0.45f : inner, r.getY(), 0.45f, r.getHeight()));
-        g.setColour(Colours::black.withAlpha(0.35f));
-        g.fillRect(Rectangle<float>(left ? outer : outer - 0.5f, r.getY(), 0.5f, r.getHeight()));
+        g.setColour(Colours::white.withAlpha(0.14f));
+        g.fillRect(Rectangle<float>(r.getX(), r.getY(), 0.4f, r.getHeight()));
+        g.setColour(Colours::black.withAlpha(0.18f));
+        g.fillRect(Rectangle<float>(r.getRight() - 0.45f, r.getY(), 0.45f, r.getHeight()));
     }
     const Rectangle<float> face(0.0f, 0.0f, FACE_W, FACE_H);
     g.setColour(col::face);

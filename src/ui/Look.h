@@ -17,7 +17,7 @@ inline constexpr float FACE_W = 491.3f, FACE_H = 193.6f;
 namespace col
 {
 const juce::Colour face{0xff2f3032}, ink{0xfff2f3f3}, gap{0xff050505}, wood{0xff8a5a3e}, cap{0xff5c5b5d},
-    bezel{0xff050505}, litBody{0xfff01a2c}, litCore{0xffffd2c4}, ledOff{0xff8a2e26}, ledBody{0xffff6a3c},
+    bezel{0xff050505}, litBody{0xfff01a2c}, litCore{0xfffff5d5}, ledOff{0xff8a2e26}, ledBody{0xffff6a3c},
     ledCore{0xfffff8b0}, ledHalo{0xffe0201a}, glass{0xff050608}, oled{0xffe8fbff}, oledDim{0xff66737a},
     menu{0xff1d1e21}, menuHighlight{0xffb3241a}, field{0xff0b0b0c}, dialogButton{0xff2a2b2e}, litDimple{0xff7a0010},
     grainDark{0xff3a1e10}, grainLight{0xffc08a64}, pore{0xff26120a}, closeTop{0xff3a3c41}, closeBottom{0xff151618},

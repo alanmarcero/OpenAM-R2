@@ -92,8 +92,9 @@ Sample sample(float x, float y, float phase, float sheen, const float *rings)
         const float az = (rf.x * LX + rf.y * LY) / juce::jmax(1.0e-4f, std::hypot(rf.x, rf.y));
         const float room = sstep(-0.9f, 0.45f, rf.z), toward = (0.5f + 0.5f * az) * (0.5f + 0.5f * az);
         const float hot = std::pow(juce::jmax(0.0f, az), 24.0f) * sstep(-0.2f, 0.3f, rf.z);
-        const float k = (0.18f + 0.82f * toward) * (0.35f + 0.65f * room) * 1.6f;
-        const float s = 0.55f * toward * (0.4f + 0.6f * room) + hot;
+        const float rimBounce = std::pow(juce::jmax(0.0f, -az), 4.0f) * sstep(-0.35f, 0.35f, rf.z) * 0.08f;
+        const float k = (0.52f + 0.48f * toward) * (0.72f + 0.28f * room) * 1.65f;
+        const float s = 0.58f * toward * (0.45f + 0.55f * room) + hot + rimBounce;
         return {{CHROME.x * k + SHINE.x * s, CHROME.y * k + SHINE.y * s, CHROME.z * k + SHINE.z * s}, true};
     }
     /* the line of sight goes from (x, yTop) to (x, y). Outside the skirt, it misses the knob */

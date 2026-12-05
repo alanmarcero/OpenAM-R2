@@ -1931,13 +1931,31 @@ const Print PRINT[] = {
     {"Only", Role::small, 209.6f, 111.22f}};
 constexpr float TOP_STRIP = 62.0f;   /* (the pages differ under it) */
 
-/* a window of black glass flush in the face, in a thin black gap */
+/* a window of black glass recessed in a panel cutout: outer lip, top-left pocket shadow, and diagonal sheen */
 void drawGlass(juce::Graphics &g, juce::Rectangle<float> r)
 {
+    using namespace juce;
+    const auto outer = snapped(g, r.expanded(0.3f));
+    const auto glass = snapped(g, r);
     g.setColour(col::gap);
-    g.fillRect(snapped(g, r.expanded(0.3f)));
+    g.fillRect(outer);
+    g.setColour(Colours::white.withAlpha(0.10f));   /* bottom-right cut edge catching top-left light */
+    g.fillRect(outer.withTop(outer.getBottom() - 0.2f));
+    g.fillRect(outer.withLeft(outer.getRight() - 0.2f));
     g.setColour(col::glass);
-    g.fillRect(snapped(g, r));
+    g.fillRect(glass);
+    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.45f), glass.getX(), glass.getY(),
+                                     Colours::black.withAlpha(0.0f), glass.getX(), glass.getY() + 0.8f, false));
+    g.fillRect(glass.withHeight(juce::jmin(0.8f, glass.getHeight())));
+    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.35f), glass.getX(), glass.getY(),
+                                     Colours::black.withAlpha(0.0f), glass.getX() + 0.7f, glass.getY(), false));
+    g.fillRect(glass.withWidth(juce::jmin(0.7f, glass.getWidth())));
+    ColourGradient sheen(Colours::white.withAlpha(0.09f), glass.getX(), glass.getY(),
+                         Colours::white.withAlpha(0.0f), glass.getRight(), glass.getBottom(), false);
+    sheen.addColour(0.24, Colours::white.withAlpha(0.055f));
+    sheen.addColour(0.50, Colours::white.withAlpha(0.0f));
+    g.setGradientFill(sheen);
+    g.fillRect(glass);
 }
 } // namespace
 
@@ -1995,19 +2013,8 @@ void Panel::paintBackground(juce::Graphics &g)
             drawPrint(g, juce::String(r + 1), Role::numeral,
                       {11.8f, GATED_GLASS.getY() + GATED_GLASS.getHeight() * ((float)r + 0.5f) / 4.0f - 1.325f});
     }
-    /* the display's window: an opening in the face, the black glass flush in it, a faint reflection across the glass */
-    g.setColour(col::gap);
-    g.fillRect(snapped(g, {230.0f, 22.0f, 31.5f, 29.3f}));
-    const auto glass = snapped(g, GLASS);
-    g.setColour(col::glass);
-    g.fillRect(glass);
-    ColourGradient sheen(Colours::white.withAlpha(0.0f), glass.getX(), glass.getY(), Colours::white.withAlpha(0.0f),
-                         glass.getRight(), glass.getBottom(), false);
-    sheen.addColour(0.3, Colours::white.withAlpha(0.0f));
-    sheen.addColour(0.4, Colours::white.withAlpha(0.045f));
-    sheen.addColour(0.55, Colours::white.withAlpha(0.0f));
-    g.setGradientFill(sheen);
-    g.fillRect(glass);
+    /* the display's window: recessed black glass with top-left lip shadow and diagonal sheen */
+    drawGlass(g, GLASS);
     /* the page's controls: the labels and scales, the buttons, the LEDs unlit with their names, the readouts' and the
      * grids' glass (with a faint line every four steps and between the tracks, every eight poly steps) */
     for (auto *c : getChildren()) {
