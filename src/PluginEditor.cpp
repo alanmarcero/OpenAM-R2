@@ -372,7 +372,7 @@ class Readout : public Part, public Panel::Live
 {
 public:
     Readout(Panel &p, juce::Point<float> cell, std::function<Panel::Entry()> e, int i)
-        : window(cell.x - 10.0f, cell.y + 10.5f, 20.0f, 4.4f), panel(p), entry(std::move(e)), index(i)
+        : window(cell.x - 10.0f, cell.y + 11.6f, 20.0f, 3.9f), panel(p), entry(std::move(e)), index(i)
     {
         setBounds(toPanel(window).getSmallestIntegerContainer());
         hit = toPanel(window) - getPosition().toFloat();
@@ -381,7 +381,7 @@ public:
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the CC menu) */
     void paintMm(juce::Graphics &g) override
     {
-        line(g, text, Face::oled, 2.62f, {window.getCentreX(), window.getY() + 0.89f}, 0, col::oled, Panel::READOUT_W);
+        line(g, text, Face::oled, 2.62f, {window.getCentreX(), window.getY() + 0.64f}, 0, col::oled, Panel::READOUT_W);
     }
     void poll() override
     {
@@ -1258,12 +1258,13 @@ void Panel::writtenMessage(const ReevesProcessor::Written &w, int slot)
 namespace
 {
 /* EDIT's two frame rows (their lines' centres) and its four rows of cells (the knobs' centres), face mm */
-constexpr float EA_TOP = 78.0f, EA_BOTTOM = 130.0f, EB_TOP = 135.2f, EB_BOTTOM = 187.2f;
-const float CELL_Y[4] = {87.3f, 113.1f, 144.5f, 170.3f};
-/* a cell's knob (0.75 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
-constexpr float CELL_KNOB = 0.75f, CELL_LABEL = 6.9f;
+constexpr float EA_TOP = 77.0f, EA_BOTTOM = 131.5f, EB_TOP = 135.5f, EB_BOTTOM = 190.0f;
+const float CELL_Y[4] = {88.2f, 113.5f, 146.7f, 172.0f};
+const float FULL_Y[4] = {88.2f, 116.2f, 144.2f, 172.2f};   /* even 4-row pitch across LFO and MODULATION */
+/* a cell's knob (0.72 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
+constexpr float CELL_KNOB = 0.72f, CELL_LABEL = 7.0f;
 
-/* a frame of EDIT's: in the upper frame row, the lower (rows 0, 1) or both (2); its cells in cols even columns */
+/* a frame of EDIT's: in the upper frame row, the lower (rows 0, 1) or both (2); its cell columns at pitch */
 struct EditFrame
 {
     int view;
@@ -1271,28 +1272,36 @@ struct EditFrame
     int rows;
     const char *title;
     int cols;
+    float pitch;
 };
 enum { F_OSC, F_GLIDE, F_MISC, F_LPF, F_AMP, F_AUX, F_LFO, F_MOD, F_CTRL, F_FX, F_GATED, F_SEQ, F_CLOCK, F_ARP,
        F_POLY, F_LAYERS, F_GLOBAL };
+constexpr float V1_PITCH = 29.28125f, V2_PITCH = 27.56f, V3_PITCH = 27.5f;
 const EditFrame EDIT_FRAMES[] = {
-    {1, 6.6f, 281.1f, 0, "OSCILLATORS", 9},
-    {1, 292.7f, 62.47f, 0, "GLIDE", 2},
-    {1, 360.17f, 124.93f, 0, "MISC PARAMS", 4},
-    {1, 6.6f, 175.69f, 1, "LOW-PASS FILTER", 6},
-    {1, 187.29f, 146.41f, 1, "AMPLIFIER", 5},
-    {1, 338.69f, 146.41f, 1, "AUXILIARY ENVELOPE", 5},
-    {2, 6.6f, 165.35f, 2, "LOW FREQUENCY OSCILLATORS", 6},
-    {2, 176.95f, 165.35f, 2, "MODULATION", 6},
-    {2, 347.3f, 137.8f, 0, "CONTROLLERS", 5},
-    {2, 347.3f, 137.8f, 1, "EFFECT", 4},
-    {3, 6.6f, 243.5f, 0, "GATED SEQUENCER", 1},
-    {3, 255.1f, 110.0f, 0, "SEQUENCER", 4},
-    {3, 370.1f, 27.5f, 0, "CLOCK", 1},
-    {3, 402.6f, 82.5f, 0, "ARP", 3},
-    {3, 6.6f, 358.5f, 1, "POLY SEQUENCER", 13},   /* (its record keys in the first two columns) */
-    {3, 370.1f, 27.5f, 1, "LAYERS", 1},
-    {3, 402.6f, 82.5f, 1, "GLOBAL", 3}};
-const juce::Rectangle<float> GATED_GLASS(17.0f, 82.3f, 228.6f, 43.4f), POLY_GLASS(62.0f, 139.5f, 298.6f, 43.4f);
+    {1, 6.6f, 278.0f, 0, "OSCILLATORS", 9, V1_PITCH},
+    {1, 289.6f, 68.5f, 0, "GLIDE", 2, V1_PITCH},
+    {1, 363.1f, 122.0f, 0, "MISC PARAMS", 4, V1_PITCH},
+    {1, 6.6f, 175.69f, 1, "LOW-PASS FILTER", 6, V1_PITCH},
+    {1, 187.29f, 146.41f, 1, "AMPLIFIER", 5, V1_PITCH},
+    {1, 338.69f, 146.41f, 1, "AUXILIARY ENVELOPE", 5, V1_PITCH},
+    {2, 6.6f, 165.35f, 2, "LOW FREQUENCY OSCILLATORS", 6, V2_PITCH},
+    {2, 176.95f, 165.35f, 2, "MODULATION", 6, V2_PITCH},
+    {2, 347.3f, 137.8f, 0, "CONTROLLERS", 5, V2_PITCH},
+    {2, 347.3f, 137.8f, 1, "EFFECT", 5, V2_PITCH},
+    {3, 6.6f, 243.5f, 0, "GATED SEQUENCER", 1, V3_PITCH},
+    {3, 255.1f, 110.0f, 0, "SEQUENCER", 4, V3_PITCH},
+    {3, 370.1f, 27.5f, 0, "CLOCK", 1, V3_PITCH},
+    {3, 402.6f, 82.5f, 0, "ARP", 3, V3_PITCH},
+    {3, 6.6f, 358.5f, 1, "POLY SEQUENCER", 2, V3_PITCH},
+    {3, 370.1f, 27.5f, 1, "LAYERS", 1, V3_PITCH},
+    {3, 402.6f, 82.5f, 1, "GLOBAL", 3, V3_PITCH}};
+const juce::Rectangle<float> GATED_GLASS(17.0f, 82.3f, 228.6f, 45.4f), POLY_GLASS(62.0f, 141.5f, 298.6f, 44.5f);
+
+static float frameColX(const EditFrame &f, int col)
+{
+    const float margin = 0.5f * (f.w - (float)f.cols * f.pitch);
+    return f.x + margin + ((float)col + 0.5f) * f.pitch;
+}
 
 /* the parameters past the layers': a cell's p from NLAYER on */
 const char *const GLOBAL_IDS[] = {"layer_mode", "split_point", "volume", "voices", "transpose", "host_sync", "quality"};
@@ -1325,14 +1334,14 @@ const Cell CELLS[] = {
     {L_FATT, F_LPF, 2, 3, "ATTACK"},          {L_FDEC, F_LPF, 3, 3, "DECAY"},
     {L_FSUS, F_LPF, 4, 3, "SUSTAIN"},         {L_FREL, F_LPF, 5, 3, "RELEASE"},
     {L_PAN_SPREAD, F_AMP, 0, 2, "PAN SPREAD"}, {L_AENV_AMT, F_AMP, 1, 2, "ENV AMOUNT"},
-    {L_AVEL, F_AMP, 2, 2, "VELOCITY"},        {L_VCA_LEVEL, F_AMP, 3, 2, "VCA LEVEL"},
-    {L_ADEL, F_AMP, 0, 3, "DELAY"},           {L_AATT, F_AMP, 1, 3, "ATTACK"},
-    {L_ADEC, F_AMP, 2, 3, "DECAY"},           {L_ASUS, F_AMP, 3, 3, "SUSTAIN"},
-    {L_AREL, F_AMP, 4, 3, "RELEASE"},         {L_E3_DEST, F_AUX, 0, 2, "DESTINATION"},
+    {L_AVEL, F_AMP, 2, 2, "VELOCITY"},        {L_ADEL, F_AMP, 3, 2, "DELAY"},
+    {L_VCA_LEVEL, F_AMP, 4, 2, "VCA LEVEL"},  {L_AATT, F_AMP, 0, 3, "ATTACK"},
+    {L_ADEC, F_AMP, 1, 3, "DECAY"},           {L_ASUS, F_AMP, 2, 3, "SUSTAIN"},
+    {L_AREL, F_AMP, 3, 3, "RELEASE"},         {L_E3_DEST, F_AUX, 0, 2, "DESTINATION"},
     {L_E3_AMT, F_AUX, 1, 2, "ENV AMOUNT"},    {L_E3_VEL, F_AUX, 2, 2, "VELOCITY"},
-    {L_E3_REPEAT, F_AUX, 3, 2, "REPEAT"},     {L_E3DEL, F_AUX, 0, 3, "DELAY"},
-    {L_E3ATT, F_AUX, 1, 3, "ATTACK"},         {L_E3DEC, F_AUX, 2, 3, "DECAY"},
-    {L_E3SUS, F_AUX, 3, 3, "SUSTAIN"},        {L_E3REL, F_AUX, 4, 3, "RELEASE"},
+    {L_E3DEL, F_AUX, 3, 2, "DELAY"},          {L_E3_REPEAT, F_AUX, 4, 2, "REPEAT"},
+    {L_E3ATT, F_AUX, 0, 3, "ATTACK"},         {L_E3DEC, F_AUX, 1, 3, "DECAY"},
+    {L_E3SUS, F_AUX, 2, 3, "SUSTAIN"},        {L_E3REL, F_AUX, 3, 3, "RELEASE"},
     /* LFO / Mod / FX (the LFOs, the mod slots and the controllers come from build's loops) */
     {L_FX_ON, F_FX, 0, 2, "ON/OFF"},          {L_FX_TYPE, F_FX, 1, 2, "SELECT"},
     {L_FX_MIX, F_FX, 2, 2, "MIX"},            {L_FX_CLK, F_FX, 3, 2, "CLK SYNC"},
@@ -1753,7 +1762,8 @@ void Panel::build()
     auto cell = [this](int p, int frame, int col, int row, const char *label) {
         const auto &f = EDIT_FRAMES[frame];
         building = 1 << f.view;
-        const Pt c(f.x + ((float)col + 0.5f) * f.w / (float)f.cols, CELL_Y[row]);
+        const float cy = f.rows == 2 ? FULL_Y[row] : CELL_Y[row];
+        const Pt c(frameColX(f, col), cy);
         /* its parameter: a layer's, or (p from NLAYER) one of GLOBAL_IDS */
         struct Param
         {
@@ -1828,7 +1838,8 @@ void Panel::build()
     add<PolyRoll>(*this, POLY_GLASS);
     const auto &pf = EDIT_FRAMES[F_POLY];
     auto rec = [&](int col, int row, const char *name, std::function<void()> press, std::function<bool()> on) {
-        const Pt c(pf.x + ((float)col + 0.5f) * pf.w / (float)pf.cols, CELL_Y[row]);
+        const auto &pf = EDIT_FRAMES[F_POLY];
+        const Pt c(pf.x + ((float)col + 0.5f) * pf.pitch, CELL_Y[row]);
         auto *b = add<Btn>(c, false, std::move(press), std::move(on));
         b->label = name;
         b->labelAt.y = CELL_LABEL;
@@ -1940,13 +1951,13 @@ void Panel::paintBackground(juce::Graphics &g)
     /* (a number's capitals centred on its row, 10.5 mm before the row's first knob) */
     const auto &osc = EDIT_FRAMES[F_OSC], &lfo = EDIT_FRAMES[F_LFO], &mod = EDIT_FRAMES[F_MOD];
     for (int r = 0; r < 4; r++) {
-        const float y = CELL_Y[r] - 1.325f;
+        const float cy = FULL_Y[r] - 1.325f;
         if (view == 1 && r < 2)
-            drawPrint(g, juce::String(r + 1), Role::numeral, {osc.x + 0.5f * osc.w / (float)osc.cols - 10.5f, y});
+            drawPrint(g, juce::String(r + 1), Role::numeral, {frameColX(osc, 0) - 12.2f, CELL_Y[r] - 1.325f});
         if (view == 2) {
-            drawPrint(g, juce::String(r + 1), Role::numeral, {lfo.x + 0.5f * lfo.w / (float)lfo.cols - 10.5f, y});
-            drawPrint(g, juce::String(2 * r + 1), Role::numeral, {mod.x + 0.5f * mod.w / (float)mod.cols - 10.5f, y});
-            drawPrint(g, juce::String(2 * r + 2), Role::numeral, {mod.x + 3.5f * mod.w / (float)mod.cols - 10.5f, y});
+            drawPrint(g, juce::String(r + 1), Role::numeral, {frameColX(lfo, 0) - 10.5f, cy});
+            drawPrint(g, juce::String(2 * r + 1), Role::numeral, {frameColX(mod, 0) - 10.5f, cy});
+            drawPrint(g, juce::String(2 * r + 2), Role::numeral, {frameColX(mod, 3) - 10.5f, cy});
         }
         if (view == 3)
             drawPrint(g, juce::String(r + 1), Role::numeral,

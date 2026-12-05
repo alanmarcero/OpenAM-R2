@@ -220,9 +220,11 @@ void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s, float size, int
     }
     if (s != Scale::bipolar)
         return;
-    /* the 0 in the top tick's place, a - and a + past the scale's ends, drawn as bars */
-    const float zero = 6.275f * size + half;   /* (the 0's centre: its foot just clear of the skirt at any size) */
-    drawPrint(g, "0", Role::numeral, c.translated(0.0f, -zero - half));
+    /* on EDIT's smaller knobs drop the "0" so it clears frame titles and readouts; - and + stay past the ends */
+    if (size >= 0.8f) {
+        const float zero = 6.275f * size + half; /* (the 0's centre: its foot just clear of the skirt) */
+        drawPrint(g, "0", Role::numeral, c.translated(0.0f, -zero - half));
+    }
     g.setColour(col::ink);
     const auto minus = c.getPointOnCircumference(10.2f * size, juce::degreesToRadians(-130.5f));
     const auto plus = c.getPointOnCircumference(10.1f * size, juce::degreesToRadians(130.5f));
