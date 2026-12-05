@@ -71,7 +71,7 @@ public:
         bool cut;
     };
     static Fit fit(const juce::String &, rvui::Face, float cap, float w);
-    static constexpr float TEXT_W = 27.3f, READOUT_W = 18.4f;   /* (the display's lines; a readout's) */
+    static constexpr float TEXT_W = 27.3f, READOUT_W = 19.6f;   /* (the display's lines; a readout's) */
 
     int lfoSel = 0, modSlot = 0, track = 0, step = 0;
     int shownLayer = 0, shownParam = -1;

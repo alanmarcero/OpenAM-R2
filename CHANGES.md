@@ -3,6 +3,23 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## Unreleased
+
+- Fixed 10 UI layout, typography, and readability issues across FRONT and EDIT pages:
+  - Spread out the top-left `DETUNE` / `VOICES` / `RATE/TIME` / `UNISON` / `GLIDE` / `HOLD` / `MISC PARAMS` strip so ticks
+    and encoders have even breathing room.
+  - Repositioned bipolar (`0` / `-` / `+`) and `OSC MIX` (`1` / `2`) knob markers cleanly outboard of ticks and labels.
+  - Added a machined recessed bezel to the main OLED and sequencer glass windows, refined OLED header contrast, and added
+    clearance above `PREV` / `NEXT`.
+  - Increased top-row section headroom on all `EDIT` frames (`EA_TOP` / `EB_TOP` / `CELL_Y` / `FULL_Y`).
+  - Re-spaced FRONT `LOW FREQUENCY OSCILLATORS` columns so shape LED labels clear `FREQUENCY` ticks, and centered `SYNC`.
+  - Added recessed channel badges (`1..2`, `1..4`, `1..8`) and a vertical center divider between `MODULATION` columns.
+  - Widened `EDIT` readout glass pills (`READOUT_W = 19.6 mm`, window `22.2 mm`) with hover affordance and dimmed inactive
+    `"Off"` / `"0"` values so active settings stand out immediately.
+  - Added `1..16` step ruler and alternating 4-step beat shading to `GATED SEQUENCER`, and aligned `1..61` bar/beat ruler,
+    legible `C2/C3/C4` badges, beat shading, and clearer empty prompt to `POLY SEQUENCER`.
+  - Anchored the `EDIT` layer and view tabs inside a recessed toolbar tray separating the header from the edit body.
+
 ## 0.1.3
 
 - Resolved 10 core DSP authenticity issues across modulation, filters, oscillators, envelopes, noise, panning, and summing:

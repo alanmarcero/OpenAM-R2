@@ -201,18 +201,19 @@ void drawFrame(juce::Graphics &g, juce::Rectangle<float> r, const juce::String &
 void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s, float size, int ticks)
 {
     const float step = 300.0f / (float)(ticks - 1);
+    const float rOut = 8.55f * size;
     g.setColour(col::ink);
     for (int i = 0; i < ticks; i++) {
         const float rad = juce::degreesToRadians(-150.0f + step * (float)i);
         if (s != Scale::bipolar || size < 0.8f || 2 * i != ticks - 1)
-            g.drawLine({c.getPointOnCircumference(5.5f * size, rad), c.getPointOnCircumference(8.9f * size, rad)},
-                       0.7f * size);
+            g.drawLine({c.getPointOnCircumference(5.45f * size, rad), c.getPointOnCircumference(rOut, rad)},
+                       0.68f * size);
     }
     const float half = STYLE[(int)Role::numeral].cap * 0.5f;
     if (s == Scale::oscMix) {
-        /* the 1 and 2 past the scale's ends; on a small knob (EDIT's), scaled at mid-height, clear of the label */
-        const float deg = size < 1.0f ? 100.0f : 126.0f;
-        const float r = size < 1.0f ? 12.2f : 10.9f;
+        /* 1 and 2 set cleanly outboard of the scale's lower ticks and clear of the label */
+        const float deg = size < 1.0f ? 105.0f : 125.0f;
+        const float r = size < 1.0f ? 12.6f : 11.2f;
         const auto mixRole = size < 1.0f ? Role::small : Role::numeral;
         const float mixHalf = STYLE[(int)mixRole].cap * 0.5f;
         drawPrint(g, "1", mixRole,
@@ -222,19 +223,19 @@ void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s, float size, int
     }
     if (s != Scale::bipolar)
         return;
-    /* on EDIT's smaller knobs the 12-o'clock tick stands in for "0"; on FRONT raise "0" clear of the tilted rim */
+    /* on EDIT's smaller knobs the 12-o'clock tick stands in for "0"; on FRONT raise "0" clear of the rim and ticks */
     if (size >= 0.8f) {
-        const float zero = 6.38f * size + half;
+        const float zero = 6.75f * size + half;
         drawPrint(g, "0", Role::numeral, c.translated(0.0f, -zero - half));
     }
     g.setColour(col::ink);
-    const float signDeg = size < 0.8f ? 134.5f : 130.5f;
-    const float signR = size < 0.8f ? 9.8f * size : 10.15f * size;
+    const float signDeg = size < 0.8f ? 139.0f : 128.0f;
+    const float signR = size < 0.8f ? 10.45f * size : 10.6f * size;
     const auto minus = c.getPointOnCircumference(signR, juce::degreesToRadians(-signDeg));
     const auto plus = c.getPointOnCircumference(signR, juce::degreesToRadians(signDeg));
     const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
-    const float arm = juce::jmax(1.0f, std::round(0.6f * size * sc)) / sc;
-    const float len = juce::jmax(2.0f * arm, std::round(2.0f * size * sc) / sc);
+    const float arm = juce::jmax(1.0f, std::round(0.58f * size * sc)) / sc;
+    const float len = juce::jmax(2.0f * arm, std::round(1.85f * size * sc) / sc);
     auto snapArm = [&](juce::Point<float> p, float w, float h) {
         return juce::Rectangle<float>(std::round((p.x - w * 0.5f - X0) * sc) / sc + X0,
                                       std::round((p.y - h * 0.5f - Y0) * sc) / sc + Y0, w, h);

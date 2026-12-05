@@ -14,7 +14,7 @@ using Panel = ReevesPanel;
 
 namespace
 {
-const juce::Rectangle<float> GLASS(230.3f, 23.2f, 30.9f, 27.7f);   /* the display's screen (face mm) */
+const juce::Rectangle<float> GLASS(230.3f, 23.0f, 30.9f, 27.0f);   /* the display's screen (face mm) */
 
 /* a right-click (or ctrl-click on the Mac) on a control: the MIDI CC menu for the parameter that param gives (if
  * any); the value never changes. true: the click is the menu's. */
@@ -372,8 +372,9 @@ class Readout : public Part, public Panel::Live
 {
 public:
     Readout(Panel &p, juce::Point<float> cell, std::function<Panel::Entry()> e, int i)
-        : window(cell.x - 10.0f, cell.y + 11.6f, 20.0f, 3.9f), panel(p), entry(std::move(e)), index(i)
+        : window(cell.x - 11.1f, cell.y + 11.5f, 22.2f, 4.0f), panel(p), entry(std::move(e)), index(i)
     {
+        setRepaintsOnMouseActivity(true);
         setBounds(toPanel(window).getSmallestIntegerContainer());
         hit = toPanel(window) - getPosition().toFloat();
     }
@@ -381,7 +382,14 @@ public:
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the CC menu) */
     void paintMm(juce::Graphics &g) override
     {
-        line(g, text, Face::oled, 2.62f, {window.getCentreX(), window.getY() + 0.64f}, 0, col::oled, Panel::READOUT_W);
+        const bool inactive = text == "Off" || text == "0";
+        auto tone = inactive ? col::oledDim.brighter(text == "0" ? 0.28f : 0.08f) : col::oled;
+        if (isMouseOver()) {
+            g.setColour(juce::Colours::white.withAlpha(0.06f));
+            g.fillRect(window.reduced(0.25f));
+            tone = col::oled;
+        }
+        line(g, text, Face::oled, 2.62f, {window.getCentreX(), window.getY() + 0.68f}, 0, tone, Panel::READOUT_W);
     }
     void poll() override
     {
@@ -578,10 +586,15 @@ public:
         const int span = juce::jmax(hi - lo + 3, 25), bottom = lo > hi ? 48 : (lo + hi - span + 1) / 2;
         const float w = glass.getWidth() / (float)PSEQ_STEPS, h = glass.getHeight() / (float)span;
         const float bar = juce::jmax(h - 0.3f, 0.8f);   /* (a note at least 0.8 mm tall, however wide the span) */
-        /* step, bar and octave grid across the roll */
+        /* step, bar and octave grid across the roll, with alternating 4-step beat shading */
+        for (int i = 0; i < PSEQ_STEPS; i += 4)
+            if ((i / 4) % 2 == 1) {
+                g.setColour(col::oled.withAlpha(0.025f));
+                g.fillRect(juce::Rectangle<float>(glass.getX() + w * (float)i, glass.getY(), w * 4.0f, glass.getHeight()));
+            }
         for (int i = 1; i < PSEQ_STEPS; i++) {
             const float x = glass.getX() + w * (float)i;
-            const float a = i % 8 == 0 ? 0.16f : (i % 4 == 0 ? 0.10f : 0.04f);
+            const float a = i % 8 == 0 ? 0.18f : (i % 4 == 0 ? 0.11f : 0.045f);
             g.setColour(col::oled.withAlpha(a));
             g.fillRect(snapped(g, {x - 0.08f, glass.getY(), 0.16f, glass.getHeight()}));
         }
@@ -589,11 +602,13 @@ public:
             if (n % 12 != 0)
                 continue;
             const float y = glass.getBottom() - h * (float)(n - bottom);
-            g.setColour(col::oled.withAlpha(0.12f));
+            g.setColour(col::oled.withAlpha(0.14f));
             g.fillRect(snapped(g, {glass.getX(), y - 0.08f, glass.getWidth(), 0.16f}));
-            line(g, "C" + juce::String(n / 12 - 2), Face::oled, 2.15f,
-                 {glass.getX() + 0.7f, juce::jmax(glass.getY() + 0.4f, y - 2.4f)}, -1,
-                 col::oled.withAlpha(0.55f), 8.0f);
+            const float ly = juce::jmax(glass.getY() + 0.4f, y - 2.5f);
+            g.setColour(col::glass.withAlpha(0.75f));
+            g.fillRoundedRectangle(glass.getX() + 0.35f, ly - 0.15f, 5.2f, 2.5f, 0.35f);
+            line(g, "C" + juce::String(n / 12 - 2), Face::oled, 2.15f, {glass.getX() + 0.75f, ly}, -1,
+                 col::oled.withAlpha(0.82f), 8.0f);
         }
         const bool rec = proc.recording[l].load();
         const auto &steps = rec ? proc.recStepNow : proc.seqStepNow;
@@ -631,8 +646,8 @@ public:
             }
         }
         if (s.length == 0)
-            line(g, "No poly sequence: RECORD, then play", Face::oled, 2.62f,
-                 {glass.getCentreX(), glass.getCentreY() - 1.31f}, 0, col::oledDim, glass.getWidth());
+            line(g, "No poly sequence: press RECORD, then play", Face::oled, 2.62f,
+                 {glass.getCentreX(), glass.getCentreY() - 1.31f}, 0, col::oled.withAlpha(0.72f), glass.getWidth());
     }
 
 private:
@@ -683,13 +698,13 @@ public:
             if (proc.compare)
                 tempo = "CMP";
             line(g, tempo, Face::bold, small, {right, 25.18f}, 1);
-            line(g, proc.programName(), Face::oled, small, {left, 29.4f}, -1);
-            g.setColour(col::oled);
-            g.fillRect(snapped(g, {left, 33.5f, right - left, 0.3f}));
+            line(g, proc.programName(), Face::oled, small, {left, 29.3f}, -1);
+            g.setColour(col::oled.withAlpha(0.50f));
+            g.fillRect(snapped(g, {left, 33.4f, right - left, 0.24f}));
             String name, val;
             what(name, val);
-            line(g, name, Face::oled, small, {mid, 36.7f}, 0);
-            line(g, val, Face::condensed, large, {mid, 42.8f}, 0);
+            line(g, name, Face::oled, small, {mid, 36.4f}, 0, col::oled.withAlpha(0.84f));
+            line(g, val, Face::condensed, large, {mid, 42.3f}, 0);
             return;
         }
         if (page == Panel::P_STEPS) {
@@ -1291,9 +1306,9 @@ void Panel::writtenMessage(const ReevesProcessor::Written &w, int slot)
 namespace
 {
 /* EDIT's two frame rows (their lines' centres) and its four rows of cells (the knobs' centres), face mm */
-constexpr float EA_TOP = 77.5f, EA_BOTTOM = 131.5f, EB_TOP = 135.5f, EB_BOTTOM = 190.0f;
-const float CELL_Y[4] = {88.7f, 113.5f, 146.7f, 172.0f};
-const float FULL_Y[4] = {88.7f, 116.4f, 144.2f, 172.0f};   /* even 4-row pitch across LFO and MODULATION */
+constexpr float EA_TOP = 76.2f, EA_BOTTOM = 132.0f, EB_TOP = 135.8f, EB_BOTTOM = 191.2f;
+const float CELL_Y[4] = {89.2f, 114.2f, 148.2f, 173.2f};
+const float FULL_Y[4] = {89.2f, 117.2f, 145.2f, 173.2f};   /* even 4-row pitch across LFO and MODULATION */
 /* a cell's knob (0.72 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
 constexpr float CELL_KNOB = 0.72f, CELL_LABEL = 7.0f;
 
@@ -1328,7 +1343,7 @@ const EditFrame EDIT_FRAMES[] = {
     {3, 6.6f, 358.5f, 1, "POLY SEQUENCER", 2, V3_PITCH},
     {3, 370.1f, 27.5f, 1, "LAYERS", 1, V3_PITCH},
     {3, 402.6f, 82.5f, 1, "GLOBAL", 3, V3_PITCH}};
-const juce::Rectangle<float> GATED_GLASS(17.0f, 82.3f, 228.6f, 45.4f), POLY_GLASS(62.0f, 141.5f, 298.6f, 44.5f);
+const juce::Rectangle<float> GATED_GLASS(17.0f, 84.8f, 228.6f, 43.4f), POLY_GLASS(62.0f, 144.6f, 298.6f, 42.6f);
 
 static float frameColX(const EditFrame &f, int col)
 {
@@ -1456,13 +1471,15 @@ void Panel::build()
             [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
             [this](juce::RangedAudioParameter *) { openPage(P_MOD, 3); })
             ->label = "AMOUNT";
-        knob(97.8f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE");
-        knob(97.8f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES");
-        knob(117.4f, 22.5f, L_O1_GLIDE, Scale::plain, "RATE/TIME")->afterSet = [this](int v) {
+        knob(101.0f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE");
+        knob(101.0f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES");
+        auto *rt = knob(123.5f, 22.2f, L_O1_GLIDE, Scale::plain, "RATE/TIME");
+        rt->labelDrop = 9.3f;
+        rt->afterSet = [this](int v) {
             proc.setValue(layer(), L_O2_GLIDE, v);
         };
-        button(147.75f, 22.5f, true, "GLIDE", toggle(L_GLIDE), isOn(L_GLIDE))->param = P(L_GLIDE);
-        button(117.4f, 50.2f, true, "UNISON",
+        button(152.0f, 22.5f, true, "GLIDE", toggle(L_GLIDE), isOn(L_GLIDE))->param = P(L_GLIDE);
+        button(123.5f, 50.2f, true, "UNISON",
                [this] {
                    int l = layer();
                    bool on = proc.value(l, L_UNISON) != 0;
@@ -1474,13 +1491,13 @@ void Panel::build()
                isOn(L_UNISON))
             ->param = P(L_UNISON);
         button(
-            147.75f, 50.2f, true, "HOLD",
+            152.0f, 50.2f, true, "HOLD",
             [this] { proc.command(ReevesProcessor::C_HOLD, 0, 0, 0, proc.holdNow.load() ? 0 : 1); },
             [this] { return proc.holdNow.load(); });
     }
     /* the display: MISC PARAMS, PARAMETER and VALUE, the OLED, PROGRAM and BANK */
     {
-        button(179.4f, 36.5f, true, "MISC PARAMS", [this] { openPage(page == P_MISC ? P_HOME : P_MISC); },
+        button(181.0f, 36.5f, true, "MISC PARAMS", [this] { openPage(page == P_MISC ? P_HOME : P_MISC); },
                [this] { return page == P_MISC; })
             ->labelAt.y = 5.8f;
         add<Knob>(Pt(212.35f, 22.5f), [this](int d) { parameterTurn(d); })->label = "PARAMETER";
@@ -1488,7 +1505,7 @@ void Panel::build()
         oledView = add<Oled>(*this);
         /* PREV and NEXT under the display, their names beside them (capitals centred on the buttons) */
         for (int d : {-1, 1}) {
-            auto *b = button(245.75f + 5.45f * (float)d, 57.6f, false, d < 0 ? "PREV" : "NEXT",
+            auto *b = button(245.75f + 5.45f * (float)d, 58.2f, false, d < 0 ? "PREV" : "NEXT",
                              [this, d] { stepProgram(d); }, [] { return false; });
             b->labelAt = {5.4f * (float)d, 1.5f};
             b->labelAlign = -d;
@@ -1557,15 +1574,15 @@ void Panel::build()
             k->label = label;
         };
         for (int k = 0; k < 4; k++)
-            button(19.05f, 75.7f + 14.0f * (float)k, false, "", [this, k] { lfoSel = k; },
+            button(17.8f, 75.7f + 14.0f * (float)k, false, "", [this, k] { lfoSel = k; },
                    [this, k] { return lfoSel == k; });
-        leds(28.1f, 75.7f, 14.0f, 4, [this](int k) {
+        leds(25.8f, 75.7f, 14.0f, 4, [this](int k) {
             int l = layer();
             if (proc.value(l, L_LFO1 + k * LFO_N + LFO_AMT) == 0)
                 return 0.0f;
             return std::fabs(proc.lfoNow[l][k].load());
         });
-        auto *sb = button(37.9f, 82.9f, false, "SHAPE",
+        auto *sb = button(35.0f, 82.9f, false, "SHAPE",
                           [this] {
                               int l = layer(), p = L_LFO1 + lfoSel * LFO_N + LFO_SHAPE;
                               proc.setValue(l, p, (proc.value(l, p) + 1) % NLFOSHAPE);
@@ -1575,14 +1592,14 @@ void Panel::build()
         sb->param = lp(LFO_SHAPE);
         sb->labelAt.y = 7.6f;
         auto *ll = leds(
-            48.1f, 72.8f, 5.05f, NLFOSHAPE,
+            44.5f, 72.8f, 5.05f, NLFOSHAPE,
             [this](int i) { return proc.value(layer(), L_LFO1 + lfoSel * LFO_N + LFO_SHAPE) == i ? 1.0f : 0.0f; },
             [this](int i) { proc.setValue(layer(), L_LFO1 + lfoSel * LFO_N + LFO_SHAPE, i); });
         ll->param = lp(LFO_SHAPE);
         ll->names = {"Triangle", "Sawtooth", "Rev Saw", "Square", "Random"};
-        lknob(76.0f, 82.9f, LFO_FREQ, Scale::plain, "FREQUENCY");
-        lknob(45.9f, 110.5f, LFO_DEST, std::nullopt, "DESTINATION");
-        lknob(76.0f, 110.5f, LFO_AMT, Scale::plain, "AMOUNT");
+        lknob(77.5f, 82.9f, LFO_FREQ, Scale::plain, "FREQUENCY");
+        lknob(44.5f, 110.5f, LFO_DEST, std::nullopt, "DESTINATION");
+        lknob(77.5f, 110.5f, LFO_AMT, Scale::plain, "AMOUNT");
         auto lt = [this](int off) {
             return [this, off] {
                 int l = layer(), p = L_LFO1 + lfoSel * LFO_N + off;
@@ -1591,8 +1608,8 @@ void Panel::build()
             };
         };
         auto lo = [this](int off) { return [this, off] { return proc.value(layer(), L_LFO1 + lfoSel * LFO_N + off) != 0; }; };
-        button(96.0f, 82.9f, false, "CLK SYNC", lt(LFO_CLK), lo(LFO_CLK))->param = lp(LFO_CLK);
-        button(96.0f, 110.5f, false, "KEY SYNC", lt(LFO_KEY), lo(LFO_KEY))->param = lp(LFO_KEY);
+        button(97.8f, 82.9f, false, "CLK SYNC", lt(LFO_CLK), lo(LFO_CLK))->param = lp(LFO_CLK);
+        button(97.8f, 110.5f, false, "KEY SYNC", lt(LFO_KEY), lo(LFO_KEY))->param = lp(LFO_KEY);
     }
     /* CLOCK */
     knob(124.0f, 82.9f, L_BPM, std::nullopt, "BPM");
@@ -1742,9 +1759,9 @@ void Panel::build()
         knob(110.2f, 145.7f, L_O1_SHMOD, Scale::plain, "SHAPE MOD");
         knob(140.5f, 145.7f, L_SUB, Scale::plain, "SUB OCTAVE");
         knob(170.7f, 145.7f, L_NOISE, Scale::plain, "NOISE");
-        auto *sy = button(34.5f, 159.5f, false, "SYNC", toggle(L_SYNC), isOn(L_SYNC));
+        auto *sy = button(34.7f, 159.5f, false, "SYNC", toggle(L_SYNC), isOn(L_SYNC));
         sy->param = P(L_SYNC);
-        sy->labelAt.y = 7.7f;
+        sy->labelAt.y = 6.7f;
         knob(19.6f, 173.3f, L_O2_FREQ, Scale::plain, "OSC 2 FREQ");
         knob(49.8f, 173.3f, L_O2_FINE, Scale::bipolar, "FINE TUNE");
         shapeBtn(173.3f, L_O2_SHAPE);
@@ -1765,27 +1782,27 @@ void Panel::build()
         for (int i = 0; i < 5; i++)
             knob(xs[i + 1], 173.3f, bot[i], Scale::plain, botLabel[i]);
     }
-    /* EDIT's header (on every view): the layer shown at the left, the views at the right; their names beside them */
+    /* EDIT's header (on every view): recessed toolbar strip with layer selectors left and view tabs right */
     building = ON_EDIT;
     auto key = [this](float x, const char *name, std::function<void()> press, std::function<bool()> on) {
-        auto *b = add<Btn>(Pt(x, 69.5f), false, std::move(press), std::move(on));
+        auto *b = add<Btn>(Pt(x, 68.3f), false, std::move(press), std::move(on));
         b->label = name;
         b->labelAt = {5.0f, -1.25f};
         b->labelAlign = -1;
     };
-    key(10.7f, "Layer A",
+    key(13.0f, "Layer A",
         [this] {
             proc.editLayer = 0;
             proc.setProgValue(G_EDIT_B, 0);
         },
         [this] { return layer() == 0; });
-    key(40.7f, "Layer B",
+    key(43.5f, "Layer B",
         [this] {
             proc.editLayer = 1;
             proc.setProgValue(G_EDIT_B, 1);
         },
         [this] { return layer() == 1; });
-    const float viewX[3] = {364.8f, 409.5f, 450.5f};
+    const float viewX[3] = {357.5f, 404.0f, 446.5f};
     const char *const viewName[3] = {"Osc / Filter / Amp", "LFO / Mod / FX", "Seq / Arp / Global"};
     for (int v = 1; v <= 3; v++)
         key(viewX[v - 1], viewName[v - 1], [this, v] { showView(v); }, [this, v] { return view == v; });
@@ -1924,35 +1941,50 @@ const Print PRINT[] = {
     {"MIDI Thru", Role::jack, 285.6f, 2.55f},    {"MIDI Out", Role::jack, 305.9f, 2.55f},
     {"MIDI In", Role::jack, 326.0f, 2.55f},      {"USB", Role::jack, 345.2f, 2.55f},
     {"AC In", Role::jack, 436.8f, 2.55f},        {"On/Off", Role::jack, 468.2f, 2.55f},
-    {"1", Role::numeral, 11.5f, 74.38f},         {"2", Role::numeral, 11.5f, 88.38f},
-    {"3", Role::numeral, 11.5f, 102.38f},        {"4", Role::numeral, 11.5f, 116.38f},
-    {"show", Role::small, 179.4f, 28.4f},        {"rest", Role::small, 246.1f, 75.03f},
+    {"1", Role::numeral, 10.8f, 74.38f},         {"2", Role::numeral, 10.8f, 88.38f},
+    {"3", Role::numeral, 10.8f, 102.38f},        {"4", Role::numeral, 10.8f, 116.38f},
+    {"show", Role::small, 181.0f, 28.4f},        {"rest", Role::small, 246.1f, 75.03f},
     {"tie", Role::small, 246.1f, 102.63f},       {"Poly Seq", Role::small, 209.6f, 107.16f},
     {"Only", Role::small, 209.6f, 111.22f}};
 constexpr float TOP_STRIP = 62.0f;   /* (the pages differ under it) */
 
-/* a window of black glass recessed in a panel cutout: outer lip, top-left pocket shadow, and diagonal sheen */
+/* a window of black glass recessed in a panel cutout: chamfered metal lip on large displays, pocket shadow, sheen */
 void drawGlass(juce::Graphics &g, juce::Rectangle<float> r)
 {
     using namespace juce;
-    const auto outer = snapped(g, r.expanded(0.3f));
+    const bool large = r.getHeight() > 12.0f;
+    const auto outer = snapped(g, r.expanded(large ? 0.85f : 0.35f));
     const auto glass = snapped(g, r);
-    g.setColour(col::gap);
-    g.fillRect(outer);
-    g.setColour(Colours::white.withAlpha(0.10f));   /* bottom-right cut edge catching top-left light */
-    g.fillRect(outer.withTop(outer.getBottom() - 0.2f));
-    g.fillRect(outer.withLeft(outer.getRight() - 0.2f));
+    if (large) {
+        g.setColour(Colours::black.withAlpha(0.35f));
+        g.fillRoundedRectangle(outer.translated(0.25f, 0.35f).expanded(0.3f), 1.2f);
+        g.setColour(col::gap.brighter(0.06f));
+        g.fillRoundedRectangle(outer, 0.9f);
+        g.setColour(Colours::white.withAlpha(0.14f));
+        g.fillRect(outer.withTop(outer.getBottom() - 0.22f).reduced(0.5f, 0.0f));
+        g.fillRect(outer.withLeft(outer.getRight() - 0.22f).reduced(0.0f, 0.5f));
+        g.setColour(col::gap);
+        g.fillRect(glass.expanded(0.25f));
+    } else {
+        g.setColour(col::gap);
+        g.fillRoundedRectangle(outer, 0.45f);
+        g.setColour(Colours::white.withAlpha(0.11f));
+        g.fillRect(outer.withTop(outer.getBottom() - 0.18f).reduced(0.2f, 0.0f));
+        g.fillRect(outer.withLeft(outer.getRight() - 0.18f).reduced(0.0f, 0.2f));
+    }
     g.setColour(col::glass);
     g.fillRect(glass);
-    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.45f), glass.getX(), glass.getY(),
-                                     Colours::black.withAlpha(0.0f), glass.getX(), glass.getY() + 0.8f, false));
-    g.fillRect(glass.withHeight(juce::jmin(0.8f, glass.getHeight())));
-    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.35f), glass.getX(), glass.getY(),
-                                     Colours::black.withAlpha(0.0f), glass.getX() + 0.7f, glass.getY(), false));
-    g.fillRect(glass.withWidth(juce::jmin(0.7f, glass.getWidth())));
-    ColourGradient sheen(Colours::white.withAlpha(0.09f), glass.getX(), glass.getY(),
+    g.setGradientFill(ColourGradient(Colours::black.withAlpha(large ? 0.55f : 0.40f), glass.getX(), glass.getY(),
+                                     Colours::black.withAlpha(0.0f), glass.getX(),
+                                     glass.getY() + (large ? 1.3f : 0.7f), false));
+    g.fillRect(glass.withHeight(juce::jmin(large ? 1.3f : 0.7f, glass.getHeight())));
+    g.setGradientFill(ColourGradient(Colours::black.withAlpha(large ? 0.42f : 0.32f), glass.getX(), glass.getY(),
+                                     Colours::black.withAlpha(0.0f), glass.getX() + (large ? 1.1f : 0.6f),
+                                     glass.getY(), false));
+    g.fillRect(glass.withWidth(juce::jmin(large ? 1.1f : 0.6f, glass.getWidth())));
+    ColourGradient sheen(Colours::white.withAlpha(large ? 0.085f : 0.06f), glass.getX(), glass.getY(),
                          Colours::white.withAlpha(0.0f), glass.getRight(), glass.getBottom(), false);
-    sheen.addColour(0.24, Colours::white.withAlpha(0.055f));
+    sheen.addColour(0.24, Colours::white.withAlpha(large ? 0.045f : 0.03f));
     sheen.addColour(0.50, Colours::white.withAlpha(0.0f));
     g.setGradientFill(sheen);
     g.fillRect(glass);
@@ -1974,14 +2006,21 @@ void Panel::paintBackground(juce::Graphics &g)
         if (view == 0 || p.top < TOP_STRIP)
             drawPrint(g, p.text, p.role, {p.x, p.top});
     {
-        const auto gap = titleGap({43.5f, 14.5f, 46.5f, 0.0f}, "MODULATION");
+        const auto gap = titleGap({43.5f, 14.5f, 45.5f, 0.0f}, "MODULATION");
         drawRule(g, {43.5f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
-        drawRule(g, {gap.getEnd(), 14.5f}, {90.0f, 14.5f}, 0.9f);
-        drawPrint(g, "MODULATION", Role::title, {66.75f, 13.0f});
+        drawRule(g, {gap.getEnd(), 14.5f}, {89.0f, 14.5f}, 0.9f);
+        drawPrint(g, "MODULATION", Role::title, {66.25f, 13.0f});
     }
     if (view > 0) {
-        g.setColour(col::ink.withAlpha(0.22f));
-        g.fillRect(snapped(g, {6.6f, 63.3f, 478.5f, 0.25f}));
+        const auto tray = snapped(g, {6.6f, 62.6f, 478.5f, 11.4f});
+        g.setColour(Colours::black.withAlpha(0.24f));
+        g.fillRoundedRectangle(tray, 1.4f);
+        g.setColour(Colours::black.withAlpha(0.32f));
+        g.fillRect(tray.withHeight(0.35f).reduced(1.0f, 0.0f));
+        g.setColour(Colours::white.withAlpha(0.09f));
+        g.fillRect(tray.withTop(tray.getBottom() - 0.25f).reduced(1.0f, 0.0f));
+        g.setColour(col::ink.withAlpha(0.14f));
+        g.fillRect(snapped(g, {76.0f, tray.getY() + 2.2f, 0.25f, tray.getHeight() - 4.4f}));
     }
     if (view == 0) {
         drawBox(g, {216.7f, 82.9f, 14.8f, 5.5f}, 1.0f, 0.6f);
@@ -1999,20 +2038,32 @@ void Panel::paintBackground(juce::Graphics &g)
         const float bottom = f.rows == 0 ? EA_BOTTOM : EB_BOTTOM;
         drawFrame(g, {f.x, top, f.w, bottom - top}, f.title);
     }
-    /* (a number's capitals centred on its row, 10.5 mm before the row's first knob) */
+    /* row channel badges and MODULATION column divider */
+    auto rowBadge = [&](const juce::String &num, float bx, float cy) {
+        const auto pill = snapped(g, juce::Rectangle<float>(4.4f, 4.4f).withCentre({bx, cy}));
+        g.setColour(Colours::black.withAlpha(0.28f));
+        g.fillRoundedRectangle(pill, 0.7f);
+        g.setColour(col::ink.withAlpha(0.14f));
+        g.drawRoundedRectangle(pill, 0.7f, 0.22f);
+        drawPrint(g, num, Role::numeral, {bx, cy - 1.325f});
+    };
     const auto &osc = EDIT_FRAMES[F_OSC], &lfo = EDIT_FRAMES[F_LFO], &mod = EDIT_FRAMES[F_MOD];
+    if (view == 2) {
+        const float midMod = mod.x + 0.5f * mod.w;
+        g.setColour(col::ink.withAlpha(0.16f));
+        g.fillRect(snapped(g, {midMod - 0.12f, EA_TOP + 5.2f, 0.24f, EB_BOTTOM - EA_TOP - 8.4f}));
+    }
     for (int r = 0; r < 4; r++) {
-        const float cy = FULL_Y[r] - 1.325f;
         if (view == 1 && r < 2)
-            drawPrint(g, juce::String(r + 1), Role::numeral, {osc.x + 5.8f, CELL_Y[r] - 1.25f});
+            rowBadge(juce::String(r + 1), osc.x + 5.8f, CELL_Y[r]);
         if (view == 2) {
-            drawPrint(g, juce::String(r + 1), Role::numeral, {frameColX(lfo, 0) - 10.5f, cy});
-            drawPrint(g, juce::String(2 * r + 1), Role::numeral, {frameColX(mod, 0) - 10.5f, cy});
-            drawPrint(g, juce::String(2 * r + 2), Role::numeral, {frameColX(mod, 3) - 10.5f, cy});
+            rowBadge(juce::String(r + 1), frameColX(lfo, 0) - 9.7f, FULL_Y[r]);
+            rowBadge(juce::String(2 * r + 1), frameColX(mod, 0) - 9.2f, FULL_Y[r]);
+            rowBadge(juce::String(2 * r + 2), frameColX(mod, 3) - 9.6f, FULL_Y[r]);
         }
         if (view == 3)
-            drawPrint(g, juce::String(r + 1), Role::numeral,
-                      {11.8f, GATED_GLASS.getY() + GATED_GLASS.getHeight() * ((float)r + 0.5f) / 4.0f - 1.325f});
+            rowBadge(juce::String(r + 1), 11.8f,
+                     GATED_GLASS.getY() + GATED_GLASS.getHeight() * ((float)r + 0.5f) / 4.0f);
     }
     /* the display's window: recessed black glass with top-left lip shadow and diagonal sheen */
     drawGlass(g, GLASS);
@@ -2042,19 +2093,38 @@ void Panel::paintBackground(juce::Graphics &g)
             drawGlass(g, r->window);
         if (auto *sg = dynamic_cast<StepGrid *>(c)) {
             drawGlass(g, sg->glass);
+            /* step ruler (1..16) above gated glass + alternating 4-step beat shading */
+            for (int i = 0; i < GSEQ_STEPS; i++) {
+                const float x = sg->glass.getX() + sg->stepW * (float)i;
+                if ((i / 4) % 2 == 1) {
+                    g.setColour(col::oled.withAlpha(0.03f));
+                    g.fillRect(juce::Rectangle<float>(x, sg->glass.getY(), sg->stepW, sg->glass.getHeight()));
+                }
+                const auto numCol = i % 4 == 0 ? col::ink.withAlpha(0.88f) : col::ink.withAlpha(0.48f);
+                line(g, juce::String(i + 1), Face::bold, 2.0f, {x + 0.5f * sg->stepW, sg->glass.getY() - 3.3f}, 0,
+                     numCol, sg->stepW);
+            }
             for (int i = 1; i < GSEQ_STEPS; i++) {
                 const float x = sg->glass.getX() + sg->stepW * (float)i;
-                g.setColour(col::oled.withAlpha(i % 4 == 0 ? 0.14f : 0.045f));
+                g.setColour(col::oled.withAlpha(i % 4 == 0 ? 0.18f : 0.05f));
                 g.fillRect(snapped(g, {x - 0.08f, sg->glass.getY(), 0.16f, sg->glass.getHeight()}));
             }
-            g.setColour(col::oled.withAlpha(0.14f));
+            g.setColour(col::oled.withAlpha(0.16f));
             for (int t = 1; t < GSEQ_TRACKS; t++) {
                 const float y = sg->glass.getY() + sg->trackH * (float)t;
                 g.fillRect(snapped(g, {sg->glass.getX(), y - 0.1f, sg->glass.getWidth(), 0.2f}));
             }
         }
-        if (auto *pr = dynamic_cast<PolyRoll *>(c))
+        if (auto *pr = dynamic_cast<PolyRoll *>(c)) {
             drawGlass(g, pr->glass);
+            const float stepW = pr->glass.getWidth() / (float)PSEQ_STEPS;
+            for (int i = 0; i < PSEQ_STEPS; i += 4) {
+                const float x = pr->glass.getX() + stepW * (float)i;
+                const auto numCol = i % 8 == 0 ? col::ink.withAlpha(0.85f) : col::ink.withAlpha(0.45f);
+                line(g, juce::String(i + 1), Face::bold, 1.9f, {i == 0 ? x + 0.4f : x, pr->glass.getY() - 3.2f},
+                     i == 0 ? -1 : 0, numCol, stepW * 3.5f);
+            }
+        }
     }
     /* the knobs last: their shadows fall on the face and its print */
     for (auto *c : getChildren())
