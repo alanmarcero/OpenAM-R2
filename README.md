@@ -22,9 +22,9 @@ All of these plugins are in beta. The macOS and Linux builds may not always be u
   oscillators with SHAPE MOD and SYNC, SUB OCTAVE and NOISE, the low-pass filter with 2 or 4 poles and AUDIO MOD,
   three envelopes, four LFOs, eight mod slots, an effect, a clock with the arpeggiator, a gated sequencer and a
   poly sequencer.
-- 24 voices, 12 a layer in STACK and SPLIT; the global VOICES setting picks 8, 16 or 24. UNISON stacks 2 to 24
-  voices (at most the layer's share) with the Rev2's KEY MODE and CHORD, and UNISON DETUNE spreads them. Their
-  VOICES and DETUNE knobs sit by the UNISON key.
+- 24 voices, 12 a layer in STACK and SPLIT; the global POLYPHONY setting (parameter `voices`) picks 8, 16 or 24.
+  UNISON stacks 2 to 24 voices (at most the layer's share) with the Rev2's KEY MODE and CHORD, and UNISON DETUNE
+  spreads them. Their VOICES and DETUNE encoders sit by the UNISON key.
 - '08 mode: a program from an '08 dump plays with the '08's oscillator shapes, glide, LFO rates, modulation
   destinations and unison, as the '08 manual gives them. `docs/ENGINE.md` lists each difference and how sure it is.
 - The panel has two pages. FRONT is the Rev2 desktop module's face, with the sequencer section, the display with

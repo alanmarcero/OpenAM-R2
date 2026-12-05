@@ -778,8 +778,9 @@ private:
             return;
         }
         if (panel.shownParam < 0) {
-            name = "OpenAM-R2";
-            val = panel.proc.apvts.getParameter("voices")->getCurrentValueAsText();
+            const int l = panel.layer();
+            name = LAYER[L_PGM_VOL].name;
+            val = panel.valueText(l, L_PGM_VOL, panel.proc.value(l, L_PGM_VOL));
             return;
         }
         int l = panel.shownLayer, p = panel.shownParam;
@@ -1178,8 +1179,6 @@ void Panel::programMenu(juce::Rectangle<int> screen)
             self->folderButton(pfio::IMPORT);
         } else if (self && r > 0) {
             self->proc.setCurrentProgram(r - 1);
-            self->shownParam = -1;
-            self->shownGlobal = nullptr;
             self->page = P_HOME;
         }
     });
@@ -1202,8 +1201,6 @@ void Panel::stepProgram(int d)
 {
     const int n = proc.programCount();
     proc.setCurrentProgram(((proc.getCurrentProgram() + d) % n + n) % n);
-    shownParam = -1;
-    shownGlobal = nullptr;
     page = P_HOME;
 }
 
@@ -1350,7 +1347,7 @@ const Cell CELLS[] = {
     {L_ARP_MODE, F_ARP, 1, 0, "MODE"},        {L_ARP_RANGE, F_ARP, 2, 0, "RANGE"},
     {L_ARP_REPEAT, F_ARP, 0, 1, "REPEATS"},   {L_ARP_RELATCH, F_ARP, 1, 1, "RELATCH"},
     {NLAYER, F_LAYERS, 0, 2, "A/B MODE"},     {NLAYER + 1, F_LAYERS, 0, 3, "SPLIT POINT"},
-    {NLAYER + 2, F_GLOBAL, 0, 2, "VOLUME"},   {NLAYER + 3, F_GLOBAL, 1, 2, "VOICES"},
+    {NLAYER + 2, F_GLOBAL, 0, 2, "VOLUME"},   {NLAYER + 3, F_GLOBAL, 1, 2, "POLYPHONY"},
     {NLAYER + 4, F_GLOBAL, 2, 2, "TRANSPOSE"}, {NLAYER + 5, F_GLOBAL, 0, 3, "HOST SYNC"},
     {NLAYER + 6, F_GLOBAL, 1, 3, "QUALITY"}};
 } // namespace
@@ -1364,8 +1361,8 @@ void Panel::build()
     auto P = [this](int p) { return [this, p]() -> juce::RangedAudioParameter * { return proc.lp(layer(), p); }; };
     auto touchP = [this](int p) { return [this, p](juce::RangedAudioParameter *) { touch(layer(), p); }; };
     /* a layer parameter's knob: a pot with its scale, or (no scale) an encoder */
-    auto knob = [&](float x, float y, int p, std::optional<Scale> s, const char *label) {
-        auto *k = add<Knob>(Pt(x, y), P(p), touchP(p));
+    auto knob = [&](float x, float y, int p, std::optional<Scale> s, const char *label, float sz = 1.0f) {
+        auto *k = add<Knob>(Pt(x, y), P(p), touchP(p), sz);
         k->scale = s;
         k->label = label;
         return k;
@@ -1417,8 +1414,8 @@ void Panel::build()
             [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
             [this](juce::RangedAudioParameter *) { openPage(P_MOD, 3); })
             ->label = "AMOUNT";
-        knob(98.6f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE");
-        knob(98.6f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES");
+        knob(99.6f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE", 0.8f)->labelDrop = 7.6f;
+        knob(99.6f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES", 0.8f)->labelDrop = 7.6f;
         knob(117.4f, 22.5f, L_O1_GLIDE, Scale::plain, "RATE/TIME")->afterSet = [this](int v) {
             proc.setValue(layer(), L_O2_GLIDE, v);
         };
@@ -1451,7 +1448,7 @@ void Panel::build()
         for (int d : {-1, 1}) {
             auto *b = button(245.75f + 5.45f * (float)d, 57.6f, false, d < 0 ? "PREV" : "NEXT",
                              [this, d] { stepProgram(d); }, [] { return false; });
-            b->labelAt = {5.0f * (float)d, -1.325f};
+            b->labelAt = {5.0f * (float)d, 1.5f};
             b->labelAlign = -d;
             b->repeats = true;
         }
@@ -1462,7 +1459,6 @@ void Panel::build()
                 proc.setCurrentProgram(NFACTORY);
             else if (d < 0 && cur >= NFACTORY)
                 proc.setCurrentProgram(0);
-            shownParam = -1;
             page = P_HOME;
         })->label = "BANK";
     }
@@ -1481,7 +1477,7 @@ void Panel::build()
             {332.55f, 25.2f, "Compare", [this] { proc.setCompare(!proc.compare); }, [this] { return proc.compare; }},
             {358.05f, 25.2f, "Global", [this] { openPage(page == P_GLOBAL ? P_HOME : P_GLOBAL); },
              [this] { return page == P_GLOBAL; }},
-            {307.25f, 47.9f, "Split A|B",
+            {307.25f, 47.9f, "Split A | B",
              [this] {
                  proc.setProgValue(G_LAYER_MODE, proc.progValue(G_LAYER_MODE) == LM_SPLIT ? LM_SINGLE : LM_SPLIT);
              },
@@ -1498,8 +1494,8 @@ void Panel::build()
                  proc.setProgValue(G_EDIT_B, l);
              },
              [this] { return proc.editLayer.load() != 0; }},
-            {449.6f, 47.9f, "Front", [this] { showView(0); }, [this] { return view == 0; }},
-            {474.9f, 47.9f, "Edit", [this] { showView(editView); }, [this] { return view > 0; }}};
+            {414.85f, 47.9f, "Front", [this] { showView(0); }, [this] { return view == 0; }},
+            {440.15f, 47.9f, "Edit", [this] { showView(editView); }, [this] { return view > 0; }}};
         for (const auto &b : programs)
             button(b.x, b.y, true, b.label, b.press, b.on)->labelAt.y = 6.2f;
     }
@@ -1527,14 +1523,15 @@ void Panel::build()
                 return 0.0f;
             return std::fabs(proc.lfoNow[l][k].load());
         });
-        button(37.9f, 82.9f, false, "SHAPE",
-               [this] {
-                   int l = layer(), p = L_LFO1 + lfoSel * LFO_N + LFO_SHAPE;
-                   proc.setValue(l, p, (proc.value(l, p) + 1) % NLFOSHAPE);
-                   touch(l, p);
-               },
-               [] { return false; })
-            ->param = lp(LFO_SHAPE);
+        auto *sb = button(37.9f, 82.9f, false, "SHAPE",
+                          [this] {
+                              int l = layer(), p = L_LFO1 + lfoSel * LFO_N + LFO_SHAPE;
+                              proc.setValue(l, p, (proc.value(l, p) + 1) % NLFOSHAPE);
+                              touch(l, p);
+                          },
+                          [] { return false; });
+        sb->param = lp(LFO_SHAPE);
+        sb->labelAt.y = 7.6f;
         auto *ll = leds(
             48.1f, 72.8f, 5.05f, NLFOSHAPE,
             [this](int i) { return proc.value(layer(), L_LFO1 + lfoSel * LFO_N + LFO_SHAPE) == i ? 1.0f : 0.0f; },
@@ -1703,7 +1700,9 @@ void Panel::build()
         knob(110.2f, 145.7f, L_O1_SHMOD, Scale::plain, "SHAPE MOD");
         knob(140.5f, 145.7f, L_SUB, Scale::plain, "SUB OCTAVE");
         knob(170.7f, 145.7f, L_NOISE, Scale::plain, "NOISE");
-        button(34.5f, 159.5f, false, "SYNC", toggle(L_SYNC), isOn(L_SYNC))->param = P(L_SYNC);
+        auto *sy = button(34.5f, 159.5f, false, "SYNC", toggle(L_SYNC), isOn(L_SYNC));
+        sy->param = P(L_SYNC);
+        sy->labelAt.y = 7.7f;
         knob(19.6f, 173.3f, L_O2_FREQ, Scale::plain, "OSC 2 FREQ");
         knob(49.8f, 173.3f, L_O2_FINE, Scale::bipolar, "FINE TUNE");
         shapeBtn(173.3f, L_O2_SHAPE);
@@ -1780,7 +1779,7 @@ void Panel::build()
                                      [this, l, p](int v) { return valueText(l, p, v); }};
                     },
                     [this, p] { touch(layer(), p); }, n, LAYER[p].kind == K_SIGNED,
-                    (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE};
+                    (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE || p == L_UNI_DETUNE};
         }();
         if (pm.n == 2) {
             auto *b = add<Btn>(
@@ -1906,7 +1905,7 @@ void Panel::paintBackground(juce::Graphics &g)
     drawFace(g);
     /* the print: the name where the logo sits, FRONT's frames, MODULATION between its rules (its capitals centred on
      * them), FRONT's box round Poly with its arrow down to PLAY and PLAY's box; EDIT's frames */
-    drawPrint(g, "OpenAM-R2", Role::wordmark, {374.4f, 24.8f}, -1);
+    drawPrint(g, "OpenAM-R2", Role::wordmark, {427.5f, 24.8f}, 0);
     for (auto &f : FRAMES)
         if (view == 0)
             drawFrame(g, f.r, f.title);
@@ -1914,10 +1913,13 @@ void Panel::paintBackground(juce::Graphics &g)
         if (view == 0 || p.top < TOP_STRIP)
             drawPrint(g, p.text, p.role, {p.x, p.top});
     {
-        const auto gap = titleGap({38.5f, 14.5f, 56.5f, 0.0f}, "MODULATION");
-        drawRule(g, {38.5f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
-        drawRule(g, {gap.getEnd(), 14.5f}, {95.0f, 14.5f}, 0.9f);
-        drawPrint(g, "MODULATION", Role::title, {66.75f, 13.0f});
+        const auto gap = titleGap({44.0f, 14.5f, 45.3f, 0.0f}, "MODULATION");
+        drawRule(g, {44.0f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
+        drawRule(g, {gap.getEnd(), 14.5f}, {89.3f, 14.5f}, 0.9f);
+        drawPrint(g, "MODULATION", Role::title, {66.65f, 13.0f});
+        /* unison grouping: links DETUNE and VOICES to the UNISON key, clear of MODULATION */
+        drawRule(g, {99.6f, 34.0f}, {99.6f, 43.8f}, 0.45f);
+        drawRule(g, {105.6f, 50.2f}, {110.8f, 50.2f}, 0.45f);
     }
     if (view == 0) {
         drawBox(g, {216.7f, 82.9f, 14.8f, 5.5f}, 1.0f, 0.6f);
@@ -1983,7 +1985,7 @@ void Panel::paintBackground(juce::Graphics &g)
             for (size_t i = 0; i < l->at.size(); i++) {
                 drawLed(g, l->at[i], 0.0f);
                 if (i < l->names.size())   /* (3.15 mm to its right, its capitals centred on it) */
-                    drawPrint(g, l->names[i], Role::led, l->at[i].translated(3.15f, -1.31f), -1);
+                    drawPrint(g, l->names[i], Role::led, l->at[i].translated(3.15f, -0.5f * roleCap(Role::led)), -1);
             }
         if (auto *r = dynamic_cast<Readout *>(c))
             drawGlass(g, r->window);

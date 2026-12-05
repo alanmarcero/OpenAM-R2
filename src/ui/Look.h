@@ -63,6 +63,7 @@ juce::Rectangle<float> snapped(juce::Graphics &, juce::Rectangle<float> r);
 
 /* one line of print in the ink: at.x its ink's left, centre or right (align -1, 0, 1), at.y its cap top */
 void drawPrint(juce::Graphics &, const juce::String &, Role, juce::Point<float> at, int align = 0);
+float roleCap(Role);
 /* lines of print w wide, in whole pixels (at least one), their straight runs crisp: a level or upright rule from a to
  * b (returns where it went); a box (r: its lines' centres, corners rad), with a gap in its top line if any */
 juce::Rectangle<float> drawRule(juce::Graphics &, juce::Point<float> a, juce::Point<float> b, float w);

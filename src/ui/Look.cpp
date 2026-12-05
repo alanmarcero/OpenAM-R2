@@ -74,17 +74,20 @@ void Look::drawPopupMenuBackground(juce::Graphics &g, int w, int h)
     g.drawRect(0, 0, w, h, 1);
 }
 
-/* the window's resize corner: three grooves cut in the case, darker under the mouse */
+/* the window's resize corner: only shown under the mouse, keeping the wood clean at rest */
 void Look::drawCornerResizer(juce::Graphics &g, int w, int h, bool isMouseOver, bool isMouseDragging)
 {
-    const float t = (float)juce::jmin(w, h) * 0.075f, a = isMouseOver || isMouseDragging ? 0.85f : 0.45f;
-    for (int i = 0; i < 3; i++) {
-        const float f = 0.3f * (float)i;
-        g.setColour(juce::Colours::black.withAlpha(a));
-        g.drawLine((float)w * f, (float)h + 1.0f, (float)w + 1.0f, (float)h * f, t);
-        g.setColour(juce::Colours::white.withAlpha(0.2f * a));
-        g.drawLine((float)w * f + t, (float)h + 1.0f, (float)w + 1.0f, (float)h * f + t, t);
-    }
+    if (!isMouseOver && !isMouseDragging)
+        return;
+    const float r = juce::jmax(1.2f, (float)juce::jmin(w, h) * 0.06f);
+    const float step = r * 2.8f;
+    g.setColour(col::ink.withAlpha(isMouseDragging ? 0.8f : 0.55f));
+    for (int row = 0; row < 3; row++)
+        for (int col = 0; col <= row; col++) {
+            const float x = (float)w - 2.0f * r - (float)col * step;
+            const float y = (float)h - 2.0f * r - (float)(row - col) * step;
+            g.fillEllipse(x - r, y - r, 2.0f * r, 2.0f * r);
+        }
 }
 
 /* --------------------------------------------------------------------------------- the units --- */
@@ -110,12 +113,14 @@ struct Style
     Face face;
     float cap, track;                    /* (cap height in mm; tracking: JUCE's extra kerning, of the height) */
 };
-/* title, label, mixed, numeral, jack, led, small, wordmark: none under 7 px in the 0.75 window */
+/* title, label, mixed, numeral, jack, led, small, wordmark: two tiers of legend print */
 const Style STYLE[] = {{Face::bold, 3.0f, -0.035f},        {Face::bold, 2.65f, -0.026f},
                        {Face::bold, 2.65f, -0.019f},       {Face::bold, 2.65f, 0.0f},
-                       {Face::bold, 2.62f, -0.032f},       {Face::condensed, 2.62f, -0.015f},
-                       {Face::condensed, 2.62f, -0.010f},  {Face::wordmark, 11.5f, 0.0f}};
+                       {Face::condensed, 2.25f, -0.030f},  {Face::condensed, 2.25f, -0.026f},
+                       {Face::condensed, 2.25f, -0.026f},  {Face::wordmark, 11.5f, 0.0f}};
 } // namespace
+
+float roleCap(Role r) { return STYLE[(int)r].cap; }
 
 void drawPrint(juce::Graphics &g, const juce::String &t, Role r, juce::Point<float> at, int align)
 {

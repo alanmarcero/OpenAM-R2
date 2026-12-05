@@ -42,7 +42,7 @@ Where a row gives two tiers, the second names the less certain part.
 
 | What | Value | Source | Tier | Code |
 |---|---|---|---|---|
-| Voices | 24 by default; the global VOICES setting picks 8, 16 or 24. A Rev2 has 8 or 16, an '08 8 | UG p.7; P08 p.23 | design | `Engine.cpp:setVoices` |
+| Voices | 24 by default; the global POLYPHONY setting (`voices`) picks 8, 16 or 24. A Rev2 has 8 or 16, an '08 8 | UG p.7; P08 p.23 | design | `Engine.cpp:setVoices` |
 | Control rate | the engine runs in chunks of 16 samples (0.36 ms at 44.1 kHz): modulation updates once a chunk and ramps across it, envelope levels move every sample, and a note starts at the next chunk | not published | design | `Engine.h:CH`; `Engine.cpp:voiceChunk` |
 | SINGLE | the layer EDIT LAYER names takes the keys and every voice, so EDIT LAYER B plays layer B alone | UG p.6 | documented (one source) | `Engine.cpp:cap`, `layerActive`, `noteOn` |
 | STACK | each key plays both layers, each on half the voices | UG p.7 | documented (one source) | `Engine.cpp:cap`, `noteOn` |
