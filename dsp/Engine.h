@@ -116,7 +116,12 @@ private:
         bool smOk = false;
         float kCut = 0.0f, kRes = 0.0f;          /* CUTOFF and RESONANCE eased (smOk: from the start) */
         float dr1 = 0, dr2 = 0, dt1 = 0, dt2 = 0;
+        float ds1 = 0, ds2 = 0;                  /* per-note thermal slop offset (-1..1) */
         int drn = 0;
+        float calCut = 0.0f;                     /* per-voice PA397 tolerance: cutoff (octaves) */
+        float calRes = 1.0f;                     /* resonance scale */
+        float calEnv = 1.0f;                     /* envelope time scale */
+        float calGain = 1.0f;                    /* VCA gain scale */
         uint32_t seed = 1, age = 0;
         float dst[NMODDST] = {};
         float fade = 1.0f;
@@ -165,6 +170,7 @@ private:
         float outLvl = 0.0f;
         float trackHz = 0.0f;
         float dcL = 0, dcR = 0, dcxL = 0, dcxR = 0;   /* the DC blocker */
+        float lpL = 0, lpR = 0;                  /* gentle analog output-stage HF warmth */
         float fxDst[3] = {};                     /* FX MIX, P1, P2 from the newest voice's modulation */
     };
 
@@ -180,6 +186,7 @@ private:
     float ctl[7] = {};                           /* the same, gliding (chunk) */
     float ctlK = 0.0f;                           /* the glide's step this chunk */
     float dcR = 0.999f;
+    float lpK = 1.0f;
     bool susOn = false, holdOn = false;   /* estimate: HOLD is not program data */
     bool hostPlaying = false, hostSync = true;
     double hostPpq = 0.0, hostBpm = 120.0;

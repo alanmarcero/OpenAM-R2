@@ -4126,6 +4126,93 @@ int main(int argc, char **argv)
         std::printf("  two saws, a stack in phase: peak %.3f\n", hot);
         CHECK(hot < 1.0f, "the output reaches 0 dBFS (%.3f)", hot);
     }
+    /* Prophet '08 voice character: '08 SLOP 5, 2-pole musical resonance, PA397 voice spread, Curtis VCA mild clip */
+    {
+        /* '08 mode SLOP 5 (stored as 10) produces audible analog beating on two saws */
+        auto slopSwing = [](int slop) {
+            Program p;
+            programInit(p);
+            p.fromP08 = true;
+            p.layer[0][L_O2_SHAPE] = p.layer[0][L_O1_SHAPE];
+            p.layer[0][L_OSC_MIX] = 64;
+            p.layer[0][L_O1_RESET] = p.layer[0][L_O2_RESET] = 1;
+            p.layer[0][L_SLOP] = (int16_t)slop;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(60, 1.0f);
+            run(e, 4800);
+            float lo = 1e9f, hi = 0.0f;
+            for (int k = 0; k < 30; k++) {
+                float r = run(e, 2400).rms;
+                lo = std::min(lo, r);
+                hi = std::max(hi, r);
+            }
+            return hi > 0.0f ? (hi - lo) / hi : 0.0f;
+        };
+        float p08Still = slopSwing(0), p08Slop5 = slopSwing(10);
+        std::printf("  '08 OSC SLOP 0, 5: two saws' level swings %.3f, %.3f\n", p08Still, p08Slop5);
+        CHECK(p08Still < 0.01f && p08Slop5 > 0.05f, "'08 OSC SLOP 0, 5 swings %.3f, %.3f", p08Still, p08Slop5);
+
+        /* 2-pole Curtis resonance gives a musical peak without self-oscillating */
+        auto p2Rms = [](int reso, bool oscOn) {
+            Program p;
+            programInit(p);
+            p.layer[0][L_POLE4] = 0;
+            p.layer[0][L_O1_SHAPE] = oscOn ? SH_TRI : SH_OFF;
+            p.layer[0][L_CUTOFF] = 93;
+            p.layer[0][L_KEYAMT] = 0;
+            p.layer[0][L_RESO] = (int16_t)reso;
+            Engine e;
+            e.prepare(48000.0);
+            e.setProgram(p);
+            e.noteOn(69, 1.0f);
+            run(e, 4800);
+            return run(e, 9600).rms;
+        };
+        float r0 = p2Rms(0, true), r127 = p2Rms(127, true), rQuiet = p2Rms(127, false);
+        float p2Ratio = r0 > 0.0f ? r127 / r0 : 0.0f;
+        std::printf("  2-pole Curtis Q: RESO 127/0 ratio %.2f, self-osc rms %.5f\n", p2Ratio, rQuiet);
+        CHECK(p2Ratio > 1.15f && p2Ratio < 2.0f && rQuiet < 0.001f,
+              "2-pole Curtis Q: ratio %.2f, self-osc rms %.5f", p2Ratio, rQuiet);
+
+        /* per-voice PA397 component tolerance: two voices on the same note diverge subtly even at SLOP 0 */
+        {
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_RESET] = 1;
+            p.layer[0][L_CUTOFF] = 72;
+            p.layer[0][L_RESO] = 70;
+            p.layer[0][L_SLOP] = 0;
+            auto voiceWave = [&](bool useSecondVoice) {
+                Engine e;
+                e.prepare(48000.0);
+                e.setProgram(p);
+                if (useSecondVoice) {
+                    e.noteOn(36, 1.0f);
+                    e.noteOff(36);
+                    run(e, 24000);
+                }
+                e.noteOn(60, 1.0f);
+                std::vector<float> L(4800), R(4800);
+                e.render(L.data(), R.data(), 4800);
+                return L;
+            };
+            auto v0 = voiceWave(false), v1 = voiceWave(true);
+            float maxDiff = 0.0f;
+            for (size_t i = 0; i < v0.size(); i++)
+                maxDiff = std::max(maxDiff, std::fabs(v0[i] - v1[i]));
+            std::printf("  PA397 voice spread (v0 vs v1): max diff %.5f\n", maxDiff);
+            CHECK(maxDiff > 1e-4f && maxDiff < 0.03f, "PA397 voice spread max diff %.5f", maxDiff);
+        }
+
+        /* Curtis VCA mild overdrive: linear at working level, asymmetric soft clip when driven hot */
+        {
+            float lin = vcaSat(0.5f), pos = vcaSat(1.5f), neg = vcaSat(-1.5f);
+            CHECK(std::fabs(lin - 0.5f) < 1e-6f && pos > 1.0f && pos < 1.35f && pos > -neg,
+                  "Curtis VCA sat: 0.5->%.5f, +1.5->%.3f, -1.5->%.3f", lin, pos, neg);
+        }
+    }
     /* the real-time factor of UNISON 24 at 48 kHz in each QUALITY */
     for (int q = 0; q < 2; q++) {
         Engine e;

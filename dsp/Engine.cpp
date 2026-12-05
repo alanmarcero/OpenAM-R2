@@ -124,8 +124,12 @@ inline float reso4(float r)
     float k0 = kOf(0.78f);
     return k0 + (1.2f - k0) * (r - 0.78f) / 0.22f;
 }
-/* estimate: the 2-pole's, mild on the Rev2: Q 0.707 to 1.0, as the state variable's damping */
-inline float reso2(float r) { return 1.0f / (0.7071f + 0.2929f * clampf(r, 0.0f, 1.0f)); }
+/* estimate: the 2-pole's Curtis resonance: Q 0.707 to 2.0, musical peak without self-oscillation */
+inline float reso2(float r)
+{
+    float t = clampf(r, 0.0f, 1.0f);
+    return 1.0f / (0.7071f + 1.2929f * t * t);
+}
 /* estimate: DELAY, a curve through 1 s at 64 and 6 s at 127 */
 inline float delaySec(float v) { return 0.24f * (std::pow(1.026f, v) - 1.0f); }
 /* estimate: the glide time, 0.5 ms at 0 to 10 s at 127 */
@@ -139,9 +143,16 @@ Engine::Engine()
     tab = blepTables();
     for (int l = 0; l < 2; l++)
         L_[l].P = prog.layer[l];
+    uint32_t calSeed = 0x503038u;                /* deterministic PA397 voice-card spread (voice 0 centered) */
     for (int i = 0; i < MAXV; i++) {
         V[i].seed = 0x1234567u + 7919u * (uint32_t)i;
         V[i].panSlot = PAN_SLOT[i];
+        if (i > 0) {
+            V[i].calCut = rndF(calSeed) * 0.0045f;        /* +-5.4 cents filter cutoff spread */
+            V[i].calRes = 1.0f + rndF(calSeed) * 0.015f;  /* +-1.5 % resonance spread */
+            V[i].calEnv = 1.0f + rndF(calSeed) * 0.025f;  /* +-2.5 % envelope time spread */
+            V[i].calGain = 1.0f + rndF(calSeed) * 0.025f; /* +-0.22 dB VCA gain spread */
+        }
     }
 }
 
@@ -150,10 +161,14 @@ void Engine::prepare(double sampleRate)
     sr = (float)sampleRate;
     for (auto &v : V) {
         uint32_t s = v.seed;
-        float ps = v.panSlot;
+        float ps = v.panSlot, cc = v.calCut, cr = v.calRes, ce = v.calEnv, cg = v.calGain;
         v = Voice();
         v.seed = s;
         v.panSlot = ps;
+        v.calCut = cc;
+        v.calRes = cr;
+        v.calEnv = ce;
+        v.calGain = cg;
     }
     for (int l = 0; l < 2; l++) {
         Layer &ly = L_[l];
@@ -164,8 +179,10 @@ void Engine::prepare(double sampleRate)
         ly.arpLatched = ly.playing = ly.rec = ly.gRunning = ly.anyHeld = false;
         std::memset(ly.sounding, 0, sizeof ly.sounding);
         ly.dcL = ly.dcR = ly.dcxL = ly.dcxR = 0.0f;
+        ly.lpL = ly.lpR = 0.0f;
     }
     dcR = 1.0f - 2.0f * PI * 8.0f / sr;
+    lpK = 1.0f - std::exp(-2.0f * PI * 20000.0f / sr);
     volNow = vol;
     for (float &c : ctl)
         c = 0.0f;
@@ -533,6 +550,8 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, float det
         /* estimate: a silent voice starts its free-running oscillators at a random phase */
         v.o1.ph = 0.5f * (rndF(v.seed) + 1.0f);
         v.o2.ph = 0.5f * (rndF(v.seed) + 1.0f);
+        v.ds1 = rndF(v.seed);
+        v.ds2 = rndF(v.seed);
     }
     if (retrig || fresh) {
         /* estimate: NOTE RESET restarts a wave at phase 0, and Osc 1's restarts the sub in its upper half */
@@ -1249,18 +1268,18 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
     switch (e.st) {
     case ES_ATT: {
         const float c = 2.5f, over = std::exp(-c) / (1.0f - std::exp(-c));
-        float T = attSec((float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT]);
+        float T = attSec((float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT]) * v.calEnv;
         *tgt = 1.0f + over;
         *k = 1.0f - std::exp(-c / (T * sr));
         break;
     }
     case ES_DEC:
         *tgt = sus;
-        *k = 1.0f - std::exp(-4.6f / (attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * sr));
+        *k = 1.0f - std::exp(-4.6f / (attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * v.calEnv * sr));
         break;
     case ES_REL:
         *tgt = 0.0f;
-        *k = 1.0f - std::exp(-4.6f / (relSec((float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL]) * sr));
+        *k = 1.0f - std::exp(-4.6f / (relSec((float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL]) * v.calEnv * sr));
         break;
     default:
         *tgt = e.st == ES_DELAY ? e.v : 0.0f;
@@ -1310,19 +1329,21 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     modulate(v, ly, src);
     const float *d = v.dst;
 
-    /* OSC SLOP: each oscillator's slow wander */
-    /* estimate: modulation adds a step a unit; both oscillators take new targets, within 14 cents x slop / 127
-     * either way, every 0.2 to 0.6 s, and follow them through a 0.25 s lag */
-    float slop = clampf((float)P[L_SLOP] + d[MD_SLOP], 0.0f, 127.0f) / 127.0f;
-    if (slop > 0.0f) {
+    /* OSC SLOP: per-note thermal offset plus slow organic wander ('08 SLOP 0..5 spans up to 10 cents) */
+    float slopRaw = clampf((float)P[L_SLOP] + d[MD_SLOP], 0.0f, 127.0f);
+    float slopCents = prog.fromP08 ? minf(slopRaw, 14.0f) : slopRaw * (14.0f / 127.0f);
+    float slop1 = 0.0f, slop2 = 0.0f;
+    if (slopCents > 0.0f) {
         if (--v.drn <= 0) {
-            v.dt1 = rndF(v.seed) * 14.0f * slop;
-            v.dt2 = rndF(v.seed) * 14.0f * slop;
-            v.drn = (int)((0.2f + 0.4f * (float)(rndU(v.seed) & 1023u) / 1023.0f) / dt);
+            v.dt1 = rndF(v.seed) * 0.75f * slopCents;
+            v.dt2 = rndF(v.seed) * 0.75f * slopCents;
+            v.drn = (int)((0.2f + 0.5f * (float)(rndU(v.seed) & 1023u) / 1023.0f) / dt);
         }
-        float kd = 1.0f - std::exp(-dt / 0.25f);
+        float kd = 1.0f - std::exp(-dt / 0.35f);
         v.dr1 += (v.dt1 - v.dr1) * kd;
         v.dr2 += (v.dt2 - v.dr2) * kd;
+        slop1 = v.dr1 + 0.45f * v.ds1 * slopCents;
+        slop2 = v.dr2 + 0.45f * v.ds2 * slopCents;
     } else {
         v.dr1 = v.dr2 = 0.0f;
     }
@@ -1340,10 +1361,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float bendS = ctl[0] * (float)P[L_PB_RANGE];
     /* estimate: FREQ 24 plays the key's pitch; with KEY off the key counts as note 24, so FREQ 60 plays 261.6 Hz */
     float k1 = P[L_O1_KEY] ? v.p1 : 24.0f, k2 = P[L_O2_KEY] ? v.p2 : 24.0f;
-    float n1 = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (v.dr1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
+    float n1 = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (slop1 + v.uniDet) * 0.01f + bendS + d[MD_OSC1_FREQ] + d[MD_OSC_FREQ];
     v.n1 = n1;
     /* estimate: UNISON detune moves oscillator 2 0.7 x as far as oscillator 1, the other way */
-    float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (v.dr2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
+    float n2 = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (slop2 - v.uniDet * 0.7f) * 0.01f + bendS + d[MD_OSC2_FREQ] + d[MD_OSC_FREQ];
     /* estimate: MIDI note 0 to 120 (8.2 Hz to 8.4 kHz), and under 0.45 of the sample rate */
     float inc1 = minf(hzOf(clampf(n1, 0.0f, 120.0f)) * isr, 0.45f);
     float inc2 = minf(hzOf(clampf(n2, 0.0f, 120.0f)) * isr, 0.45f);
@@ -1381,12 +1402,12 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* a semitone a unit; estimate: CC 74 adds 0 to 127 */
     float cutU = v.kCut + (d[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
     /* estimate: KEY AMOUNT scales oscillator 1's gliding note from MIDI note 0 */
-    float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f;
+    float oct0 = cutU * (10.0f / 164.0f) + ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f + v.calCut;
     float envOct = famt * (0.96f / 12.0f);   /* estimate: 0.96 semitone a step, from REEVES with no source */
     float reso = clampf(v.kRes + d[MD_RESO], 0.0f, 127.0f) / 127.0f;
     bool pole4 = P[L_POLE4] != 0;
     /* the amplifier */
-    float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN;   /* estimate: linear; UNISON keeps each voice's level */
+    float pgm = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN * v.calGain;   /* estimate: linear; UNISON keeps each voice's level */
     /* the pan */
     float pan;
     if (P[L_PAN_MODE] == 0)   /* estimate: Alternate holds PAN SPREAD plus the modulation to 0-127 */
@@ -1410,7 +1431,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         tgt[SM_GN] *= 2.0f;                      /* estimate: '08 noise is twice as loud (one report) */
     tgt[SM_CUT] = oct0;
     tgt[SM_ENV] = envOct;
-    tgt[SM_RES] = pole4 ? reso4(reso) : reso2(reso);   /* (the 4-pole's feedback, or the 2-pole's damping) */
+    tgt[SM_RES] = pole4 ? clampf(reso4(reso) * v.calRes, 0.0f, 1.22f)
+                        : reso2(clampf(reso * v.calRes, 0.0f, 1.0f));   /* (4-pole feedback, or 2-pole damping) */
     /* estimate: cutoff x (1 + amount x oscillator 1 at 0..1); oscillator 1 off counts as 1 */
     tgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + d[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f;
     /* estimate: VELOCITY x velocity adds to the VCA amount */
@@ -1450,7 +1472,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     auto f4 = [&v](float x, float g, float k) {
         float fb = 0.5f * (v.f[3] + v.ffb);
         v.ffb = v.f[3];
-        float u = sat(x - 4.0f * k * fb);
+        float u = satCurtis(x - 4.0f * k * fb);
         v.f[0] += g * ota(u - v.f[0]);
         v.f[1] += g * ota(v.f[0] - v.f[1]);
         v.f[2] += g * ota(v.f[1] - v.f[2]);
@@ -1460,7 +1482,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* estimate: no source shows the 2-pole's circuit */
     auto f2 = [&v](float x, float g, float kd) {
         float a1 = 1.0f / (1.0f + g * (g + kd)), a2 = g * a1;
-        float v3 = sat(x) - v.f[1], v1 = a1 * v.f[0] + a2 * v3, v2 = v.f[1] + g * v1;
+        float v3 = satCurtis(x) - v.f[1], v1 = a1 * v.f[0] + a2 * v3, v2 = v.f[1] + g * v1;
         v.f[0] = softT(2.0f * v1 - v.f[0]);
         v.f[1] = 2.0f * v2 - v.f[1];
         return v2;
@@ -1517,8 +1539,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         float hz = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)) * fm, hzTop);
         float res = cur[SM_RES], y;
         if (pole4) {
-            /* (the cutoff as a one-pole's coefficient; tuned a little up as the explicit stages lag) */
-            float g = 1.0f - fexp2(-wk * hz * 1.4427f * 1.06f);
+            /* (the cutoff as a one-pole's coefficient; frequency-compensated so high notes do not sing sharp) */
+            float w = wk * hz;
+            float g = 1.0f - fexp2(-w * 1.4427f * (1.064f - 0.26f * minf(w, 0.08f)));
             float k = res;                       /* (reso4: it sings on its own only near the top) */
             if (os == 4) {
                 float a, b, a0, a1, b0, b1;
@@ -1541,7 +1564,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 y = v.os1.down(fa, fb);
             } else
                 y = f4(x, g, k);
-            y *= 1.0f + 0.45f * k;               /* estimate: the bass the resonance takes, partly given back */
+            y *= 1.0f + 0.30f * k;               /* estimate: Curtis resonance holds peak level while thinning bass */
         } else {
             float g = tanW(minf(PI * hz / fos, 1.2f)), kd = res;
             if (os == 4) {
@@ -1565,12 +1588,13 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 y = v.os1.down(fa, fb);
             } else
                 y = f2(x, g, kd);
-            y *= 1.0f / (1.0f + 0.6f * res);   /* estimate: the 2-pole's level, falling as damping rises */
+            y *= 1.0f / (1.0f + 0.14f * (1.4142f - kd));   /* estimate: keeps 2-pole passband full as Q rises */
         }
-        float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);   /* estimate: a linear VCA */
+        float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);
         if (cur[SM_BASE] > 0.0f && v.fade < 1.0f)
             amp *= v.fade;
-        float out = y * amp * cur[SM_PGM] * 0.9f;
+        float vcaIn = y * amp * (cur[SM_PGM] * (1.0f / VOICE_GAIN));
+        float out = vcaSat(vcaIn) * (VOICE_GAIN * 0.9f);
         v.lastOut = out;
         float p0 = cur[SM_PAN];
         float gl = minf(1.0f, 1.0f - p0), gr = minf(1.0f, 1.0f + p0);   /* estimate: a balance law */
@@ -1682,11 +1706,15 @@ void Engine::chunk()
             ly.dcR = xr - ly.dcxR + dcR * ly.dcR;
             ly.dcxL = xl;
             ly.dcxR = xr;
-            bufL[l][i] = ly.dcL;
-            bufR[l][i] = ly.dcR;
+            ly.lpL += (ly.dcL - ly.lpL) * lpK;
+            ly.lpR += (ly.dcR - ly.lpR) * lpK;
+            bufL[l][i] = ly.lpL;
+            bufR[l][i] = ly.lpR;
         }
         ly.dcL = flushDn(ly.dcL);
         ly.dcR = flushDn(ly.dcR);
+        ly.lpL = flushDn(ly.lpL);
+        ly.lpR = flushDn(ly.lpR);
         ly.fx.process(bufL[l], bufR[l], CH);
     }
     /* a soft limit from -2 dB to -0.2 dB after MASTER VOLUME, so no volume setting clips */

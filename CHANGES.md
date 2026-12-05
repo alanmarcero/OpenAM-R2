@@ -3,6 +3,21 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.1.2
+
+- Improved Prophet '08 analog voice character across the Curtis filter, VCA, voice calibration, and OSC SLOP:
+  - Added subtle even-harmonic Curtis filter input warmth (`satCurtis`), slightly warmer OTA stage saturation (`L = 1.20`),
+    frequency-compensated 4-pole tuning (self-oscillation now tracks within 3 cents from note 36 to 84, down from +11 cents at 84),
+    and tightened 4-pole resonance passband gain (`1 + 0.30k`).
+  - Opened up the 2-pole Curtis filter resonance from Q 1.0 to Q 2.0 with gentler level compensation so 12 dB/oct sweeps have a
+    musical resonant peak without self-oscillating.
+  - Added deterministic per-voice PA397 analog component tolerances (filter cutoff, resonance, envelope timing, and VCA gain) so
+    chords and unison voices have discrete-chip depth rather than phase-locked digital uniformity.
+  - Added mild asymmetric per-voice Curtis VCA soft-clipping when voices are driven hot (linear at normal working levels) and a
+    gentle 20 kHz analog output-stage rolloff.
+  - Upgraded OSC SLOP with a per-note thermal pitch offset plus slow wander and proper '08 scaling (up to ±10 cents across '08
+    SLOP 0..5 instead of 1.1 cents).
+
 ## 0.1.1
 
 - Fixed stuck voices when UNISON, ARP, or UNISON MODE change while keys are held, across PLAY start/stop, and on
