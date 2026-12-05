@@ -3,7 +3,7 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
-## Unreleased
+## 0.1.4
 
 - Fixed 10 UI layout, typography, and readability issues across FRONT and EDIT pages:
   - Spread out the top-left `DETUNE` / `VOICES` / `RATE/TIME` / `UNISON` / `GLIDE` / `HOLD` / `MISC PARAMS` strip so ticks
