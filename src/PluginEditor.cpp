@@ -1870,7 +1870,6 @@ void Panel::build()
     add<PolyRoll>(*this, POLY_GLASS);
     const auto &pf = EDIT_FRAMES[F_POLY];
     auto rec = [&](int col, int row, const char *name, std::function<void()> press, std::function<bool()> on) {
-        const auto &pf = EDIT_FRAMES[F_POLY];
         const Pt c(pf.x + ((float)col + 0.5f) * pf.pitch, CELL_Y[row]);
         auto *b = add<Btn>(c, false, std::move(press), std::move(on));
         b->label = name;
