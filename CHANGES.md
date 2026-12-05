@@ -3,6 +3,13 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## Unreleased
+
+- Fixed stuck voices when UNISON, ARP, or UNISON MODE change while keys are held, across PLAY start/stop, and on
+  prepare/reset.
+- Lowered the 4-pole filter's self-oscillation point from RESONANCE 120 to 112 (113 at 2x), so '08 factory programs
+  such as BD (114) and Drop Da Bomb (116) ring by themselves.
+
 ## 0.1.0
 The first version, built on REEVES (swtdr34mz).
 

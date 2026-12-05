@@ -3729,23 +3729,25 @@ int main(int argc, char **argv)
         CHECK(a.rms > 0.02f && std::fabs(cents) < 12.0f, "Filter Test at note %d: %+.1f cents, rms %.4f", note, cents,
               a.rms);
     }
-    /* ... and only at the very top (estimate from REEVES, no source: at 90 % it still needs something to ring) */
+    /* the 4-pole rings by itself at RESONANCE 114 (BD in the '08 factory bank) and stays quiet at 100 */
     {
-        Engine e;
-        e.prepare(44100.0);
-        Program p;
-        programInit(p);
-        p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
-        p.layer[0][L_RESO] = 114;
-        p.layer[0][L_CUTOFF] = 45;
-        p.layer[0][L_KEYAMT] = 64;
-        p.layer[0][L_NOISE] = 2;
-        e.setProgram(p);
-        e.noteOn(60, 1.0f);
-        run(e, 44100);
-        Stats a = run(e, 44100);
-        std::printf("  resonance 90 %%: rms %.4f\n", a.rms);
-        CHECK(a.rms < 0.01f, "the 4-pole sings already at 90 %% (rms %.4f)", a.rms);
+        auto ringRms = [](int reso) {
+            Engine e;
+            e.prepare(44100.0);
+            Program p;
+            programInit(p);
+            p.layer[0][L_O1_SHAPE] = p.layer[0][L_O2_SHAPE] = SH_OFF;
+            p.layer[0][L_RESO] = (int16_t)reso;
+            p.layer[0][L_CUTOFF] = 45;
+            p.layer[0][L_KEYAMT] = 64;
+            e.setProgram(p);
+            e.noteOn(60, 1.0f);
+            run(e, 44100);
+            return run(e, 44100).rms;
+        };
+        const float r114 = ringRms(114), r100 = ringRms(100);
+        std::printf("  resonance 114: rms %.4f, 100: rms %.5f\n", r114, r100);
+        CHECK(r114 > 0.01f && r100 < 0.001f, "4-pole at 114: rms %.4f, at 100: rms %.5f", r114, r100);
     }
     /* modulation depths: an octave each */
     {

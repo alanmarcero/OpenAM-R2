@@ -104,10 +104,9 @@ inline float velAmt(float amt, int velocity, float vel)
 {
     return clampf(amt + (amt < 0.0f ? -1.0f : 1.0f) * (float)velocity * vel, -127.0f, 127.0f);
 }
-/* estimate: the 4-pole's resonance (0..1) as f4's feedback, from REEVES's Q with no source: 0.6 at 20 %, 1.4 at 40 %,
- * 2.75 at 50 %, on a log scale towards 25 near the top, singing on its own only at the very top. (Q is a 2-pole
- * section's after a neutral one: the gain at the cutoff 0.707 Q; the four stages give 0.25 (1 + 4k) / (1 - k)
- * there; f4 sings from about k 1.04.) */
+/* estimate: the 4-pole's resonance (0..1) as f4's feedback, from REEVES's Q up to 78 % (0.6 at 20 %, 1.4 at 40 %,
+ * 2.75 at 50 %), then straight to 1.2 so it sings from RESONANCE 112 ('08 bank BD sings at 114, Drop Da Bomb at
+ * 116). (Q is a 2-pole section's after a neutral one; f4 sings from about k 1.04.) */
 inline float reso4(float r)
 {
     static const float R[5] = {0.0f, 0.2f, 0.4f, 0.5f, 1.0f}, Q[5] = {0.5f, 0.6f, 1.4f, 2.75f, 25.0f};
@@ -120,10 +119,10 @@ inline float reso4(float r)
         return 1.04f * (a - 0.25f) / (1.0f + a);
     };
     r = clampf(r, 0.0f, 1.0f);
-    if (r <= 0.9f)
+    if (r <= 0.78f)
         return kOf(r);
-    float k9 = kOf(0.9f);
-    return k9 + (1.2f - k9) * (r - 0.9f) * 10.0f;
+    float k0 = kOf(0.78f);
+    return k0 + (1.2f - k0) * (r - 0.78f) / 0.22f;
 }
 /* estimate: the 2-pole's, mild on the Rev2: Q 0.707 to 1.0, as the state variable's damping */
 inline float reso2(float r) { return 1.0f / (0.7071f + 0.2929f * clampf(r, 0.0f, 1.0f)); }

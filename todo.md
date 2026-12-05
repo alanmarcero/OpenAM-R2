@@ -51,14 +51,6 @@ scores 8 or more.
 - A switch of EDIT LAYER in SINGLE while PLAY runs leaves PLAY on the old layer.
 - A project saved with PLAY on restores with PLAY off.
 
-## The filter's resonance
-
-The 4-pole sings by itself only from RESONANCE 120, an estimate from REEVES with no source (`Engine.cpp:reso4`).
-The '08 factory bank shows that the hardware sings lower. Drop Da Bomb (both oscillators off, RESONANCE 116) is
-silent, and BD (a filter kick at 114) is barely audible. 23 '08 factory and 7 Rev2 factory programs set the 4-pole
-from 100 to 119, so they ring less than on the hardware. Alan's bank has none. Move the singing point to 114 or
-lower, and measure it on a Rev2 when one is available.
-
 ## Measurements
 
 The last table of `docs/ENGINE.md` names the measurement on a Rev2 that would settle each main estimate.
