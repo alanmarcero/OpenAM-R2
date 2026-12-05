@@ -249,8 +249,8 @@ public:
         : c(at), wide(isWide), onPress(std::move(press)), isOn(std::move(on))
     {
         setRepaintsOnMouseActivity(true);
-        /* (lit, its glow spills 1.5 mm) */
-        setBounds(toPanel(buttonBezel(c, wide).expanded(1.6f)).getSmallestIntegerContainer());
+        /* (lit, its glow spills 2.2 mm) */
+        setBounds(toPanel(buttonBezel(c, wide).expanded(2.4f)).getSmallestIntegerContainer());
         hit = toPanel(buttonBezel(c, wide)) - getPosition().toFloat();
     }
     const juce::Point<float> c;
@@ -316,7 +316,7 @@ public:
     {
         juce::Rectangle<float> area;
         for (auto p : at)
-            area = area.getUnion(juce::Rectangle<float>(7.2f, 6.4f).withCentre(p));   /* (a lit one's glow) */
+            area = area.getUnion(juce::Rectangle<float>(6.8f, 6.0f).withCentre(p));   /* (a lit one's glow) */
         setBounds(toPanel(area).getSmallestIntegerContainer());
         hit = toPanel(area) - getPosition().toFloat();
     }
@@ -593,7 +593,7 @@ public:
             g.fillRect(snapped(g, {glass.getX(), y - 0.08f, glass.getWidth(), 0.16f}));
             line(g, "C" + juce::String(n / 12 - 2), Face::oled, 2.15f,
                  {glass.getX() + 0.7f, juce::jmax(glass.getY() + 0.4f, y - 2.4f)}, -1,
-                 col::oled.withAlpha(0.45f), 8.0f);
+                 col::oled.withAlpha(0.55f), 8.0f);
         }
         const bool rec = proc.recording[l].load();
         const auto &steps = rec ? proc.recStepNow : proc.seqStepNow;
@@ -696,7 +696,7 @@ public:
             auto s = proc.seqCopy(l);
             int t = panel.track;
             int dd = proc.value(l, L_SEQ_D1 + t);
-            line(g, "Track " + String(t + 1) + "  " + MODDST_NAME[dd], Face::oled, small, {left, 23.9f}, -1);
+            line(g, "Track " + String(t + 1) + "  " + MODDST_NAME[dd], Face::oled, small, {left, 24.5f}, -1);
             const Rectangle<float> bars(left, 28.3f, right - left, 15.0f);
             stepsArea = toPanel(bars) - getPosition().toFloat();
             float bw = bars.getWidth() / 16.0f;
@@ -727,7 +727,7 @@ public:
             bool rec = proc.recording[l].load();
             int st = rec ? proc.recStepNow[l].load() : juce::jmax(0, proc.seqStepNow[l].load());
             const String steps = String(st + 1) + " / " + String(juce::jmax<int>(s.length, 1));
-            line(g, String(rec ? "RECORD" : "POLY SEQ") + "  Step " + steps, Face::oled, small, {left, 23.9f}, -1);
+            line(g, String(rec ? "RECORD" : "POLY SEQ") + "  Step " + steps, Face::oled, small, {left, 24.5f}, -1);
             StringArray notes;
             static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
             int show = rec && st > 0 ? st - 1 : st;
@@ -753,7 +753,7 @@ public:
         int it = juce::jlimit(0, (int)es.size() - 1, panel.item);
         static const char *const TITLE[] = {"", "MISC PARAMS", "MOD SLOT", "ARP", "SEQ", "", "GLOBAL", ""};
         const String title = String(TITLE[page]) + "  " + String(it + 1) + "/" + String((int)es.size());
-        line(g, title, Face::oled, small, {left, 23.9f}, -1, col::oledDim);
+        line(g, title, Face::oled, small, {left, 24.5f}, -1, col::oledDim);
         line(g, es[(size_t)it].label, Face::oled, small, {left, 28.9f}, -1);
         auto &e = es[(size_t)it];
         int v = e.get();
@@ -824,9 +824,9 @@ private:
         auto &proc = panel.proc;
         int l = panel.layer();
         juce::String s;
-        s << (int)panel.page << "|" << panel.item << "|" << l << "|" << proc.getCurrentProgram() << "|"
-          << (int)std::lround(proc.bpmNow.load()) << "|" << (int)proc.compare << "|" << panel.shownParam << "|" << panel.shownLayer
-          << "|" << (int)(panel.shownGlobal != nullptr);
+        s << (int)panel.page << "|" << panel.item << "|" << panel.modSlot << "|" << l << "|" << proc.getCurrentProgram()
+          << "|" << (int)std::lround(proc.bpmNow.load()) << "|" << (int)proc.compare << "|" << panel.shownParam << "|"
+          << panel.shownLayer << "|" << (int)(panel.shownGlobal != nullptr);
         juce::String n, v;
         if (panel.page == Panel::P_HOME) {
             what(n, v);
@@ -1291,9 +1291,9 @@ void Panel::writtenMessage(const ReevesProcessor::Written &w, int slot)
 namespace
 {
 /* EDIT's two frame rows (their lines' centres) and its four rows of cells (the knobs' centres), face mm */
-constexpr float EA_TOP = 77.0f, EA_BOTTOM = 131.5f, EB_TOP = 135.5f, EB_BOTTOM = 190.0f;
-const float CELL_Y[4] = {88.2f, 113.5f, 146.7f, 172.0f};
-const float FULL_Y[4] = {88.2f, 116.2f, 144.2f, 172.2f};   /* even 4-row pitch across LFO and MODULATION */
+constexpr float EA_TOP = 77.5f, EA_BOTTOM = 131.5f, EB_TOP = 135.5f, EB_BOTTOM = 190.0f;
+const float CELL_Y[4] = {88.7f, 113.5f, 146.7f, 172.0f};
+const float FULL_Y[4] = {88.7f, 116.4f, 144.2f, 172.0f};   /* even 4-row pitch across LFO and MODULATION */
 /* a cell's knob (0.72 the panel's) and its label's cap top under the knob's centre; its readout hangs under that */
 constexpr float CELL_KNOB = 0.72f, CELL_LABEL = 7.0f;
 
@@ -1332,7 +1332,7 @@ const juce::Rectangle<float> GATED_GLASS(17.0f, 82.3f, 228.6f, 45.4f), POLY_GLAS
 
 static float frameColX(const EditFrame &f, int col)
 {
-    const float margin = 0.5f * (f.w - (float)f.cols * f.pitch);
+    const float margin = f.cols == 9 ? 11.0f : 0.5f * (f.w - (float)f.cols * f.pitch);
     return f.x + margin + ((float)col + 0.5f) * f.pitch;
 }
 
@@ -1456,8 +1456,8 @@ void Panel::build()
             [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
             [this](juce::RangedAudioParameter *) { openPage(P_MOD, 3); })
             ->label = "AMOUNT";
-        knob(98.8f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE");
-        knob(98.8f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES");
+        knob(97.8f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE");
+        knob(97.8f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES");
         knob(117.4f, 22.5f, L_O1_GLIDE, Scale::plain, "RATE/TIME")->afterSet = [this](int v) {
             proc.setValue(layer(), L_O2_GLIDE, v);
         };
@@ -1768,9 +1768,9 @@ void Panel::build()
     /* EDIT's header (on every view): the layer shown at the left, the views at the right; their names beside them */
     building = ON_EDIT;
     auto key = [this](float x, const char *name, std::function<void()> press, std::function<bool()> on) {
-        auto *b = add<Btn>(Pt(x, 69.0f), false, std::move(press), std::move(on));
+        auto *b = add<Btn>(Pt(x, 69.5f), false, std::move(press), std::move(on));
         b->label = name;
-        b->labelAt = {5.0f, -1.325f};
+        b->labelAt = {5.0f, -1.25f};
         b->labelAlign = -1;
     };
     key(10.7f, "Layer A",
@@ -1822,7 +1822,7 @@ void Panel::build()
                                      [this, l, p](int v) { return valueText(l, p, v); }};
                     },
                     [this, p] { touch(layer(), p); }, n, LAYER[p].kind == K_SIGNED,
-                    (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE || p == L_UNI_DETUNE};
+                    (LAYER[p].kind == K_CHOICE && n > 8) || p == L_UNI_MODE || p == L_UNI_DETUNE || p == L_BPM};
         }();
         if (pm.n == 2) {
             auto *b = add<Btn>(
@@ -1981,7 +1981,7 @@ void Panel::paintBackground(juce::Graphics &g)
     }
     if (view > 0) {
         g.setColour(col::ink.withAlpha(0.22f));
-        g.fillRect(snapped(g, {6.6f, 62.6f, 478.5f, 0.25f}));
+        g.fillRect(snapped(g, {6.6f, 63.3f, 478.5f, 0.25f}));
     }
     if (view == 0) {
         drawBox(g, {216.7f, 82.9f, 14.8f, 5.5f}, 1.0f, 0.6f);
@@ -2004,7 +2004,7 @@ void Panel::paintBackground(juce::Graphics &g)
     for (int r = 0; r < 4; r++) {
         const float cy = FULL_Y[r] - 1.325f;
         if (view == 1 && r < 2)
-            drawPrint(g, juce::String(r + 1), Role::numeral, {frameColX(osc, 0) - 12.2f, CELL_Y[r] - 1.325f});
+            drawPrint(g, juce::String(r + 1), Role::numeral, {osc.x + 5.8f, CELL_Y[r] - 1.25f});
         if (view == 2) {
             drawPrint(g, juce::String(r + 1), Role::numeral, {frameColX(lfo, 0) - 10.5f, cy});
             drawPrint(g, juce::String(2 * r + 1), Role::numeral, {frameColX(mod, 0) - 10.5f, cy});

@@ -71,7 +71,7 @@ public:
     /* what the engine shows (the editor's LEDs and display) */
     std::atomic<float> voiceLevel[rv::MAXV] = {};
     std::atomic<int> voiceLayer[rv::MAXV] = {};
-    std::atomic<int> seqStepNow[2] = {};
+    std::atomic<int> seqStepNow[2] = {-1, -1};
     std::atomic<int> recStepNow[2] = {};
     std::atomic<bool> recording[2] = {};
     std::atomic<bool> recHold{false};           /* RECORD held while PLAY runs: a key transposes (RECORD lights) */

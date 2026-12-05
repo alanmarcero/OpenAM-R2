@@ -17,9 +17,9 @@ inline constexpr float FACE_W = 491.3f, FACE_H = 193.6f;
 namespace col
 {
 const juce::Colour face{0xff2f3032}, ink{0xfff2f3f3}, gap{0xff050505}, wood{0xff8a5a3e}, cap{0xff5c5b5d},
-    bezel{0xff050505}, litBody{0xfff01a2c}, litCore{0xfffff5d5}, litMid{0xffffb884},
-    ledOff{0xff541b17}, ledBody{0xffff6a3c},
-    ledCore{0xfffff8b0}, ledHalo{0xffe0201a}, glass{0xff050608}, oled{0xffe8fbff}, oledDim{0xff66737a},
+    bezel{0xff050505}, litBody{0xfff01a2c}, litCore{0xffffdfd6}, litMid{0xfff2483c},
+    ledOff{0xff541b17}, ledBody{0xffff3824},
+    ledCore{0xffffe6b8}, ledHalo{0xffe0201a}, glass{0xff050608}, oled{0xffe8fbff}, oledDim{0xff7e8e96},
     menu{0xff1d1e21}, menuHighlight{0xffb3241a}, field{0xff0b0b0c}, dialogButton{0xff2a2b2e}, litDimple{0xff7a0010},
     grainDark{0xff3a1e10}, grainLight{0xffc08a64}, pore{0xff26120a}, closeTop{0xff3a3c41}, closeBottom{0xff151618},
     knob{0xff141414}, knobTop{0xff1c1e20}, chrome{0xff5a5e60}, chromeShine{0xffe8eef0};

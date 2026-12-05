@@ -113,11 +113,11 @@ struct Style
     Face face;
     float cap, track;                    /* (cap height in mm; tracking: JUCE's extra kerning, of the height) */
 };
-/* title, label, mixed, numeral, jack, led, small, wordmark: two clear tiers of legend print */
-const Style STYLE[] = {{Face::bold, 3.0f, -0.035f},        {Face::bold, 2.65f, -0.026f},
-                       {Face::bold, 2.65f, -0.019f},       {Face::bold, 2.65f, 0.0f},
-                       {Face::condensed, 2.30f, -0.024f},  {Face::condensed, 2.30f, -0.022f},
-                       {Face::condensed, 2.30f, -0.022f},  {Face::wordmark, 11.5f, 0.0f}};
+/* title, label, mixed, numeral, jack, led, small, wordmark: Face::bold across panel print in clear tiers */
+const Style STYLE[] = {{Face::bold, 3.0f, -0.035f},    {Face::bold, 2.50f, -0.025f},
+                       {Face::bold, 2.50f, -0.019f},   {Face::bold, 2.50f, 0.0f},
+                       {Face::bold, 2.25f, -0.032f},   {Face::bold, 2.10f, -0.025f},
+                       {Face::bold, 2.10f, -0.025f},   {Face::wordmark, 11.5f, 0.0f}};
 } // namespace
 
 float roleCap(Role r) { return STYLE[(int)r].cap; }
@@ -224,16 +224,24 @@ void drawScale(juce::Graphics &g, juce::Point<float> c, Scale s, float size, int
         return;
     /* on EDIT's smaller knobs the 12-o'clock tick stands in for "0"; on FRONT raise "0" clear of the tilted rim */
     if (size >= 0.8f) {
-        const float zero = 6.55f * size + half;
+        const float zero = 6.38f * size + half;
         drawPrint(g, "0", Role::numeral, c.translated(0.0f, -zero - half));
     }
     g.setColour(col::ink);
-    const float signDeg = size < 0.8f ? 123.0f : 130.5f;
-    const auto minus = c.getPointOnCircumference(10.2f * size, juce::degreesToRadians(-signDeg));
-    const auto plus = c.getPointOnCircumference(10.1f * size, juce::degreesToRadians(signDeg));
-    g.fillRect(snapped(g, juce::Rectangle<float>(1.9f * size, 0.6f * size).withCentre(minus)));
-    g.fillRect(snapped(g, juce::Rectangle<float>(2.0f * size, 0.6f * size).withCentre(plus)));
-    g.fillRect(snapped(g, juce::Rectangle<float>(0.6f * size, 2.0f * size).withCentre(plus)));
+    const float signDeg = size < 0.8f ? 134.5f : 130.5f;
+    const float signR = size < 0.8f ? 9.8f * size : 10.15f * size;
+    const auto minus = c.getPointOnCircumference(signR, juce::degreesToRadians(-signDeg));
+    const auto plus = c.getPointOnCircumference(signR, juce::degreesToRadians(signDeg));
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const float arm = juce::jmax(1.0f, std::round(0.6f * size * sc)) / sc;
+    const float len = juce::jmax(2.0f * arm, std::round(2.0f * size * sc) / sc);
+    auto snapArm = [&](juce::Point<float> p, float w, float h) {
+        return juce::Rectangle<float>(std::round((p.x - w * 0.5f - X0) * sc) / sc + X0,
+                                      std::round((p.y - h * 0.5f - Y0) * sc) / sc + Y0, w, h);
+    };
+    g.fillRect(snapArm(minus, len, arm));
+    g.fillRect(snapArm(plus, len, arm));
+    g.fillRect(snapArm(plus, arm, len));
 }
 
 /* ------------------------------------------------------------------------------ the buttons --- */
@@ -339,9 +347,9 @@ void drawLed(juce::Graphics &g, juce::Point<float> c, float level)
         return;
     }
     level = jmin(1.0f, level);
-    g.setGradientFill(ColourGradient(col::ledHalo.withAlpha(0.62f * level), c.x, c.y, col::ledHalo.withAlpha(0.0f),
-                                     c.x + 4.0f, c.y, true));
-    g.fillEllipse(Rectangle<float>(8.0f, 7.2f).withCentre(c));
+    g.setGradientFill(ColourGradient(col::ledHalo.withAlpha(0.55f * level), c.x, c.y, col::ledHalo.withAlpha(0.0f),
+                                     c.x + 3.2f, c.y, true));
+    g.fillEllipse(Rectangle<float>(6.4f, 5.6f).withCentre(c));
     ColourGradient body(col::ledCore, c.x, c.y, col::ledBody, lens.getRight(), c.y, true);
     body.addColour(0.35, col::ledBody.brighter(0.3f));
     g.setGradientFill(body);
@@ -371,17 +379,17 @@ void drawFace(juce::Graphics &g)
         g.setGradientFill(base);
         g.fillRect(r);
         Random rnd(seed);
-        for (int i = 0; i < 12; i++) {
-            const float x0 = r.getX() + rnd.nextFloat() * r.getWidth(), amp = 0.35f + rnd.nextFloat() * 1.1f;
-            const float f = 0.008f + rnd.nextFloat() * 0.018f, ph = rnd.nextFloat() * 6.28f;
+        for (int i = 0; i < 28; i++) {
+            const float x0 = r.getX() + rnd.nextFloat() * r.getWidth(), amp = 0.12f + rnd.nextFloat() * 0.45f;
+            const float f = 0.004f + rnd.nextFloat() * 0.009f, ph = rnd.nextFloat() * 6.28f;
             Path p;
             p.startNewSubPath(x0, r.getY());
             for (float y = r.getY(); y <= r.getBottom(); y += 4.0f)
-                p.lineTo(x0 + amp * std::sin(y * f + ph) + 0.3f * std::sin(y * f * 1.7f + ph * 2.3f), y);
-            const bool dark = rnd.nextFloat() < 0.55f;
-            const float a = (dark ? 0.045f : 0.035f) + 0.06f * rnd.nextFloat();
+                p.lineTo(x0 + amp * std::sin(y * f + ph) + 0.1f * std::sin(y * f * 2.1f + ph * 1.4f), y);
+            const bool dark = rnd.nextFloat() < 0.6f;
+            const float a = (dark ? 0.045f : 0.03f) + 0.06f * rnd.nextFloat();
             g.setColour((dark ? col::grainDark : col::grainLight).withAlpha(a));
-            g.strokePath(p, PathStrokeType(0.8f + rnd.nextFloat() * 1.4f));
+            g.strokePath(p, PathStrokeType(0.25f + rnd.nextFloat() * 0.55f));
         }
         for (int i = 0; i < 380; i++) {
             g.setColour(col::pore.withAlpha(0.16f + 0.24f * rnd.nextFloat()));
@@ -392,13 +400,10 @@ void drawFace(juce::Graphics &g)
                                          Colours::white.withAlpha(0.0f), r.getRight(), r.getY() + r.getHeight() * 0.65f,
                                          false));
         g.fillRect(r);
-        /* bevel profile: top-left rim catches the light; front/right rim turns softly away */
-        g.setColour(Colours::white.withAlpha(0.14f));
-        g.fillRect(Rectangle<float>(r.getX(), r.getY(), 0.45f, r.getHeight()));
-        g.fillRect(Rectangle<float>(r.getX(), r.getY(), r.getWidth(), 0.45f));
-        g.setColour(Colours::black.withAlpha(0.20f));
-        g.fillRect(Rectangle<float>(r.getRight() - 0.5f, r.getY(), 0.5f, r.getHeight()));
-        g.fillRect(Rectangle<float>(r.getX(), r.getBottom() - 0.6f, r.getWidth(), 0.6f));
+        /* bevel profile along the full rounded edge */
+        g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.22f), r.getX(), r.getY(),
+                                         Colours::black.withAlpha(0.26f), r.getRight(), r.getBottom(), false));
+        g.strokePath(shape, PathStrokeType(0.95f));
     }
     const Rectangle<float> face(0.0f, 0.0f, FACE_W, FACE_H);
     g.setColour(col::face);
