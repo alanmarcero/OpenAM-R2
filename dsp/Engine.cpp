@@ -157,9 +157,14 @@ void Engine::prepare(double sampleRate)
         v.panSlot = ps;
     }
     for (int l = 0; l < 2; l++) {
-        L_[l].fx.prepare(sr);
-        L_[l].P = prog.layer[l];
-        L_[l].dcL = L_[l].dcR = L_[l].dcxL = L_[l].dcxR = 0.0f;
+        Layer &ly = L_[l];
+        ly.fx.prepare(sr);
+        ly.P = prog.layer[l];
+        ly.nKeys = ly.arpN = ly.recStep = ly.recHeld = ly.shift = 0;
+        ly.arpI = ly.arpPlaying = ly.pStep = ly.uniKey = -1;
+        ly.arpLatched = ly.playing = ly.rec = ly.gRunning = ly.anyHeld = false;
+        std::memset(ly.sounding, 0, sizeof ly.sounding);
+        ly.dcL = ly.dcR = ly.dcxL = ly.dcxR = 0.0f;
     }
     dcR = 1.0f - 2.0f * PI * 8.0f / sr;
     volNow = vol;
@@ -172,6 +177,8 @@ void Engine::setProgram(const Program &p)
 {
     const Layer &run = L_[L_[1].playing ? 1 : 0];   /* (a layer PLAY runs on, if any) */
     const bool running = run.playing;
+    const int oldUni[2] = {prog.layer[0][L_UNISON], prog.layer[1][L_UNISON]};
+    const int oldArp[2] = {prog.layer[0][L_ARP_ON], prog.layer[1][L_ARP_ON]};
     prog = p;   /* estimate: held keys, HOLD and a latched arp carry over */
     for (int l = 0; l < 2; l++) {
         L_[l].P = prog.layer[l];
@@ -179,6 +186,7 @@ void Engine::setProgram(const Program &p)
         if (prog.layer[l][L_SEQ_TYPE] == ST_POLY)
             prog.layer[l][L_SEQ_ON] = 0;
         L_[l].rec = false;
+        layerModeChange(l, oldUni[l], oldArp[l]);
     }
     /* PLAY goes on (p.46). estimate: at its step, clock and transpose, which a layer that starts takes; only in a
      * layer the program plays with a poly sequence */
@@ -202,7 +210,25 @@ void Engine::setParam(int l, int p, int v)
 {
     if (l < 0 || l > 1 || p < 0 || p >= NLAYER)
         return;
+    const int oldUni = prog.layer[l][L_UNISON], oldArp = prog.layer[l][L_ARP_ON];
     prog.layer[l][p] = (int16_t)clampf((float)v, (float)LAYER[p].lo, (float)LAYER[p].hi);
+    if (p == L_UNISON || p == L_ARP_ON)
+        layerModeChange(l, oldUni, oldArp);
+}
+void Engine::layerModeChange(int l, int oldUni, int oldArp)
+{
+    Layer &ly = L_[l];
+    if (oldArp && !ly.P[L_ARP_ON]) {
+        if (ly.arpPlaying >= 0) {
+            stopNote(l, K_ARP);
+            ly.arpPlaying = -1;
+        }
+        ly.arpLatched = false;
+        ly.arpN = 0;
+        ly.arpI = -1;
+    }
+    if (oldUni && !ly.P[L_UNISON])
+        stopNote(l, K_UNI);
 }
 void Engine::setProgramParam(int p, int v)
 {
@@ -261,13 +287,11 @@ void Engine::layerKey(int l, int note, float vel, bool down)
         if (ly.keys[i] == note)
             at = i;
     if (down) {
-        if (at >= 0)
+        if (at >= 0 || ly.nKeys >= NKEYS)
             return;
         bool wasHeld = ly.nKeys > 0;
-        if (ly.nKeys < NKEYS) {
-            ly.keys[ly.nKeys] = (int8_t)note;
-            ly.keyVel[ly.nKeys++] = vel;
-        }
+        ly.keys[ly.nKeys] = (int8_t)note;
+        ly.keyVel[ly.nKeys++] = vel;
         /* RECORD: into the poly sequence (and heard) */
         if (ly.rec) {
             SeqData &s = prog.seq[l];
@@ -338,20 +362,29 @@ void Engine::layerKey(int l, int note, float vel, bool down)
             s.length = (uint8_t)std::max<int>(s.length, ly.recStep == 0 ? PSEQ_STEPS : ly.recStep);
             ly.recFresh = true;
         }
-        if (P[L_ARP_ON] && !ly.playing) {
-            if (holdOn || susOn) {   /* estimate: the pedal latches the arp, as Arp Hold Mom */
-                ly.arpLatched = true;
-                return;
-            }
-            arpRebuild(l);
-            return;
-        }
-        if (P[L_UNISON])
-            unisonUpdate(l, false);   /* estimate: back to a key still held */
-        else
-            stopNote(l, note);
         if (ly.nKeys == 0)
             ly.gRunning = false;
+        if (P[L_ARP_ON] && !ly.playing) {
+            if (holdOn || susOn)                 /* estimate: the pedal latches the arp, as Arp Hold Mom */
+                ly.arpLatched = true;
+            if (!holdOn && !susOn)
+                arpRebuild(l);
+            stopNote(l, note);                   /* (a key held before ARP turned on) */
+            if (ly.nKeys == 0)
+                stopNote(l, K_UNI);
+            return;
+        }
+        if (ly.nKeys == 0 && !ly.arpLatched) {
+            ly.arpN = 0;
+            ly.arpI = -1;
+        }
+        stopNote(l, note);
+        if (P[L_UNISON]) {
+            unisonUpdate(l, false);              /* estimate: back to a key still held */
+            return;
+        }
+        if (ly.nKeys == 0)
+            stopNote(l, K_UNI);                  /* (a key held before UNISON turned off) */
     }
 }
 
@@ -585,9 +618,15 @@ void Engine::unisonUpdate(int l, bool strike)
     /* voices already on the unison: move them (legato) or strike again */
     /* estimate: with no strike (a key let go, or a legato key in the plain modes) the envelopes keep running */
     int k = 0;
-    for (int i = base; i < base + c && k < n; i++) {
+    for (int i = base; i < base + c; i++) {
         Voice &v = V[i];
         if (v.layer == l && v.key == K_UNI && (v.gate || v.sus) && !strike) {
+            if (k >= n) {
+                v.key = -1;
+                releaseVoice(v);
+                v.gate = v.sus = false;
+                continue;
+            }
             float tgt = (float)(note + offs[k]);
             /* Fixed Time: a new note glides from the pitch now, in the glide time */
             bool retime = tgt != v.t1 && P[L_GLIDE_MODE] >= GM_TIME;
@@ -727,6 +766,10 @@ void Engine::seqPlay(int l, bool on)
     ly.playing = on;
     prog.layer[l][L_SEQ_ON] = on ? 1 : 0;
     if (on) {
+        if (ly.arpPlaying >= 0) {
+            stopNote(l, K_ARP);
+            ly.arpPlaying = -1;
+        }
         ly.pStep = -1;
         ly.shift = 0;   /* estimate: a transpose lasts until PLAY stops; a program change keeps it */
         if (!(hostSync && hostPlaying)) {
@@ -739,6 +782,7 @@ void Engine::seqPlay(int l, bool on)
         polyNotesOff(l);
         ly.pStep = -1;
         prog.layer[l][L_ARP_ON] = 0;   /* (p.46: the arp stops too, until a recall) estimate: in this layer only */
+        layerModeChange(l, prog.layer[l][L_UNISON], 1);
     }
 }
 void Engine::seqRecord(int l, bool on)

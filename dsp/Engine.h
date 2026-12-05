@@ -191,6 +191,7 @@ private:
     int cap(int layer) const;
     bool layerActive(int layer) const;
     void layerKey(int l, int note, float vel, bool down);
+    void layerModeChange(int l, int oldUni, int oldArp);
     void playNote(int l, int key, int note, float vel);
     void stopNote(int l, int key);
     void startVoice(Voice &v, int l, int key, int note, float vel, float det, bool retrig);

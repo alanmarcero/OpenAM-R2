@@ -3399,6 +3399,51 @@ static void voiceFacts()
               "a step of 48, 64, 55 in 4-voice UNISON: Low, High and Last play %s on %d voices, not 48 64 55 on 4",
               notes.c_str(), voices);
     }
+    /* releasing a key stops its voices even if UNISON, ARP or UNISON MODE changed while it was held */
+    {
+        auto releasesAfter = [](auto setup, auto change) {
+            Engine e;
+            stepSetUp(e, {{L_AREL, 0}});
+            setup(e);
+            e.noteOn(60, 0.8f);
+            run(e, 480);
+            change(e);
+            run(e, 480);
+            e.noteOff(60);
+            run(e, 24000);
+            return e.voicesSounding();
+        };
+        const int polyToUni = releasesAfter([](Engine &) {}, [](Engine &e) { e.setParam(0, L_UNISON, 1); });
+        const int uniToPoly =
+            releasesAfter([](Engine &e) { e.setParam(0, L_UNISON, 1); }, [](Engine &e) { e.setParam(0, L_UNISON, 0); });
+        const int polyToArp = releasesAfter([](Engine &) {}, [](Engine &e) { e.setParam(0, L_ARP_ON, 1); });
+        const int arpToOff =
+            releasesAfter([](Engine &e) { e.setParam(0, L_ARP_ON, 1); }, [](Engine &e) { e.setParam(0, L_ARP_ON, 0); });
+        CHECK(polyToUni == 0 && uniToPoly == 0 && polyToArp == 0 && arpToOff == 0,
+              "mode changed while held: poly->uni %d, uni->poly %d, poly->arp %d, arp->off %d voices stuck",
+              polyToUni, uniToPoly, polyToArp, arpToOff);
+
+        Engine e;
+        stepSetUp(e, {{L_AREL, 0}, {L_ARP_ON, 1}});
+        e.noteOn(60, 0.8f);
+        run(e, 480);
+        e.seqPlay(0, true);
+        e.noteOff(60);
+        e.seqPlay(0, false);
+        e.setParam(0, L_ARP_ON, 1);
+        run(e, 24000);
+        CHECK(e.voicesSounding() == 0, "arp held across PLAY on/off leaves %d ghost voices", e.voicesSounding());
+
+        Engine u;
+        stepSetUp(u, {{L_AREL, 0}, {L_UNISON, 1}, {L_UNI_MODE, 7}});
+        u.noteOn(60, 0.8f);
+        u.noteOn(64, 0.8f);
+        run(u, 480);
+        u.setParam(0, L_UNI_MODE, 1);
+        u.noteOff(64);
+        run(u, 24000);
+        CHECK(u.voicesSounding() == 2, "UNISON MODE 8->2 while held leaves %d voices instead of 2", u.voicesSounding());
+    }
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
