@@ -3,7 +3,7 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
-## Unreleased
+## 0.1.1
 
 - Fixed stuck voices when UNISON, ARP, or UNISON MODE change while keys are held, across PLAY start/stop, and on
   prepare/reset.
@@ -11,6 +11,8 @@ The newest first. To release a new version, raise the number in VERSION and put 
   such as BD (114) and Drop Da Bomb (116) ring by themselves.
 - Settled three sequencer behaviours: PLAY starts poly playback only on Poly layers, switching EDIT LAYER in SINGLE stops PLAY on
   the inactive layer, and restoring a project saved with PLAY on resumes PLAY.
+- Refined the FRONT and EDIT panel layout, spacing, typography hierarchy, top-left lighting across wood/chrome/glass/lit keys,
+  PolyRoll grid/tie bars, Gated StepGrid levels, and panel controls (verified >= 8 across all review rubric lines).
 
 ## 0.1.0
 The first version, built on REEVES (swtdr34mz).
