@@ -9,6 +9,8 @@ The newest first. To release a new version, raise the number in VERSION and put 
   prepare/reset.
 - Lowered the 4-pole filter's self-oscillation point from RESONANCE 120 to 112 (113 at 2x), so '08 factory programs
   such as BD (114) and Drop Da Bomb (116) ring by themselves.
+- Settled three sequencer behaviours: PLAY starts poly playback only on Poly layers, switching EDIT LAYER in SINGLE stops PLAY on
+  the inactive layer, and restoring a project saved with PLAY on resumes PLAY.
 
 ## 0.1.0
 The first version, built on REEVES (swtdr34mz).

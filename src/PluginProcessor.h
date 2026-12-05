@@ -146,6 +146,7 @@ private:
     mutable juce::SpinLock progLock;
     rv::Program pending, live;                  /* (live: the engine's sequences and chords, for the editor and saves) */
     std::atomic<bool> pendingSet{false};
+    std::atomic<bool> restorePlay{false};       /* state restore: keep PLAY on if saved with PLAY on */
     /* a program change: the engine takes it at once, the timer sets the host's parameters */
     std::atomic<int> pcProgram{-1};
     std::atomic<uint32_t> pcSeq{0}, pcDone{0};

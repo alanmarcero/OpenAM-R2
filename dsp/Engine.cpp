@@ -213,6 +213,8 @@ void Engine::setParam(int l, int p, int v)
     prog.layer[l][p] = (int16_t)clampf((float)v, (float)LAYER[p].lo, (float)LAYER[p].hi);
     if (p == L_UNISON || p == L_ARP_ON)
         layerModeChange(l, oldUni, oldArp);
+    if (p == L_SEQ_TYPE && prog.layer[l][L_SEQ_TYPE] != ST_POLY && L_[l].playing)
+        seqPlay(l, false);
 }
 void Engine::layerModeChange(int l, int oldUni, int oldArp)
 {
@@ -237,6 +239,9 @@ void Engine::setProgramParam(int p, int v)
     prog.prog[p] = (int16_t)v;
     if (p == G_LAYER_MODE && old != v)
         allOff();
+    /* estimate: switching EDIT LAYER in SINGLE stops PLAY on the inactive old layer */
+    if (p == G_EDIT_B && old != v && prog.prog[G_LAYER_MODE] == LM_SINGLE)
+        seqPlay(old, false);
 }
 void Engine::setVoices(int n)
 {
@@ -760,6 +765,8 @@ void Engine::host(bool playing, double ppq, double bpm, bool sync)
 void Engine::seqPlay(int l, bool on)
 {
     Layer &ly = L_[l];
+    if (on && prog.layer[l][L_SEQ_TYPE] != ST_POLY)   /* (Rev2 UG 1.2.4 pp.45, 50: Poly Seq Only) */
+        return;
     if (on == ly.playing)
         return;
     ly.playing = on;

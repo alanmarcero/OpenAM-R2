@@ -45,12 +45,6 @@ Still open, worst first:
 Then a new review by reviewers who see the code and the renders but not the builder's notes, until every line
 scores 8 or more.
 
-## Sequencer behaviours to settle
-
-- PLAY on a layer with the gated sequencer also marks the poly sequencer as playing.
-- A switch of EDIT LAYER in SINGLE while PLAY runs leaves PLAY on the old layer.
-- A project saved with PLAY on restores with PLAY off.
-
 ## Measurements
 
 The last table of `docs/ENGINE.md` names the measurement on a Rev2 that would settle each main estimate.

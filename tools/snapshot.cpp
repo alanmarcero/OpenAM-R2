@@ -475,6 +475,23 @@ int main(int argc, char **argv)
               "PLAY off from the host's seq_on turns the arp off; a recall turns it on");
     }
     {
+        /* estimate: a project saved with PLAY on restores with PLAY on */
+        proc.loadBasicProgram();
+        record(0, 48);
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 1);
+        send({});
+        juce::MemoryBlock st;
+        proc.getStateInformation(st);
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 0);
+        send({});
+        proc.setStateInformation(st.getData(), (int)st.getSize());
+        send({});
+        check(proc.seqStepNow[0].load() >= 0 && host(0, rv::L_SEQ_ON) == 1,
+              "a state saved with PLAY on restores with PLAY on");
+        proc.command(ReevesProcessor::C_PLAY, 0, 0, 0, 0);
+        send({});
+    }
+    {
         /* RECORD held while PLAY runs (Rev2 UG 1.2.4 p.48): a key transposes the sequence from middle C */
         proc.loadBasicProgram();
         proc.setValue(0, rv::L_O1_SHAPE, rv::SH_TRI);

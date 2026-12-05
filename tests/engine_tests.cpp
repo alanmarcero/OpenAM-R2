@@ -3212,6 +3212,25 @@ static void voiceFacts()
               "after a panic with PLAY on: step %d, Seq On %d and Arp On %d, not 0 (none), 0 and 0", e.seqStep(0) + 1,
               e.program().layer[0][L_SEQ_ON], e.program().layer[0][L_ARP_ON]);
     }
+    /* PLAY on a gated layer does not start the poly sequencer (Rev2 UG 1.2.4 pp.45, 50) */
+    {
+        Engine e;
+        stepSetUp(e, {{L_SEQ_TYPE, ST_GATED}});
+        e.seqPlay(0, true);
+        CHECK(!e.seqPlaying() && e.seqStep(0) == -1 && e.program().layer[0][L_SEQ_ON] == 0,
+              "PLAY on gated layer: playing %d, step %d, Seq On %d, not 0, -1, 0", e.seqPlaying(), e.seqStep(0),
+              e.program().layer[0][L_SEQ_ON]);
+    }
+    /* estimate: switching EDIT LAYER in SINGLE stops PLAY on the old layer */
+    {
+        Engine e;
+        stepSetUp(e, {});
+        e.seqPlay(0, true);
+        e.setProgramParam(G_EDIT_B, 1);
+        CHECK(!e.seqPlaying() && e.seqStep(0) == -1 && e.program().layer[0][L_SEQ_ON] == 0,
+              "EDIT LAYER B in SINGLE while PLAY runs: playing %d, step %d, A Seq On %d, not 0, -1, 0",
+              e.seqPlaying(), e.seqStep(0), e.program().layer[0][L_SEQ_ON]);
+    }
     /* SPLIT (Rev2 UG 1.2.4 p.9, p.66): keys below the split point play layer A, the others layer B */
     {
         Program p;

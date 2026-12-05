@@ -207,6 +207,7 @@ void ReevesProcessor::setCurrentProgram(int index)
     program = index;
     compare = false;
     editLayer = 0;                              /* a recalled program edits layer A (the guide, p.6) */
+    restorePlay.store(false);
     applyProgram(index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)].program, true);
     updateHostDisplay(ChangeDetails().withProgramChanged(true));
 }
@@ -274,10 +275,12 @@ void ReevesProcessor::setCompare(bool on)
     if (on) {
         editKept = currentProgram();
         compare = true;
+        restorePlay.store(false);
         applyProgram(program < NFACTORY ? factory()[(size_t)program]
                                         : userPrograms[(size_t)(program - NFACTORY)].program, true);
     } else {
         compare = false;
+        restorePlay.store(false);
         applyProgram(editKept, true);
     }
 }
@@ -287,6 +290,7 @@ void ReevesProcessor::loadBasicProgram()
     Program p;
     programInit(p);
     compare = false;
+    restorePlay.store(false);
     applyProgram(p, true);
 }
 
@@ -483,9 +487,17 @@ void ReevesProcessor::setLayerParam(int l, int p, int v)
 
 void ReevesProcessor::setEngineProgram(const Program &p)
 {
+    const bool restore = restorePlay.exchange(false);
     Program loaded = p;
     loaded.prog[G_EDIT_B] = (int16_t)editLayer.load();   /* (SINGLE plays the edited layer, not the stored one) */
     engine.setProgram(loaded);
+    if (restore) {
+        /* estimate: restoring a project keeps PLAY on when saved with PLAY on */
+        for (int l = 0; l < 2; l++)
+            if (p.layer[l][L_SEQ_TYPE] == ST_POLY && p.layer[l][L_SEQ_ON]
+                && (loaded.prog[G_LAYER_MODE] != LM_SINGLE || l == loaded.prog[G_EDIT_B]))
+                engine.seqPlay(l, true);
+    }
     for (int l = 0; l < 2; l++)
         for (int i = 0; i < NLAYER; i++)
             sentL[l][i] = engine.program().layer[l][i];
@@ -501,6 +513,7 @@ void ReevesProcessor::programChange(int pc)
 {
     const int index = (bankMsb * 128 + bankLsb) * 128 + pc;
     editLayer = 0;                              /* (now: the CCs after it edit layer A) */
+    restorePlay.store(false);
     for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
         f.store(-1);
     if (index < NFACTORY)
@@ -908,6 +921,7 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
                 p.layer[l][i] = (int16_t)value(l, i);
         for (int i = 0; i < NPROGRAM; i++)
             p.prog[i] = (int16_t)progValue(i);
+        restorePlay.store(true);
         applyProgram(p, false);
     }
 }
