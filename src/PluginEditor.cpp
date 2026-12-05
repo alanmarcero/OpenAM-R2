@@ -480,11 +480,21 @@ public:
                 const int v = s.gated[t][i];
                 if (v >= GSEQ_RESET) {
                     const char *word = v == GSEQ_REST ? "Rest" : "Reset";
-                    line(g, word, Face::oled, 2.62f, {r.getCentreX(), r.getBottom() - 2.62f}, 0, col::oledDim);
+                    line(g, word, Face::oled, 2.25f, {r.getCentreX(), r.getBottom() - 2.35f}, 0, col::oledDim,
+                         r.getWidth());
                     continue;
                 }
-                g.setColour(col::oled.withAlpha(i == playing ? 1.0f : 0.6f));
-                g.fillRect(r.withTop(r.getBottom() - juce::jmax(0.3f, r.getHeight() * (float)v / 125.0f)));
+                if (v == 0) {
+                    g.setColour(col::oled.withAlpha(i == playing ? 0.5f : 0.22f));
+                    g.fillRect(r.withTop(r.getBottom() - 0.35f));
+                    continue;
+                }
+                const float hgt = juce::jmax(0.75f, r.getHeight() * (float)v / 125.0f);
+                const auto bar = r.withTop(r.getBottom() - hgt);
+                g.setColour(col::oled.withAlpha(i == playing ? 0.95f : 0.62f));
+                g.fillRect(bar);
+                g.setColour(col::oled);
+                g.fillRect(bar.withHeight(juce::jmin(0.45f, bar.getHeight())));
             }
     }
     void mouseDown(const juce::MouseEvent &e) override
@@ -557,8 +567,6 @@ public:
         auto &proc = panel.proc;
         const int l = panel.layer();
         const auto s = proc.seqCopy(l);
-        if (s.length == 0)
-            g.fillAll(col::glass);   /* (no step lines under the words below) */
         /* the notes' span (two octaves at least, round its middle, a spare row above and below) */
         int lo = 127, hi = 0;
         for (const auto &st : s.note)
@@ -570,6 +578,23 @@ public:
         const int span = juce::jmax(hi - lo + 3, 25), bottom = lo > hi ? 48 : (lo + hi - span + 1) / 2;
         const float w = glass.getWidth() / (float)PSEQ_STEPS, h = glass.getHeight() / (float)span;
         const float bar = juce::jmax(h - 0.3f, 0.8f);   /* (a note at least 0.8 mm tall, however wide the span) */
+        /* step, bar and octave grid across the roll */
+        for (int i = 1; i < PSEQ_STEPS; i++) {
+            const float x = glass.getX() + w * (float)i;
+            const float a = i % 8 == 0 ? 0.16f : (i % 4 == 0 ? 0.10f : 0.04f);
+            g.setColour(col::oled.withAlpha(a));
+            g.fillRect(snapped(g, {x - 0.08f, glass.getY(), 0.16f, glass.getHeight()}));
+        }
+        for (int n = bottom; n < bottom + span; n++) {
+            if (n % 12 != 0)
+                continue;
+            const float y = glass.getBottom() - h * (float)(n - bottom);
+            g.setColour(col::oled.withAlpha(0.12f));
+            g.fillRect(snapped(g, {glass.getX(), y - 0.08f, glass.getWidth(), 0.16f}));
+            line(g, "C" + juce::String(n / 12 - 2), Face::oled, 2.0f,
+                 {glass.getX() + 0.7f, juce::jmax(glass.getY() + 0.4f, y - 2.3f)}, -1,
+                 col::oledDim.withAlpha(0.75f), 8.0f);
+        }
         const bool rec = proc.recording[l].load();
         const auto &steps = rec ? proc.recStepNow : proc.seqStepNow;
         const int now = steps[l].load();
@@ -582,20 +607,27 @@ public:
             g.setColour(col::oled.withAlpha(0.05f));
             g.fillRect(glass.withTrimmedLeft(w * (float)s.length));
         }
-        uint8_t notes[PSEQ_NOTES] = {}, vels[PSEQ_NOTES] = {};
         for (int i = 0; i < PSEQ_STEPS; i++) {
-            if (s.note[i][0] != PN_TIE) {
-                std::memcpy(notes, s.note[i], sizeof notes);
-                std::memcpy(vels, s.vel[i], sizeof vels);
-            }
+            if (i > 0 && i < s.length && s.note[i][0] == PN_TIE)
+                continue;   /* drawn in the bar of its starting step */
+            int len = 1;
+            while (i + len < s.length && s.note[i + len][0] == PN_TIE)
+                len++;
             const float dim = i < s.length ? 1.0f : 0.3f;
+            const float x0 = glass.getX() + w * (float)i + 0.25f;
+            const float bw = juce::jmax(0.8f, w * (float)len - 0.5f);
             for (int k = 0; k < PSEQ_NOTES; k++) {
-                if (notes[k] < 2)
+                const int n = s.note[i][k];
+                if (n < 2)
                     continue;
-                /* (its row's middle) */
-                const float y = glass.getBottom() - h * ((float)(notes[k] - 2 - bottom) + 0.5f);
-                g.setColour(col::oled.withAlpha(dim * (0.35f + 0.65f * (float)vels[k] / 127.0f)));
-                g.fillRect(juce::Rectangle<float>(w - 0.6f, bar).withCentre({glass.getX() + w * ((float)i + 0.5f), y}));
+                const float y = glass.getBottom() - h * ((float)(n - 2 - bottom) + 0.5f);
+                const auto nb = juce::Rectangle<float>(x0, y - 0.5f * bar, bw, bar);
+                g.setColour(col::oled.withAlpha(dim * (0.35f + 0.65f * (float)s.vel[i][k] / 127.0f)));
+                g.fillRoundedRectangle(nb, 0.25f);
+                for (int t = 1; t < len; t++) {
+                    g.setColour(col::glass.withAlpha(0.45f));
+                    g.fillRect(glass.getX() + w * (float)(i + t) - 0.1f, nb.getY(), 0.2f, nb.getHeight());
+                }
             }
         }
         if (s.length == 0)
@@ -2002,24 +2034,19 @@ void Panel::paintBackground(juce::Graphics &g)
             drawGlass(g, r->window);
         if (auto *sg = dynamic_cast<StepGrid *>(c)) {
             drawGlass(g, sg->glass);
-            g.setColour(col::oled.withAlpha(0.12f));
-            for (int i = 4; i < GSEQ_STEPS; i += 4) {
+            for (int i = 1; i < GSEQ_STEPS; i++) {
                 const float x = sg->glass.getX() + sg->stepW * (float)i;
-                g.fillRect(snapped(g, {x - 0.1f, sg->glass.getY(), 0.2f, sg->glass.getHeight()}));
+                g.setColour(col::oled.withAlpha(i % 4 == 0 ? 0.14f : 0.045f));
+                g.fillRect(snapped(g, {x - 0.08f, sg->glass.getY(), 0.16f, sg->glass.getHeight()}));
             }
+            g.setColour(col::oled.withAlpha(0.14f));
             for (int t = 1; t < GSEQ_TRACKS; t++) {
                 const float y = sg->glass.getY() + sg->trackH * (float)t;
                 g.fillRect(snapped(g, {sg->glass.getX(), y - 0.1f, sg->glass.getWidth(), 0.2f}));
             }
         }
-        if (auto *pr = dynamic_cast<PolyRoll *>(c)) {
+        if (auto *pr = dynamic_cast<PolyRoll *>(c))
             drawGlass(g, pr->glass);
-            g.setColour(col::oled.withAlpha(0.12f));
-            for (int i = 8; i < PSEQ_STEPS; i += 8) {
-                const float x = pr->glass.getX() + pr->glass.getWidth() * (float)i / (float)PSEQ_STEPS;
-                g.fillRect(snapped(g, {x - 0.1f, pr->glass.getY(), 0.2f, pr->glass.getHeight()}));
-            }
-        }
     }
     /* the knobs last: their shadows fall on the face and its print */
     for (auto *c : getChildren())
