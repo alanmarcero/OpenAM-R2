@@ -1362,8 +1362,9 @@ std::vector<Panel::Entry> Panel::entries() const
     };
     switch (page) {
     case P_MISC:
-        for (int p : {L_PGM_VOL, L_UNI_MODE, L_UNI_DETUNE, L_KEY_MODE, L_PB_RANGE, L_GLIDE_MODE, L_O1_GLIDE, L_O2_GLIDE,
-                      L_O1_KEY, L_O2_KEY, L_O1_RESET, L_O2_RESET, L_PAN_MODE, L_E3_REPEAT, L_VCA_LEVEL})
+        for (int p : {L_PGM_VOL, L_UNI_MODE, L_UNI_DETUNE, L_UNI_POLY, L_UNI_WIDTH, L_KEY_MODE, L_PB_RANGE, L_GLIDE_MODE,
+                      L_O1_GLIDE, L_O2_GLIDE, L_O1_KEY, L_O2_KEY, L_O1_RESET, L_O2_RESET, L_PAN_MODE, L_E3_REPEAT,
+                      L_VCA_LEVEL})
             pe(p);
         {
             Entry e;
@@ -1746,6 +1747,7 @@ const Cell CELLS[] = {
     {L_UNI_MODE, F_MISC, 1, 0, "VOICES"},     {L_UNI_DETUNE, F_MISC, 2, 0, "DETUNE"},
     {L_KEY_MODE, F_MISC, 3, 0, "KEY MODE"},   {L_PGM_VOL, F_MISC, 0, 1, "PGM VOLUME"},
     {L_PB_RANGE, F_MISC, 1, 1, "BEND RANGE"}, {L_PAN_MODE, F_MISC, 2, 1, "PAN MODE"},
+    {L_UNI_WIDTH, F_MISC, 3, 1, "UNI WIDTH"},
     {L_CUTOFF, F_LPF, 0, 2, "CUTOFF"},        {L_RESO, F_LPF, 1, 2, "RESONANCE"},
     {L_FENV_AMT, F_LPF, 2, 2, "ENV AMOUNT"},  {L_FVEL, F_LPF, 3, 2, "VELOCITY"},
     {L_KEYAMT, F_LPF, 4, 2, "KEY AMOUNT"},    {L_AUDIOMOD, F_LPF, 5, 2, "AUDIO MOD"},
