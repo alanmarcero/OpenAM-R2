@@ -199,7 +199,8 @@ void Engine::prepare(double sampleRate)
         ly.lpL = ly.lpR = 0.0f;
     }
     dcR = 1.0f - 2.0f * PI * 8.0f / sr;
-    lpK = 1.0f - std::exp(-2.0f * PI * 20000.0f / sr);
+    lpK = 1.0f - std::exp(-2.0f * PI * 13000.0f / sr);
+    oscLpK = 1.0f - std::exp(-2.0f * PI * 11500.0f / sr);
     noiseLpK = 1.0f - std::exp(-2.0f * PI * 14000.0f / sr);
     volNow = vol;
     for (float &c : ctl)
@@ -753,6 +754,7 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
         for (float &fs : v.f)
             fs = 0.0f;
         v.prevO1 = 0.0f;
+        v.oscLp = 0.0f;
         v.noiseLp = 0.0f;
         v.smOk = false;
         v.e[0].v = v.e[1].v = v.e[2].v = 0.0f;
@@ -1808,7 +1810,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         }
         float sub = v.subR.out(v.flip);
         float rawOsc = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
-        float x = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
+        v.oscLp += (rawOsc - v.oscLp) * oscLpK;
+        float x = v.oscLp + (cur[SM_GN] + 2e-5f) * v.noiseLp;
 
         /* the low-pass, 2x/4x oversampled with exponential AUDIO MOD interpolated per substep */
         float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v;
@@ -1823,7 +1826,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
                 gs = tanW(minf(PI * minf(hz0 * fm, hzTop) / fos, 1.2f));
             }
-            return fCurtis(xs, gs, res);
+            return fCurtis(xs * 1.35f, gs, res) * (1.0f / 1.35f);
         };
         float prev1 = v.prevO1;
         v.prevO1 = o1;
@@ -1885,6 +1888,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     }
     for (float &fs : v.f)
         fs = flushDn(fs);
+    v.oscLp = flushDn(v.oscLp);
     v.noiseLp = flushDn(v.noiseLp);
     v.os1.flush();
     v.os2.flush();
