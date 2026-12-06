@@ -3305,7 +3305,7 @@ static void voiceFacts()
     {
         auto plays = [](int mode) {
             Engine e;
-            stepSetUp(e, {{L_UNISON, 1}, {L_KEY_MODE, mode}});
+            stepSetUp(e, {{L_UNISON, 1}, {L_UNI_POLY, 0}, {L_KEY_MODE, mode}});
             e.noteOn(60, 1.0f);
             e.noteOn(64, 1.0f);
             e.noteOn(62, 1.0f);
@@ -3326,7 +3326,7 @@ static void voiceFacts()
     {
         auto level = [](int mode) {
             Engine e;
-            stepSetUp(e, {{L_UNISON, 1}, {L_KEY_MODE, mode}, {L_ADEC, 31}, {L_ASUS, 0}});
+            stepSetUp(e, {{L_UNISON, 1}, {L_UNI_POLY, 0}, {L_KEY_MODE, mode}, {L_ADEC, 31}, {L_ASUS, 0}});
             e.noteOn(64, 1.0f);
             run(e, 48000);
             e.noteOn(60, 1.0f);
@@ -3350,13 +3350,39 @@ static void voiceFacts()
         CHECK(modes == "Low, Low Retrig, High, High Retrig, Last, Last Retrig", "'08 byte 96 = 0-5 loads %s",
               modes.c_str());
     }
-    /* UNISON is mono (Rev2 UG 1.2.4 p.54): two keys at Unison Mode 3 sound 4 voices */
+    /* MONO UNISON: two keys at Unison Mode 3 sound 4 voices; POLY UNISON (default) sounds 8 voices */
     {
         Engine e;
-        stepSetUp(e, {{L_UNISON, 1}, {L_UNI_MODE, 3}});
+        stepSetUp(e, {{L_UNISON, 1}, {L_UNI_POLY, 0}, {L_UNI_MODE, 3}});
         e.noteOn(60, 1.0f);
         e.noteOn(64, 1.0f);
-        CHECK(e.voicesSounding() == 4, "UNISON at Unison Mode 3 with 2 keys: %d voices, not 4", e.voicesSounding());
+        CHECK(e.voicesSounding() == 4, "MONO UNISON at Unison Mode 3 with 2 keys: %d voices, not 4", e.voicesSounding());
+
+        Engine p;
+        stepSetUp(p, {{L_UNISON, 1}, {L_UNI_MODE, 1}});
+        for (int n = 0; n < 25; n++)
+            p.noteOn(36 + n, 0.8f);
+        CHECK(p.voicesSounding() == 48, "POLY UNISON 24x2 with 25 keys: %d voices, not 48", p.voicesSounding());
+        for (int n = 0; n < 25; n++)
+            p.noteOff(36 + n);
+        run(p, 48000 * 3);
+        CHECK(p.voicesSounding() == 0, "POLY UNISON 24x2 after release: %d voices hang", p.voicesSounding());
+    }
+    /* Unison Width: 0% is mono, 100% is stereo */
+    {
+        auto stereoDiff = [](int width) {
+            Engine e;
+            stepSetUp(e, {{L_UNISON, 1}, {L_UNI_MODE, 3}, {L_UNI_DETUNE, 8}, {L_UNI_WIDTH, width}});
+            e.noteOn(60, 1.0f);
+            float L[2048] = {}, R[2048] = {};
+            e.render(L, R, 2048);
+            float d = 0.0f;
+            for (int i = 0; i < 2048; i++)
+                d = std::max(d, std::fabs(L[i] - R[i]));
+            return d;
+        };
+        CHECK(stereoDiff(0) < 1e-6f, "UNISON width 0%% is not mono");
+        CHECK(stereoDiff(100) > 0.05f, "UNISON width 100%% is not stereo");
     }
     /* Unison Detune (Rev2 UG 1.2.4 p.65): 0-16 */
     {
@@ -3404,7 +3430,7 @@ static void voiceFacts()
         int voices = 0;
         for (int mode : {KM_LOW, KM_HIGH, KM_LAST}) {
             Engine e;
-            stepSetUp(e, {{L_UNISON, 1}, {L_UNI_MODE, 3}, {L_KEY_MODE, mode}});
+            stepSetUp(e, {{L_UNISON, 1}, {L_UNI_POLY, 0}, {L_UNI_MODE, 3}, {L_KEY_MODE, mode}});
             e.seqRecord(0, true);
             for (int n : {48, 64, 55})
                 e.noteOn(n, 1.0f);
@@ -3456,7 +3482,7 @@ static void voiceFacts()
         CHECK(e.voicesSounding() == 0, "arp held across PLAY on/off leaves %d ghost voices", e.voicesSounding());
 
         Engine u;
-        stepSetUp(u, {{L_AREL, 0}, {L_UNISON, 1}, {L_UNI_MODE, 7}});
+        stepSetUp(u, {{L_AREL, 0}, {L_UNISON, 1}, {L_UNI_POLY, 0}, {L_UNI_MODE, 7}});
         u.noteOn(60, 0.8f);
         u.noteOn(64, 0.8f);
         run(u, 480);
@@ -3938,6 +3964,7 @@ int main(int argc, char **argv)
         CHECK(e.voicesSounding() == 0, "25 notes: %d voices after", e.voicesSounding());
         p.prog[G_LAYER_MODE] = LM_STACK;
         p.layer[0][L_UNISON] = 1;
+        p.layer[0][L_UNI_POLY] = 0;
         p.layer[0][L_UNI_MODE] = 23;
         e.setProgram(p);
         for (int n = 0; n < 13; n++)

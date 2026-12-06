@@ -24,10 +24,11 @@
 #include "Fx.h"
 #include "Params.h"
 #include <atomic>
+#include <vector>
 
 namespace rv
 {
-constexpr int MAXV = 24, CH = 16, NKEYS = 32;
+constexpr int MAXV = 24, VOICE_POOL = MAXV * MAXV, CH = 16, NKEYS = 32;
 /* MASTER VOLUME (0..1): about 0 dB at 0.7, +6 dB at 1 */
 constexpr float VOLUME_DEFAULT = 0.7f;
 constexpr float volumeGain(float v) { return 2.0f * v * v; }
@@ -85,8 +86,8 @@ public:
 
     /* for the editor */
     int voicesSounding() const;
-    float voiceLevel(int v) const { return v >= 0 && v < MAXV ? V[v].e[1].v : 0.0f; }
-    int voiceLayer(int v) const { return v >= 0 && v < MAXV ? V[v].layer : -1; }
+    float voiceLevel(int v) const { return v >= 0 && v < (int)V.size() ? V[v].e[1].v : 0.0f; }
+    int voiceLayer(int v) const { return v >= 0 && v < (int)V.size() ? V[v].layer : -1; }
     int seqStep(int layer) const;                /* the step playing (-1 none) */
     bool clockBeat(int layer) const;             /* the TAP TEMPO LED: on for the first half of a beat */
     float bpmNow(int layer) const { return L_[layer].bpmNow; }
@@ -102,7 +103,10 @@ private:
     struct Voice {
         int layer = -1, note = -1, key = -1;     /* key: the id of what plays it (a key, the arp's, the seq's) */
         bool gate = false, sus = false, stepGate = true;
-        float vel = 0.0f, uniDet = 0.0f;
+        float vel = 0.0f;
+        int uniIdx = 0, uniCount = 1;             /* position in a UNISON stack (uniCount == 1 otherwise) */
+        uint32_t groupId = 0, pendGroupId = 0;   /* shared by all voices of one poly-unison note */
+        int pUniIdx = 0, pUniCount = 1;
         float p1 = 60.0f, p2 = 60.0f, t1 = 60.0f, t2 = 60.0f;   /* the oscillators' pitch now, where it glides */
         float n1 = 60.0f;                        /* OSC 1's pitch with its modulation (RING MOD tracks it) */
         float gr1 = 0.0f, gr2 = 0.0f;            /* glide speed (semitones a second), 0: none */
@@ -127,7 +131,7 @@ private:
         float dst[NMODDST] = {};
         float fade = 1.0f;
         int pnote = -1, pkey = -1;
-        float pvel = 0.0f, pdet = 0.0f;
+        float pvel = 0.0f;
         bool pend = false;
         float panSlot = 0.0f;                    /* its place in PAN SPREAD (-1..1) */
         float press = 0.0f, pressTo = 0.0f;      /* its key's pressure (poly aftertouch), gliding to pressTo */
@@ -179,8 +183,9 @@ private:
 
     Program prog;
     Layer L_[2];
-    Voice V[MAXV];
+    std::vector<Voice> V;
     int nVoices = MAXV, quality = 1;
+    uint32_t groupSeq = 0;
     float sr = 44100.0f;
     float vol = volumeGain(VOLUME_DEFAULT), volNow = volumeGain(VOLUME_DEFAULT);
     const float *tab = nullptr;
@@ -200,12 +205,15 @@ private:
 
     /* parts */
     int cap(int layer) const;
+    void poolRange(int layer, int &first, int &count) const;
     bool layerActive(int layer) const;
     void layerKey(int l, int note, float vel, bool down);
-    void layerModeChange(int l, int oldUni, int oldArp);
+    void layerModeChange(int l, int oldUni, int oldArp, int oldUniPoly);
     void playNote(int l, int key, int note, float vel);
+    void polyUnisonOn(int l, int key, int note, float vel);
     void stopNote(int l, int key);
-    void startVoice(Voice &v, int l, int key, int note, float vel, float det, bool retrig);
+    void startVoice(Voice &v, int l, int key, int note, float vel, bool retrig, int uniIdx = 0, int uniCount = 1,
+                    uint32_t groupId = 0);
     int findVoice(int l);
     void unisonUpdate(int l, bool strike);
     void releaseVoice(Voice &v);

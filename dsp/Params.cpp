@@ -11,6 +11,7 @@ const char *const LFOSHAPE_NAME[NLFOSHAPE] = {"Triangle", "Sawtooth", "Rev Saw",
 static const char *const ONOFF[] = {"Off", "On"};
 static const char *const GLIDEMODE[] = {"Fixed Rate", "Fixed Rate A", "Fixed Time", "Fixed Time A"};
 static const char *const KEYMODE[] = {"Low", "High", "Last", "Low Retrig", "High Retrig", "Last Retrig"};
+static const char *const UNIPOLY[] = {"Mono", "Poly"};
 static const char *const ARPMODE[] = {"Up", "Down", "Up+Down", "Random", "Assign"};
 static const char *const ARPRANGE[] = {"1 Octave", "2 Octaves", "3 Octaves"};
 static const char *const SEQTYPE[] = {"Gated", "Poly"};
@@ -151,6 +152,8 @@ const ParamDef LAYER[NLAYER] = {
     B("unison", "Unison", 0),
     N("uni_mode", "Unison Mode", 0, UNI_CHORD, 0),
     N("uni_detune", "Unison Detune", 0, 16, 0),
+    C("uni_poly", "Unison Poly", 2, 1, UNIPOLY),
+    N("uni_width", "Unison Width", 0, 100, 50),
     C("key_mode", "Key Mode", NKEYMODE, KM_LOW, KEYMODE),
     N("pb_range", "Pitchbend Range", 0, 12, 7),
     C("pan_mode", "Pan Mod Mode", 2, 0, PANMODE),
@@ -182,6 +185,8 @@ void paramText(int p, int v, char *out, int n, bool synced)
     default:
         if (p == L_UNI_MODE && v == UNI_CHORD)
             std::snprintf(out, (size_t)n, "Chord");
+        else if (p == L_UNI_WIDTH)
+            std::snprintf(out, (size_t)n, "%d%%", v);
         else
             std::snprintf(out, (size_t)n, "%d", p == L_UNI_MODE ? v + 1 : v);
     }
