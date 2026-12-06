@@ -16,8 +16,8 @@ namespace
 {
 const juce::Rectangle<float> GLASS(230.3f, 23.0f, 30.9f, 27.0f);   /* the display's screen (face mm) */
 
-/* a right-click (or ctrl-click on the Mac) on a control: the MIDI CC menu for the parameter that param gives (if
- * any); the value never changes. true: the click is the menu's. */
+/* a right-click (or ctrl-click on the Mac) on a control: CC Assignment and Value menus for the parameter (if any);
+ * the value never changes until an item is picked. true: the click is the menu's. */
 static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
                    const std::function<juce::RangedAudioParameter *()> &param)
 {
@@ -25,9 +25,78 @@ static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
         return false;
     if (!param)
         return true;
-    if (auto *p = param())
-        if (auto *panel = c.findParentComponentOfClass<Panel>())
-            panel->proc.midiCc.showMenu(p->paramID, c);
+    auto *p = param();
+    auto *panel = c.findParentComponentOfClass<Panel>();
+    if (!p || !panel)
+        return true;
+
+    juce::PopupMenu menu;
+    juce::PopupMenu ccSub;
+    panel->proc.midiCc.addMenuItems(ccSub, p->paramID, 10000);
+    menu.addSubMenu("CC Assignment", ccSub);
+
+    juce::PopupMenu valSub;
+    std::vector<float> vals;
+    const auto range = p->getNormalisableRange();
+    const bool isInt = dynamic_cast<juce::AudioParameterInt *>(p) != nullptr
+                       || dynamic_cast<juce::AudioParameterChoice *>(p) != nullptr
+                       || dynamic_cast<juce::AudioParameterBool *>(p) != nullptr;
+    const float curNorm = p->getValue();
+
+    auto addVal = [&](float norm) {
+        const int id = 20000 + (int)vals.size();
+        vals.push_back(norm);
+        const bool ticked = std::fabs(curNorm - norm) < 1e-4f;
+        valSub.addItem(id, p->getText(norm, 64), true, ticked);
+    };
+
+    if (isInt) {
+        const int lo = juce::roundToInt(range.start);
+        const int hi = juce::roundToInt(range.end);
+        const int count = hi - lo + 1;
+        if (count <= 32) {
+            for (int v = lo; v <= hi; ++v)
+                addVal(p->convertTo0to1((float)v));
+        } else {
+            const int step = count <= 130 ? 5 : 10;
+            const int anchor = (lo == 0 && hi == 254) ? 127 : 0;   /* keep signed 0 (raw 127) on a rounded tick */
+            int prev = lo - 1;
+            auto pushInt = [&](int v) {
+                v = juce::jlimit(lo, hi, v);
+                if (v > prev) {
+                    addVal(p->convertTo0to1((float)v));
+                    prev = v;
+                }
+            };
+            pushInt(lo);
+            const int firstDisp = (int)std::ceil((double)(lo - anchor) / (double)step) * step;
+            for (int d = firstDisp; anchor + d < hi; d += step)
+                pushInt(anchor + d);
+            pushInt(hi);
+        }
+    } else {
+        for (int i = 0; i <= 20; ++i)
+            addVal((float)i / 20.0f);
+    }
+    menu.addSubMenu("Value", valSub);
+
+    menu.showMenuAsync(
+        juce::PopupMenu::Options().withTargetComponent(&c),
+        [paramId = p->paramID, p, vals = std::move(vals),
+         safe = juce::Component::SafePointer<juce::Component>(&c)](int selection) {
+            if (safe == nullptr)
+                return;
+            auto *pnl = safe->findParentComponentOfClass<Panel>();
+            if (pnl == nullptr)
+                return;
+            if (selection >= 10000 && selection <= 10128) {
+                pnl->proc.midiCc.applyMenuItem(paramId, selection, 10000);
+            } else if (selection >= 20000 && selection < 20000 + (int)vals.size()) {
+                p->beginChangeGesture();
+                p->setValueNotifyingHost(vals[(size_t)(selection - 20000)]);
+                p->endChangeGesture();
+            }
+        });
     return true;
 }
 
