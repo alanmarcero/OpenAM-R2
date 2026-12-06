@@ -1309,6 +1309,7 @@ static void envelopeFacts()
         programInit(p);
         p.layer[0][L_O1_SHAPE] = SH_TRI;
         p.layer[0][L_UNISON] = 1;
+        p.layer[0][L_UNI_POLY] = 0;
         p.layer[0][L_KEY_MODE] = KM_LAST_R;
         p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SQUARE;
         p.layer[0][L_LFO1 + LFO_CLK] = 1;
@@ -3822,7 +3823,7 @@ int main(int argc, char **argv)
         const char *what[4] = {"matrix 24 to pitch", "LFO 96 to pitch", "sequencer 24 to pitch", "matrix 12 to cutoff"};
         float got[4] = {noteHz(dc(tri, 24, MD_OSC1_FREQ), 57), noteHz(lfo, 57), noteHz(seq, 57),
                         noteHz(dc(sing, 12, MD_CUTOFF), 57)};
-        float want[4] = {440.0f, 440.0f, 440.0f, noteHz(sing, 69)};
+        float want[4] = {440.0f, hzOf(63), 440.0f, noteHz(sing, 69)};
         for (int i = 0; i < 4; i++) {
             float cents = 1200.0f * std::log2(got[i] / want[i]);
             std::printf("  %s: %+.1f cents from an octave\n", what[i], cents);

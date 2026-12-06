@@ -1397,12 +1397,12 @@ static int buildRoutes(const int16_t *P, const float *gVal, const float *old, fl
     auto pScale = [](int dst, float w) {
         return dst >= MD_OSC1_FREQ && dst <= MD_OSC_FREQ ? 0.5f * w : w;
     };
-    /* the LFOs: AMOUNT is 1/8 semitone a unit on pitch (measured: 96 = 12 semitones) and a full unit elsewhere */
+    /* the LFOs: scaled down (0.5x) so LFO depth is less sensitive across patches */
     for (int k = 0; k < 4; k++) {
         const int16_t *Q = P + L_LFO1 + k * LFO_N;
         float amt = clampf((float)Q[LFO_AMT] + old[MD_LFO1_AMT + k] + old[MD_LFO_AMT], 0.0f, 127.0f);
         const bool pitch = Q[LFO_DEST] >= MD_OSC1_FREQ && Q[LFO_DEST] <= MD_OSC_FREQ;
-        add(MS_LFO1 + k, Q[LFO_DEST], amt * (pitch ? 0.125f : 1.0f));
+        add(MS_LFO1 + k, Q[LFO_DEST], amt * (pitch ? 0.0625f : 0.5f));
     }
     /* ENV 3 */
     {
