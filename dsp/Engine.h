@@ -137,6 +137,7 @@ private:
         float press = 0.0f, pressTo = 0.0f;      /* its key's pressure (poly aftertouch), gliding to pressTo */
         float lastOut = 0.0f;                    /* its last output sample: the Audio Out source */
         float prevO1 = 0.0f;                     /* previous sample's Osc 1 for oversampled AUDIO MOD */
+        float oscLp = 0.0f;                      /* gentle analog DCO edge-rounding warmth */
         float noiseLp = 0.0f;                    /* gentle analog noise-amp high-frequency rolloff */
     };
 
@@ -195,6 +196,7 @@ private:
     float ctlK = 0.0f;                           /* the glide's step this chunk */
     float dcR = 0.999f;
     float lpK = 1.0f;
+    float oscLpK = 1.0f;
     float noiseLpK = 1.0f;
     bool susOn = false, holdOn = false;   /* estimate: HOLD is not program data */
     bool hostPlaying = false, hostSync = true;
