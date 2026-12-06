@@ -992,7 +992,7 @@ void Engine::seqPlay(int l, bool on)
         polyNotesOff(l);
         ly.pStep = -1;
         prog.layer[l][L_ARP_ON] = 0;   /* (p.46: the arp stops too, until a recall) estimate: in this layer only */
-        layerModeChange(l, prog.layer[l][L_UNISON], 1);
+        layerModeChange(l, prog.layer[l][L_UNISON], 1, prog.layer[l][L_UNI_POLY]);
     }
 }
 void Engine::seqRecord(int l, bool on)
