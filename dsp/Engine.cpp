@@ -199,8 +199,7 @@ void Engine::prepare(double sampleRate)
         ly.lpL = ly.lpR = 0.0f;
     }
     dcR = 1.0f - 2.0f * PI * 8.0f / sr;
-    lpK = 1.0f - std::exp(-2.0f * PI * 13000.0f / sr);
-    oscLpK = 1.0f - std::exp(-2.0f * PI * 11500.0f / sr);
+    lpK = 1.0f - std::exp(-2.0f * PI * 15000.0f / sr);
     noiseLpK = 1.0f - std::exp(-2.0f * PI * 14000.0f / sr);
     volNow = vol;
     for (float &c : ctl)
@@ -290,7 +289,9 @@ void Engine::setVoices(int n)
     if (n == nVoices)
         return;
     nVoices = n;
-    allOff();
+    for (int i = n; i < VOICE_POOL; i++)
+        if (V[i].layer >= 0 && V[i].e[1].st != ES_IDLE)
+            voiceKill(V[i]);
 }
 
 int Engine::cap(int l) const
@@ -614,9 +615,7 @@ int Engine::findVoice(int l)
 {
     /* estimate: within the layer's share (fixed halves, as on the '08), a free one (the longest silent), else the
      * oldest let go, else the oldest */
-    int base = 0, poolCount = 0;
-    poolRange(l, base, poolCount);
-    int c = std::min(cap(l), poolCount);
+    int c = cap(l), base = (prog.prog[G_LAYER_MODE] == LM_SINGLE) ? 0 : l * (nVoices / 2);
     int best = -1;
     uint32_t bestAge = 0xFFFFFFFFu;
     for (int i = base; i < base + c; i++) {
@@ -754,7 +753,6 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
         for (float &fs : v.f)
             fs = 0.0f;
         v.prevO1 = 0.0f;
-        v.oscLp = 0.0f;
         v.noiseLp = 0.0f;
         v.smOk = false;
         v.e[0].v = v.e[1].v = v.e[2].v = 0.0f;
@@ -1635,8 +1633,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         outTgt[SM_INC2] = minf(hzOf(clampf(n2Val, 0.0f, 120.0f)) * isr, 0.45f);
         float mw1 = (float)P[L_O1_SHMOD] + 0.25f * (dm[MD_OSC1_SHAPE] + dm[MD_OSC_SHAPE]);
         float mw2 = (float)P[L_O2_SHMOD] + 0.25f * (dm[MD_OSC2_SHAPE] + dm[MD_OSC_SHAPE]);
-        ow1.set(shapeOf(P[L_O1_SHAPE], mw1), mw1 / 99.0f);
-        ow2.set(shapeOf(P[L_O2_SHAPE], mw2), mw2 / 99.0f);
+        int sh1 = shapeOf(P[L_O1_SHAPE], mw1);
+        int sh2 = shapeOf(P[L_O2_SHAPE], mw2);
+        ow1.set(sh1, mw1 / 99.0f);
+        ow2.set(sh2, mw2 / 99.0f);
         float famt = velAmt((float)(P[L_FENV_AMT] - 127) + dm[MD_FENV_AMT] + dm[MD_ENV_AMT], P[L_FVEL], v.vel);
         float cutU = v.kCut + (dm[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
         float resNorm = clampf(v.kRes + dm[MD_RESO], 0.0f, 127.0f) / 127.0f;
@@ -1810,8 +1810,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         }
         float sub = v.subR.out(v.flip);
         float rawOsc = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
-        v.oscLp += (rawOsc - v.oscLp) * oscLpK;
-        float x = v.oscLp + (cur[SM_GN] + 2e-5f) * v.noiseLp;
+        float x = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
 
         /* the low-pass, 2x/4x oversampled with exponential AUDIO MOD interpolated per substep */
         float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v;
@@ -1888,7 +1887,6 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     }
     for (float &fs : v.f)
         fs = flushDn(fs);
-    v.oscLp = flushDn(v.oscLp);
     v.noiseLp = flushDn(v.noiseLp);
     v.os1.flush();
     v.os2.flush();
