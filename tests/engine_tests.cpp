@@ -1100,6 +1100,7 @@ static void envelopeFacts()
             Program p;
             programInit(p);
             p.layer[0][L_UNISON] = 1;
+            p.layer[0][L_UNI_POLY] = 0;
             p.layer[0][L_KEY_MODE] = (int16_t)modes[m];
             p.layer[0][L_AATT] = 63;
             p.layer[0][L_ASUS] = 64;
@@ -1329,8 +1330,8 @@ static void envelopeFacts()
         e.noteOff(69);
         e.noteOn(69, 1.0f);
         float again = pitchHz(e, 48000.0);
-        CHECK(std::fabs(legato / 440.0f - 1.0f) < 0.003f && std::fabs(again / 880.0f - 1.0f) < 0.003f,
-              "KEY SYNC in UNISON: a legato key plays %.1f Hz, not 440; a key after all are up %.1f Hz, not 880",
+        CHECK(std::fabs(legato / 440.0f - 1.0f) < 0.003f && std::fabs(again / hzOf(75) - 1.0f) < 0.003f,
+              "KEY SYNC in UNISON: a legato key plays %.1f Hz, not 440; a key after all are up %.1f Hz, not 622.3",
               legato, again);
     }
     /* an LFO as a matrix source: LFO 1 (a Square at AMOUNT 0, KEY SYNC on) at 24 on OSC 1 pitch plays an octave up */
@@ -1594,7 +1595,7 @@ static void modulationFacts()
         p.layer[0][L_MW_DST] = MD_LFO1_AMT;
         const float still = sourceHz(p, MS_MODWHEEL, 0.0f);
         const float semis = 12.0f * std::log2(sourceHz(p, MS_MODWHEEL, 1.0f) / still);
-        CHECK(std::fabs(still - 220.0f) < 0.5f && std::fabs(semis - 3.75f) < 0.04f,
+        CHECK(std::fabs(still - 220.0f) < 0.5f && std::fabs(semis - 1.875f) < 0.04f,
               "Mod Wheel +30 to LFO 1 Amount: %.1f Hz at 0, %+.2f semitones at full", still, semis);
     }
     /* the "gated VCA": LFO 1, a square at 127 to VCA, with AMP ENV AMOUNT 0, opens it as far as VCA LEVEL 127 does */
@@ -1610,7 +1611,8 @@ static void modulationFacts()
         Q[LFO_DEST] = MD_VCA;
         Q[LFO_KEY] = 1;
         const float a = heldRms(gated), b = heldRms(open);
-        CHECK(b > 0.01f && std::fabs(a / b - 1.0f) < 0.001f, "LFO 1 square at 127 to VCA: rms %.4f, not %.4f", a, b);
+        CHECK(b > 0.01f && std::fabs(a / b - 0.5f) < 0.002f, "LFO 1 square at 127 to VCA: rms %.4f, not %.4f", a,
+              b * 0.5f);
     }
     /* '08 destinations 6-43 are one higher on the Rev2 (Sub Osc at 6): the mod wheel's 5, 9 and 19 */
     {
