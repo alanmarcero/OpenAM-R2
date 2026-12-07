@@ -16,12 +16,14 @@ namespace
 {
 const juce::Rectangle<float> GLASS(230.3f, 23.0f, 30.9f, 27.0f);   /* the display's screen (face mm) */
 
-/* a right-click (or ctrl-click on the Mac) on a control: CC Assignment and Value menus for the parameter (if any);
- * the value never changes until an item is picked. true: the click is the menu's. */
+inline bool isMenuTrigger(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
+
+/* a right-click (or alt-click, or ctrl-click on the Mac) on a control: Lock Param, CC Assignment and Value menus for
+ * the parameter (if any); the value never changes until an item is picked. true: the click is the menu's. */
 static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
                    const std::function<juce::RangedAudioParameter *()> &param)
 {
-    if (!e.mods.isPopupMenu())
+    if (!isMenuTrigger(e))
         return false;
     if (!param)
         return true;
@@ -31,6 +33,8 @@ static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
         return true;
 
     juce::PopupMenu menu;
+    panel->proc.midiCc.addLockMenuItem(menu, p->paramID, 1);
+
     juce::PopupMenu ccSub;
     panel->proc.midiCc.addMenuItems(ccSub, p->paramID, 10000);
     menu.addSubMenu("CC Assignment", ccSub);
@@ -89,7 +93,9 @@ static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
             auto *pnl = safe->findParentComponentOfClass<Panel>();
             if (pnl == nullptr)
                 return;
-            if (selection >= 10000 && selection <= 10128) {
+            if (selection == 1) {
+                pnl->proc.midiCc.applyLockMenuItem(paramId, selection, 1);
+            } else if (selection >= 10000 && selection <= 10128) {
                 pnl->proc.midiCc.applyMenuItem(paramId, selection, 10000);
             } else if (selection >= 20000 && selection < 20000 + (int)vals.size()) {
                 p->beginChangeGesture();
@@ -228,7 +234,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
-        menuClick = e.mods.isPopupMenu();
+        menuClick = isMenuTrigger(e);
         if (menuClick) {
             ccMenu(*this, e, target);
             return;
@@ -251,7 +257,7 @@ public:
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (menuClick || e.mods.isPopupMenu())
+        if (menuClick || isMenuTrigger(e))
             return;                      /* (a right-drag changes nothing) */
         float dy = startY - e.position.y;
         bool fine = e.mods.isShiftDown();
@@ -328,7 +334,7 @@ public:
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override
     {
-        if (endless || e.mods.isPopupMenu())
+        if (endless || isMenuTrigger(e))
             return;
         if (auto *p = target()) {
             p->beginChangeGesture();
@@ -795,16 +801,17 @@ public:
         const int i = juce::jlimit(0, GSEQ_STEPS - 1, (int)((p.x - glass.getX()) / stepW));
         hoverT = held;
         hoverI = i;
-        if (!e.mods.isPopupMenu()) {
+        if (!isMenuTrigger(e)) {
             dragging = true;
             mouseDrag(e);   /* (a click sets the step as a drag does) */
             return;
         }
         const int l = panel.layer(), t = held;
         const int cur = panel.proc.seqCopy(l).gated[t][i];
-        static constexpr int ID_CLEAR = 1000, ID_MID = 1001, ID_CLEAR_TRACK = 2000;
+        static constexpr int ID_LOCK = 999, ID_CLEAR = 1000, ID_MID = 1001, ID_CLEAR_TRACK = 2000;
         juce::PopupMenu m;
         m.addSectionHeader("Track " + juce::String(t + 1) + ", step " + juce::String(i + 1));
+        m.addItem(ID_LOCK, "Lock Param", true, panel.proc.isGatedStepLocked(l, t, i));
         m.addItem(ID_CLEAR, "Clear step (0)", true, cur == 0);
         m.addItem(ID_MID, "Mid value (64)", true, cur == 64);
         m.addItem(GSEQ_RESET, "Reset (track ends here)", true, cur == GSEQ_RESET);
@@ -816,6 +823,10 @@ public:
         m.showMenuAsync(juce::PopupMenu::Options(), [self, l, t, i](int r) {
             if (self == nullptr || r <= 0)
                 return;
+            if (r == ID_LOCK) {
+                self->panel.proc.setGatedStepLocked(l, t, i, !self->panel.proc.isGatedStepLocked(l, t, i));
+                return;
+            }
             if (r == ID_CLEAR_TRACK) {
                 for (int sIdx = 0; sIdx < GSEQ_STEPS; sIdx++)
                     self->panel.proc.command(ReevesProcessor::C_GSTEP, l, t, sIdx, 0);
@@ -828,7 +839,7 @@ public:
     /* the held track's step under the mouse: set from the mouse's height in it */
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (e.mods.isPopupMenu())
+        if (isMenuTrigger(e))
             return;
         const auto p = (e.position + getPosition().toFloat()) / MM + juce::Point<float>(X0, Y0);
         const int i = juce::jlimit(0, GSEQ_STEPS - 1, (int)((p.x - glass.getX()) / stepW));
@@ -1902,8 +1913,10 @@ void Panel::build()
                     entryMenu(oledView->getScreenBounds());
             };
         };
-        button(51.45f, 24.8f, false, "ASSIGN SRC", modPick(MOD_SRC), [this] { return page == P_MOD && item == 1; });
-        button(51.45f, 50.2f, false, "ASSIGN DEST", modPick(MOD_DST), [this] { return page == P_MOD && item == 2; });
+        button(51.45f, 24.8f, false, "ASSIGN SRC", modPick(MOD_SRC), [this] { return page == P_MOD && item == 1; })
+            ->param = [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_SRC); };
+        button(51.45f, 50.2f, false, "ASSIGN DEST", modPick(MOD_DST), [this] { return page == P_MOD && item == 2; })
+            ->param = [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_DST); };
         add<Knob>(Pt(82.05f, 24.8f), [this](int d) {
             modSlot = juce::jlimit(0, 7, modSlot + d);
             openPage(P_MOD, 0);
@@ -1997,8 +2010,12 @@ void Panel::build()
              [this] { return proc.editLayer.load() != 0; }},
             {414.85f, 47.9f, "Front", [this] { showView(0); }, [this] { return view == 0; }},
             {440.15f, 47.9f, "Edit", [this] { showView(editView); }, [this] { return view > 0; }}};
-        for (const auto &b : programs)
-            button(b.x, b.y, true, b.label, b.press, b.on)->labelAt.y = 6.2f;
+        for (const auto &b : programs) {
+            auto *btn = button(b.x, b.y, true, b.label, b.press, b.on);
+            btn->labelAt.y = 6.2f;
+            if (std::string(b.label) == "Split A | B" || std::string(b.label) == "Stack A+B")
+                btn->param = [this] { return proc.pp(G_LAYER_MODE); };
+        }
     }
     building = ON_FRONT;   /* (from here FRONT's own, under the top strip) */
     /* LOW FREQUENCY OSCILLATORS */

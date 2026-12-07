@@ -177,26 +177,58 @@ void ReevesProcessor::command(Cmd c, int layer, int a, int b, int v)
     fifo.finishedWrite(n1 + n2);
 }
 
+bool ReevesProcessor::isGatedStepLocked(int layer, int track, int step) const noexcept
+{
+    if (layer < 0 || layer >= 2 || track < 0 || track >= GSEQ_TRACKS || step < 0 || step >= GSEQ_STEPS)
+        return false;
+    return lockedGatedSteps[(size_t)layer][(size_t)track][(size_t)step].load(std::memory_order_relaxed);
+}
+
+void ReevesProcessor::setGatedStepLocked(int layer, int track, int step, bool locked) noexcept
+{
+    if (layer < 0 || layer >= 2 || track < 0 || track >= GSEQ_TRACKS || step < 0 || step >= GSEQ_STEPS)
+        return;
+    lockedGatedSteps[(size_t)layer][(size_t)track][(size_t)step].store(locked, std::memory_order_relaxed);
+}
+
 /* ------------------------------------------------------------------------------- programs --- */
 void ReevesProcessor::applyProgram(const Program &p, bool toHost)
 {
+    Program kept = p;
     {
         juce::SpinLock::ScopedLockType lock(progLock);
-        pending = p;
-        live = p;
+        for (int l = 0; l < 2; l++) {
+            for (int i = 0; i < NLAYER; i++) {
+                if (midiCc.isLocked(lparam[l][i]->paramID))
+                    kept.layer[l][i] = (int16_t)value(l, i);
+            }
+            for (int t = 0; t < GSEQ_TRACKS; t++) {
+                for (int s = 0; s < GSEQ_STEPS; s++) {
+                    if (isGatedStepLocked(l, t, s))
+                        kept.seq[l].gated[t][s] = live.seq[l].gated[t][s];
+                }
+            }
+        }
+        for (int i = 0; i < NPROGRAM; i++) {
+            if (midiCc.isLocked(pparam[i]->paramID))
+                kept.prog[i] = (int16_t)progValue(i);
+        }
+        pending = kept;
+        live = kept;
     }
     pendingSet.store(true);
     if (toHost) {
         for (int l = 0; l < 2; l++)
             for (int i = 0; i < NLAYER; i++) {
-                if (i == L_SEQ_ON && p.layer[l][L_SEQ_TYPE] == ST_POLY)
+                if (i == L_SEQ_ON && kept.layer[l][L_SEQ_TYPE] == ST_POLY)
                     continue;   /* (the engine keeps PLAY; follow[] shows it) */
                 auto *q = lparam[l][i];
-                q->setValueNotifyingHost(q->convertTo0to1((float)p.layer[l][i]));
+                if (!midiCc.isLocked(q->paramID))
+                    q->setValueNotifyingHost(q->convertTo0to1((float)kept.layer[l][i]));
             }
         for (int i = 0; i < NPROGRAM; i++)
-            if (i != G_EDIT_B)
-                pparam[i]->setValueNotifyingHost(pparam[i]->convertTo0to1((float)p.prog[i]));
+            if (i != G_EDIT_B && !midiCc.isLocked(pparam[i]->paramID))
+                pparam[i]->setValueNotifyingHost(pparam[i]->convertTo0to1((float)kept.prog[i]));
     }
 }
 
@@ -489,6 +521,23 @@ void ReevesProcessor::setEngineProgram(const Program &p)
 {
     const bool restore = restorePlay.exchange(false);
     Program loaded = p;
+    const Program curEngine = engine.program();
+    for (int l = 0; l < 2; l++) {
+        for (int i = 0; i < NLAYER; i++) {
+            if (midiCc.isLocked(lparam[l][i]->paramID))
+                loaded.layer[l][i] = (int16_t)value(l, i);
+        }
+        for (int t = 0; t < GSEQ_TRACKS; t++) {
+            for (int s = 0; s < GSEQ_STEPS; s++) {
+                if (isGatedStepLocked(l, t, s))
+                    loaded.seq[l].gated[t][s] = curEngine.seq[l].gated[t][s];
+            }
+        }
+    }
+    for (int i = 0; i < NPROGRAM; i++) {
+        if (midiCc.isLocked(pparam[i]->paramID))
+            loaded.prog[i] = (int16_t)progValue(i);
+    }
     loaded.prog[G_EDIT_B] = (int16_t)editLayer.load();   /* (SINGLE plays the edited layer, not the stored one) */
     engine.setProgram(loaded);
     if (restore) {
@@ -889,6 +938,14 @@ void ReevesProcessor::getStateInformation(juce::MemoryBlock &destData)
     state.setProperty("uiScale", (double)uiScale.load(), nullptr);
     state.setProperty("uiScaleSet", uiScaleSet.load(), nullptr);
     state.setProperty("editLayer", editLayer.load(), nullptr);
+    juce::StringArray lockedSteps;
+    for (int l = 0; l < 2; l++)
+        for (int t = 0; t < GSEQ_TRACKS; t++)
+            for (int s = 0; s < GSEQ_STEPS; s++)
+                if (isGatedStepLocked(l, t, s))
+                    lockedSteps.add(juce::String(l) + ":" + juce::String(t) + ":" + juce::String(s));
+    if (!lockedSteps.isEmpty())
+        state.setProperty("lockedGatedSteps", lockedSteps.joinIntoString(","), nullptr);
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     auto *pg = xml->createNewChildElement(PROGRAM_TAG);
     programToXml(currentProgram(), *pg);
@@ -909,6 +966,20 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
     auto state = juce::ValueTree::fromXml(*xml);
     midiCc.restoreState(state);
     state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
+    state.removeChild(state.getChildWithName("LockedParams"), nullptr);
+    for (int l = 0; l < 2; l++)
+        for (int t = 0; t < GSEQ_TRACKS; t++)
+            for (int s = 0; s < GSEQ_STEPS; s++)
+                setGatedStepLocked(l, t, s, false);
+    const auto lockedStepsStr = state.getProperty("lockedGatedSteps").toString();
+    if (lockedStepsStr.isNotEmpty()) {
+        for (const auto &tok : juce::StringArray::fromTokens(lockedStepsStr, ",", "")) {
+            const auto parts = juce::StringArray::fromTokens(tok, ":", "");
+            if (parts.size() == 3)
+                setGatedStepLocked(parts[0].getIntValue(), parts[1].getIntValue(), parts[2].getIntValue(), true);
+        }
+        state.removeProperty("lockedGatedSteps", nullptr);
+    }
     program = (int)state.getProperty("program", 0);
     uiScale = (float)(double)state.getProperty("uiScale", 0.75);
     uiScaleSet = (bool)state.getProperty("uiScaleSet", false);

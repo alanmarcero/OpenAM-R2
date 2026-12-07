@@ -59,6 +59,7 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     MidiCcMapping midiCc{apvts};                /* right-click CC mapping: a mapped CC leaves the chart */
     juce::RangedAudioParameter *lp(int layer, int p) const { return lparam[layer][p]; }
+    juce::RangedAudioParameter *pp(int p) const { return pparam[p]; }
     int value(int layer, int p) const;          /* a layer's parameter now (its integer) */
     int progValue(int p) const;
     void setValue(int layer, int p, int v);     /* (from the editor: a gesture, the host told) */
@@ -128,6 +129,8 @@ public:
     void loadBasicProgram();
     bool compare = false;                       /* COMPARE: the stored program heard, the edit kept aside */
     void setCompare(bool on);
+    bool isGatedStepLocked(int layer, int track, int step) const noexcept;
+    void setGatedStepLocked(int layer, int track, int step, bool locked) noexcept;
 
 private:
     rv::Engine engine;
@@ -146,6 +149,7 @@ private:
     mutable juce::SpinLock progLock;
     rv::Program pending, live;                  /* (live: the engine's sequences and chords, for the editor and saves) */
     std::atomic<bool> pendingSet{false};
+    std::array<std::array<std::array<std::atomic<bool>, rv::GSEQ_STEPS>, rv::GSEQ_TRACKS>, 2> lockedGatedSteps{};
     std::atomic<bool> restorePlay{false};       /* state restore: keep PLAY on if saved with PLAY on */
     /* a program change: the engine takes it at once, the timer sets the host's parameters */
     std::atomic<int> pcProgram{-1};
