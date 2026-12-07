@@ -3,6 +3,11 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.1.5
+- Unify parameter locking across every parameter under a single Right/Alt-click `Lock Param` menu item.
+- Add CC Assignment and Value submenus to control right-click menus.
+- Polyphonic unison, DCO/HF/drive audio refinements, LFO amount calibration, and layer fix.
+
 ## 0.1.4
 
 - Fixed 10 UI layout, typography, and readability issues across FRONT and EDIT pages:
