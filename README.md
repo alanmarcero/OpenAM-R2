@@ -18,7 +18,7 @@ All plugins in this collection are in beta. The Windows build is the main releas
 - Per-layer voice engine: two oscillators with SHAPE MOD and hard SYNC, SUB OCTAVE, Gaussian NOISE, Zero-Delay Feedback (TPT) PA397 Curtis OTA low-pass filter (2-pole or 4-pole with AUDIO MOD and per-voice component tolerances), three envelopes, four LFOs, eight modulation slots with audio-rate modulation, onboard effect, clock, arpeggiator, gated sequencer, and poly sequencer.
 - Selectable global polyphony of 8, 16, or 24 voices (12 per layer in Stack and Split modes), plus mono and polyphonic UNISON (2 to 24 voices) with Rev2 KEY MODE, CHORD memory, and UNISON DETUNE.
 - Dedicated '08 mode: programs loaded from Prophet '08 dumps follow the Prophet '08 manual for oscillator shapes, OSC SLOP scaling, glide, LFO rates, modulation destinations, and unison behavior.
-- Two-page interface: FRONT replicates the Rev2 desktop module with OLED display, sequencer controls, and rotary encoders; EDIT spreads every parameter of Layer A or B across three tabbed views.
+- Two-page interface: FRONT replicates the Rev2 panel with OLED display, sequencer controls, and rotary encoders; EDIT spreads every parameter of Layer A or B across three tabbed views. Both pages sit above a Prophet Rev2 61-key onscreen keyboard (C2-C7) with full-height walnut end cheeks and matte-black knurled PITCH and MOD wheels.
 - Right-click or Alt-click any control for Lock Param, CC Assignment, and Value submenus.
 
 ## Screenshots

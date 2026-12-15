@@ -1,6 +1,6 @@
 # OpenAM-R2 editor
 
-The editor draws at 1864 x 714 (1:1 scale) and resizes in the host at a fixed aspect ratio. The window opens at
+The editor draws at 1864 x 980 (1:1 scale) and resizes in the host at a fixed aspect ratio. The window opens at
 0.75. These pictures come from `OpenAMR2Shot`, which draws the editor without a window.
 
 ![FRONT page with program 2-001](screenshots/preview.png)

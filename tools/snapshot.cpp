@@ -636,6 +636,39 @@ int main(int argc, char **argv)
         std::printf("  %d of %d parameters have a control that moves them\n", (int)(nParams - missing), (int)nParams);
         check(missing == 0 && nParams == 2 * rv::NLAYER + rv::NPROGRAM + 5,
               "every parameter (both layers', the program's three, the plugin's five) has a control");
+        auto *pw = panel->findChildWithID("wheel:pitch");
+        auto *mw = panel->findChildWithID("wheel:mod");
+        auto *kb = panel->findChildWithID("keyboard:rev2");
+        check(pw != nullptr && mw != nullptr && kb != nullptr, "pitch wheel, mod wheel, and 61-key keyboard exist");
+        if (pw != nullptr && mw != nullptr && kb != nullptr) {
+            pw->mouseDown(mouseAt(*pw, 0.0f, false));
+            pw->mouseDrag(mouseAt(*pw, 50.0f, true));
+            const float bent = proc.pitchBendNow.load();
+            pw->mouseUp(mouseAt(*pw, 50.0f, false));
+            check(bent > 0.25f && std::abs(proc.pitchBendNow.load()) < 0.01f,
+                  "pitch wheel bends up on drag and spring-returns to center on release");
+
+            mw->mouseDown(mouseAt(*mw, 0.0f, false));
+            mw->mouseDrag(mouseAt(*mw, 60.0f, true));
+            mw->mouseUp(mouseAt(*mw, 60.0f, false));
+            const float modHeld = proc.modWheelNow.load();
+            mw->mouseDoubleClick(mouseAt(*mw, 0.0f, false));
+            check(modHeld > 0.25f && proc.modWheelNow.load() < 0.01f,
+                  "mod wheel holds value on release and resets on double-click");
+
+            const auto t = juce::Time::getCurrentTime();
+            const juce::Point<float> keyPt((float)kb->getWidth() * 0.42f, (float)kb->getHeight() * 0.82f);
+            const auto src = juce::Desktop::getInstance().getMainMouseSource();
+            const auto left = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier);
+            kb->mouseDown(juce::MouseEvent(src, keyPt, left, 0.0f, 0, 0, 0, 0, kb, kb, t, keyPt, t, 1, false));
+            float kbPeak = 0.0f;
+            for (int b = 0; b < 30; b++)
+                kbPeak = juce::jmax(kbPeak, block({}));
+            kb->mouseUp(juce::MouseEvent(src, keyPt, left, 0.0f, 0, 0, 0, 0, kb, kb, t, keyPt, t, 1, false));
+            for (int b = 0; b < 10; b++)
+                block({});
+            check(kbPeak > 0.01f, "clicking the 61-key keyboard sounds audio through processBlock");
+        }
     }
     {
         /* every factory name, parameter name and value text in its slots, through ReevesPanel::fit as line() draws
@@ -789,6 +822,9 @@ int main(int argc, char **argv)
         proc.setProgValue(rv::G_LAYER_MODE, rv::LM_STACK);
         panel->lfoSel = 0;
         panel->touch(l, rv::L_CUTOFF);
+        proc.modWheelNow = 0.55f;
+        for (const int n : {48, 55, 59, 62, 64})
+            proc.keyboardState.noteOn(1, n, 0.85f);
     }
     for (int l = 0; l < 2; l++) {                /* (the moving lights still: full when lit, else dark) */
         for (auto &v : proc.lfoNow[l])

@@ -399,7 +399,7 @@ void drawLed(juce::Graphics &g, juce::Point<float> c, float level)
 void drawFace(juce::Graphics &g)
 {
     using namespace juce;
-    const float right = 506.0f, bottom = 197.0f;
+    const float right = 506.0f, bottom = 271.2f;
     g.setColour(col::gap);
     g.fillRect(Rectangle<float>(X0, Y0, right - X0, bottom - Y0));
     /* the end cheeks, oiled mahogany: both lit from the top left with broad ribbon grain and open pores */
@@ -428,7 +428,7 @@ void drawFace(juce::Graphics &g)
             g.setColour((dark ? col::grainDark : col::grainLight).withAlpha(a));
             g.strokePath(p, PathStrokeType(0.25f + rnd.nextFloat() * 0.55f));
         }
-        for (int i = 0; i < 380; i++) {
+        for (int i = 0; i < 520; i++) {
             g.setColour(col::pore.withAlpha(0.16f + 0.24f * rnd.nextFloat()));
             const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getY() + rnd.nextFloat() * r.getHeight();
             g.fillRect(x, y, 0.07f, 0.35f + rnd.nextFloat() * 1.1f);
@@ -471,5 +471,129 @@ void drawFace(juce::Graphics &g)
     g.setColour(Colours::black.withAlpha(0.3f));
     g.fillRect(snapped(g, {0.6f, FACE_H - 0.3f, FACE_W - 1.2f, 0.3f}));
     g.fillRect(snapped(g, {FACE_W - 0.3f, 0.6f, 0.3f, FACE_H - 1.2f}));
+}
+
+void drawKeyboardDeck(juce::Graphics &g, juce::Rectangle<float> pitchSlot, juce::Rectangle<float> modSlot,
+                      juce::Rectangle<float> kbWell)
+{
+    using namespace juce;
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const Rectangle<float> deck(0.0f, FACE_H + 1.0f, FACE_W, 73.2f);
+    g.setGradientFill(ColourGradient(col::face.darker(0.14f), 0.0f, deck.getY(), col::face.darker(0.35f), 0.0f, deck.getBottom(), false));
+    g.fillRoundedRectangle(deck, 1.0f);
+    if (!get().grain.isNull()) {
+        Graphics::ScopedSaveState ss(g);
+        g.setFillType(FillType(get().grain, AffineTransform::scale(1.0f / sc).translated(X0, Y0)));
+        g.fillRoundedRectangle(deck, 1.0f);
+    }
+    g.setColour(Colours::white.withAlpha(0.06f));
+    g.fillRect(snapped(g, {0.6f, deck.getY(), FACE_W - 1.2f, 0.3f}));
+    g.fillRect(snapped(g, {0.0f, deck.getY() + 0.6f, 0.3f, deck.getHeight() - 1.2f}));
+    g.setColour(Colours::black.withAlpha(0.38f));
+    g.fillRect(snapped(g, {0.6f, deck.getBottom() - 0.35f, FACE_W - 1.2f, 0.35f}));
+    g.fillRect(snapped(g, {FACE_W - 0.3f, deck.getY() + 0.6f, 0.3f, deck.getHeight() - 1.2f}));
+
+    // Subtle Sequential left-hand wheel bay plate & clean white silkscreened center/range ticks
+    const auto bay = snapped(g, {5.2f, deck.getY() + 3.2f, 57.6f, deck.getHeight() - 6.8f});
+    g.setColour(Colours::black.withAlpha(0.22f));
+    g.fillRoundedRectangle(bay, 1.4f);
+    g.setColour(Colours::white.withAlpha(0.07f));
+    g.drawRoundedRectangle(bay.reduced(0.15f), 1.3f, 0.28f);
+
+    // Center detent ticks flanking PITCH wheel, min/max reference ticks beside MOD wheel
+    g.setColour(col::ink.withAlpha(0.75f));
+    const float pCy = pitchSlot.getCentreY();
+    g.fillRect(snapped(g, {pitchSlot.getX() - 3.0f, pCy - 0.25f, 2.0f, 0.5f}));
+    g.fillRect(snapped(g, {pitchSlot.getRight() + 1.0f, pCy - 0.25f, 2.0f, 0.5f}));
+    for (const float fy : {0.14f, 0.5f, 0.86f}) {
+        const float y = modSlot.getY() + modSlot.getHeight() * fy;
+        g.fillRect(snapped(g, {modSlot.getRight() + 1.1f, y - 0.22f, fy == 0.5f ? 1.4f : 2.0f, 0.44f}));
+    }
+
+    // Authentic Sequential Saira Bold wheel legends directly beneath each slot
+    const float labelY = pitchSlot.getBottom() + 4.4f;
+    drawPrint(g, "PITCH", Role::label, {pitchSlot.getCentreX(), labelY});
+    drawPrint(g, "MOD", Role::label, {modSlot.getCentreX(), labelY});
+
+    // Recessed Fatar keybed opening
+    const auto kbFrame = snapped(g, kbWell.expanded(0.95f));
+    g.setColour(col::gap);
+    g.fillRoundedRectangle(kbFrame, 1.0f);
+    g.setColour(Colours::white.withAlpha(0.11f));
+    g.fillRect(snapped(g, {kbFrame.getX() + 0.6f, kbFrame.getBottom() - 0.22f, kbFrame.getWidth() - 1.2f, 0.22f}));
+}
+
+void drawRev2Wheel(juce::Graphics &g, juce::Rectangle<float> slot, float value, bool isPitch, bool dragging)
+{
+    using namespace juce;
+    const auto well = snapped(g, slot);
+    const float v = jlimit(0.0f, 1.0f, value);
+
+    // Beveled Sequential matte-black steel cutout
+    const auto outer = well.expanded(0.95f);
+    g.setColour(Colour(0xff0b0b0d));
+    g.fillRoundedRectangle(outer, 1.4f);
+    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.85f), outer.getX(), outer.getY(),
+                                     Colours::white.withAlpha(0.14f), outer.getRight(), outer.getBottom(), false));
+    g.drawRoundedRectangle(outer.reduced(0.15f), 1.3f, 0.3f);
+
+    g.setColour(Colour(0xff040405));
+    g.fillRoundedRectangle(well, 0.95f);
+
+    // Authentic Prophet Rev2 non-backlit matte charcoal-black knurled cylindrical wheel
+    {
+        Graphics::ScopedSaveState ss(g);
+        Path clip;
+        clip.addRoundedRectangle(well.reduced(0.25f), 0.85f);
+        g.reduceClipRegion(clip);
+
+        const auto drum = well.reduced(1.1f, 0.8f);
+        ColourGradient vert(Colour(0xff101113), drum.getX(), drum.getY(), Colour(0xff0d0e10), drum.getX(), drum.getBottom(), false);
+        vert.addColour(0.22, Colour(0xff2c2d31));
+        vert.addColour(0.46, Colour(0xff42444a));
+        vert.addColour(0.72, Colour(0xff212226));
+        g.setGradientFill(vert);
+        g.fillRoundedRectangle(drum, 0.8f);
+
+        // Subtle cylindrical side contour (top-left light source)
+        ColourGradient horiz(Colours::white.withAlpha(0.12f), drum.getX(), drum.getCentreY(),
+                             Colours::black.withAlpha(0.42f), drum.getRight(), drum.getCentreY(), false);
+        horiz.addColour(0.22, Colours::white.withAlpha(0.03f));
+        horiz.addColour(0.75, Colours::black.withAlpha(0.16f));
+        g.setGradientFill(horiz);
+        g.fillRoundedRectangle(drum, 0.8f);
+
+        // Fine Sequential horizontal knurled traction ribs moving with wheel angle
+        const float travelAngle = (v - 0.5f) * 1.18f;
+        for (int i = -14; i <= 14; i++) {
+            const float a = (float)i * 0.105f - travelAngle;
+            if (std::abs(a) > 1.42f)
+                continue;
+            const float ry = drum.getCentreY() + std::sin(a) * drum.getHeight() * 0.48f;
+            const float cosA = std::cos(a);
+            g.setColour(Colours::black.withAlpha(0.46f * cosA));
+            g.fillRect(drum.getX() + 0.45f, ry, drum.getWidth() - 0.9f, 0.34f);
+            g.setColour(Colours::white.withAlpha(0.09f * cosA));
+            g.fillRect(drum.getX() + 0.45f, ry + 0.34f, drum.getWidth() - 0.9f, 0.24f);
+        }
+
+        // Sculpted Sequential concave center finger recess with crisp silver-white position index bar
+        const float notchY = drum.getBottom() - drum.getHeight() * (0.16f + 0.68f * v);
+        const auto notch = Rectangle<float>(drum.getWidth() - 0.5f, 4.4f).withCentre({drum.getCentreX(), notchY});
+        ColourGradient nGrad(Colour(0xff08080a), notch.getX(), notch.getY(), Colour(0xff4a4c52), notch.getX(), notch.getBottom(), false);
+        nGrad.addColour(0.45, Colour(0xff141518));
+        g.setGradientFill(nGrad);
+        g.fillRoundedRectangle(notch, 0.9f);
+        g.setColour(dragging ? col::litMid : (isPitch ? col::ink.withAlpha(0.86f) : col::ink.withAlpha(0.68f)));
+        g.fillRect(notch.getX() + 0.9f, notchY - 0.32f, notch.getWidth() - 1.8f, 0.64f);
+        g.setColour(Colours::black.withAlpha(0.62f));
+        g.drawRoundedRectangle(notch, 0.9f, 0.22f);
+
+        // Deep cylindrical shadow gradient at top & bottom of recessed trough
+        g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.82f), 0.0f, well.getY(), Colours::transparentBlack, 0.0f, well.getY() + 7.5f, false));
+        g.fillRect(well.withHeight(7.5f));
+        g.setGradientFill(ColourGradient(Colours::transparentBlack, 0.0f, well.getBottom() - 7.5f, Colours::black.withAlpha(0.86f), 0.0f, well.getBottom(), false));
+        g.fillRect(well.withTop(well.getBottom() - 7.5f));
+    }
 }
 } // namespace rvui

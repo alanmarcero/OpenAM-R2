@@ -753,9 +753,11 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
             played = -1;
         else   /* (velocity from MIDI skips the global velocity curve: Sequential support, one source) */
             engine.noteOn(played, m.getFloatVelocity());
-    } else if (m.isPitchWheel())   /* estimate: the bend, both pressures and the CCs below act linearly */
-        engine.bend((float)(m.getPitchWheelValue() - 8192) / 8192.0f);
-    else if (m.isChannelPressure())
+    } else if (m.isPitchWheel()) {   /* estimate: the bend, both pressures and the CCs below act linearly */
+        const float bend = (float)(m.getPitchWheelValue() - 8192) / 8192.0f;
+        engine.bend(bend);
+        pitchBendNow.store(bend, std::memory_order_relaxed);
+    } else if (m.isChannelPressure())
         engine.pressure((float)m.getChannelPressureValue() / 127.0f);
     else if (m.isAftertouch()) {
         if (const int note = keyNote[(size_t)m.getNoteNumber()]; note >= 0)   /* (the key after TRANSPOSE) */
@@ -777,7 +779,10 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         switch (cc) {
         case 0: bankMsb = raw; break;
         case 32: bankLsb = raw; break;
-        case 1: engine.modWheel(v); break;
+        case 1:
+            engine.modWheel(v);
+            modWheelNow.store(v, std::memory_order_relaxed);
+            break;
         case 2: engine.breath(v); break;
         case 4: engine.foot(v); break;
         case 7: midiVolume.store(v); break;
@@ -794,6 +799,8 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         case 121:                                 /* the guide: every controller to 0, MIDI volume to full */
             engine.bend(0.0f);
             engine.modWheel(0.0f);
+            pitchBendNow.store(0.0f, std::memory_order_relaxed);
+            modWheelNow.store(0.0f, std::memory_order_relaxed);
             engine.pressure(0.0f);
             for (int note = 0; note < 128; note++)
                 engine.polyPressure(note, 0.0f);
@@ -864,6 +871,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
             case C_PANIC:
                 engine.panic();
                 keysUp();
+                keyboardState.allNotesOff(0);
                 break;
             default: break;
             }
