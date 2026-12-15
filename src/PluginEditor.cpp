@@ -2728,4 +2728,5 @@ void ReevesEditor::resized()
     proc.uiScale = s;
     proc.uiScaleSet = true;
     winsize::remember("OpenAM-R2", (double)s);
+    proc.markSessionStateDirty();
 }

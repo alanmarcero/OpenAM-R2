@@ -144,6 +144,7 @@ ReevesProcessor::ReevesProcessor()
     loadUserPrograms();
     live = factory()[0];
     applyProgram(factory()[0], true);
+    lastSession.initialize();
     startTimerHz(30);
 }
 
@@ -175,6 +176,8 @@ void ReevesProcessor::command(Cmd c, int layer, int a, int b, int v)
     else if (n2 > 0)
         cmds[(size_t)s2] = {(int)c, layer, a, b, v};
     fifo.finishedWrite(n1 + n2);
+    if (c == C_GSTEP || c == C_CHORD || c == C_RECORD || c == C_REST || c == C_TIE || c == C_BACK)
+        lastSession.markDirty();
 }
 
 bool ReevesProcessor::isGatedStepLocked(int layer, int track, int step) const noexcept
@@ -189,6 +192,7 @@ void ReevesProcessor::setGatedStepLocked(int layer, int track, int step, bool lo
     if (layer < 0 || layer >= 2 || track < 0 || track >= GSEQ_TRACKS || step < 0 || step >= GSEQ_STEPS)
         return;
     lockedGatedSteps[(size_t)layer][(size_t)track][(size_t)step].store(locked, std::memory_order_relaxed);
+    lastSession.markDirty();
 }
 
 /* ------------------------------------------------------------------------------- programs --- */
@@ -241,7 +245,8 @@ void ReevesProcessor::setCurrentProgram(int index)
     editLayer = 0;                              /* a recalled program edits layer A (the guide, p.6) */
     restorePlay.store(false);
     applyProgram(index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)].program, true);
-    updateHostDisplay(ChangeDetails().withProgramChanged(true));
+    updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
+    lastSession.markDirty();
 }
 
 const juce::String ReevesProcessor::getProgramName(int index)
@@ -268,8 +273,12 @@ juce::String ReevesProcessor::programName() const
 }
 void ReevesProcessor::setProgramName(const juce::String &n)
 {
-    juce::SpinLock::ScopedLockType lock(progLock);
-    std::snprintf(live.name, NAME_LEN, "%s", n.substring(0, NAME_LEN - 1).toRawUTF8());
+    {
+        juce::SpinLock::ScopedLockType lock(progLock);
+        std::snprintf(live.name, NAME_LEN, "%s", n.substring(0, NAME_LEN - 1).toRawUTF8());
+    }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession.markDirty();
 }
 SeqData ReevesProcessor::seqCopy(int l) const
 {
@@ -315,6 +324,8 @@ void ReevesProcessor::setCompare(bool on)
         restorePlay.store(false);
         applyProgram(editKept, true);
     }
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession.markDirty();
 }
 
 void ReevesProcessor::loadBasicProgram()
@@ -324,6 +335,8 @@ void ReevesProcessor::loadBasicProgram()
     compare = false;
     restorePlay.store(false);
     applyProgram(p, true);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    lastSession.markDirty();
 }
 
 juce::File ReevesProcessor::programFolder()
@@ -954,47 +967,58 @@ void ReevesProcessor::getStateInformation(juce::MemoryBlock &destData)
 
 void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
 {
+    if (lastSession.shouldIgnoreIncomingState())
+        return;
+
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (!xml || !xml->hasTagName(apvts.state.getType()))
         return;
-    Program p;
-    bool hasProg = false;
-    if (auto *pg = xml->getChildByName(PROGRAM_TAG)) {
-        hasProg = programFromXml(*pg, p);
-        xml->removeChildElement(pg, true);
-    }
-    auto state = juce::ValueTree::fromXml(*xml);
-    midiCc.restoreState(state);
-    state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
-    state.removeChild(state.getChildWithName("LockedParams"), nullptr);
-    for (int l = 0; l < 2; l++)
-        for (int t = 0; t < GSEQ_TRACKS; t++)
-            for (int s = 0; s < GSEQ_STEPS; s++)
-                setGatedStepLocked(l, t, s, false);
-    const auto lockedStepsStr = state.getProperty("lockedGatedSteps").toString();
-    if (lockedStepsStr.isNotEmpty()) {
-        for (const auto &tok : juce::StringArray::fromTokens(lockedStepsStr, ",", "")) {
-            const auto parts = juce::StringArray::fromTokens(tok, ":", "");
-            if (parts.size() == 3)
-                setGatedStepLocked(parts[0].getIntValue(), parts[1].getIntValue(), parts[2].getIntValue(), true);
+
+    {
+        auto suppressDirty = lastSession.suppressMarkingDirty();
+
+        Program p;
+        bool hasProg = false;
+        if (auto *pg = xml->getChildByName(PROGRAM_TAG)) {
+            hasProg = programFromXml(*pg, p);
+            xml->removeChildElement(pg, true);
         }
-        state.removeProperty("lockedGatedSteps", nullptr);
-    }
-    program = (int)state.getProperty("program", 0);
-    uiScale = (float)(double)state.getProperty("uiScale", 0.75);
-    uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
-    editLayer = (int)state.getProperty("editLayer", 0);
-    apvts.replaceState(state);
-    if (hasProg) {
-        /* the parameters came with the state; the sequences, chords and name with the program */
+        auto state = juce::ValueTree::fromXml(*xml);
+        midiCc.restoreState(state);
+        state.removeChild(state.getChildWithName("MidiCcMappings"), nullptr);
+        state.removeChild(state.getChildWithName("LockedParams"), nullptr);
         for (int l = 0; l < 2; l++)
-            for (int i = 0; i < NLAYER; i++)
-                p.layer[l][i] = (int16_t)value(l, i);
-        for (int i = 0; i < NPROGRAM; i++)
-            p.prog[i] = (int16_t)progValue(i);
-        restorePlay.store(true);
-        applyProgram(p, false);
+            for (int t = 0; t < GSEQ_TRACKS; t++)
+                for (int s = 0; s < GSEQ_STEPS; s++)
+                    setGatedStepLocked(l, t, s, false);
+        const auto lockedStepsStr = state.getProperty("lockedGatedSteps").toString();
+        if (lockedStepsStr.isNotEmpty()) {
+            for (const auto &tok : juce::StringArray::fromTokens(lockedStepsStr, ",", "")) {
+                const auto parts = juce::StringArray::fromTokens(tok, ":", "");
+                if (parts.size() == 3)
+                    setGatedStepLocked(parts[0].getIntValue(), parts[1].getIntValue(), parts[2].getIntValue(), true);
+            }
+            state.removeProperty("lockedGatedSteps", nullptr);
+        }
+        program = juce::jlimit(0, juce::jmax(0, programCount() - 1), (int)state.getProperty("program", 0));
+        compare = false;
+        uiScale = (float)(double)state.getProperty("uiScale", 0.75);
+        uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
+        editLayer = (int)state.getProperty("editLayer", 0);
+        apvts.replaceState(state);
+        if (hasProg) {
+            /* the parameters came with the state; the sequences, chords and name with the program */
+            for (int l = 0; l < 2; l++)
+                for (int i = 0; i < NLAYER; i++)
+                    p.layer[l][i] = (int16_t)value(l, i);
+            for (int i = 0; i < NPROGRAM; i++)
+                p.prog[i] = (int16_t)progValue(i);
+            restorePlay.store(true);
+            applyProgram(p, false);
+        }
     }
+
+    lastSession.onExternalStateRestored();
 }
 
 juce::AudioProcessorEditor *ReevesProcessor::createEditor() { return new ReevesEditor(*this); }
