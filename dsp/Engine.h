@@ -47,8 +47,35 @@ public:
     void setProgramParam(int p, int v);
     void setVoices(int n);                       /* 8, 16 or 24 */
     void setQuality(int q) { quality = q ? 1 : 0; }   /* 1 HIGH: the filters at 4x; 0 ECO: at 2x */
+    void setQualityOverride(int q) { qualityOverride = q; } /* -1 = APVTS, 0 = 1x, 1 = 2x, 2 = 4x */
     void setVolume(float v) { vol = volumeGain(v); }
+    void setVintageDriftScale(float s) { vintageDriftScale = clampf(s, 0.0f, 2.0f); }
+    void setStereoVoiceSpread(float s) { stereoVoiceSpread = clampf(s, 0.0f, 1.0f); }
+    void setBendRangeOverride(int semis) { bendRangeOverride = semis < 0 ? 0 : (semis > 48 ? 48 : semis); }
+    void setPolyLimitOverride(int lim) { polyLimitOverride = lim < 0 ? 0 : (lim > MAXV ? MAXV : lim); }
+    void setVoiceStealMode(int mode) { voiceStealMode = mode; }
+    void setMicrotuning(const float *cents128, float masterCents, bool custom)
+    {
+        masterTuneCents = masterCents;
+        useCustomTuning = custom && cents128 != nullptr;
+        if (useCustomTuning)
+            std::memcpy(tuningCents, cents128, sizeof(tuningCents));
+    }
     int voiceCount() const { return nVoices; }
+
+    struct MidiOutEvent {
+        uint8_t status = 0, d1 = 0, d2 = 0;
+        int sampleOffset = 0;
+    };
+    static constexpr int MAX_MIDI_OUT = 128;
+    int drainMidiOut(MidiOutEvent *dst, int maxCount)
+    {
+        const int n = std::min(midiOutCount, maxCount);
+        for (int i = 0; i < n; ++i)
+            dst[i] = midiOutBuf[i];
+        midiOutCount = 0;
+        return n;
+    }
 
     void noteOn(int note, float vel);            /* vel 0..1 */
     void noteOff(int note);
@@ -67,6 +94,7 @@ public:
     void host(bool playing, double ppq, double bpm, bool sync);
 
     void render(float *L, float *R, int n);
+    void renderMulti(float *L, float *R, float *lAL, float *lAR, float *lBL, float *lBR, int n);
 
     /* the panel's buttons that act on the engine */
     void seqPlay(int layer, bool on);            /* the poly sequencer's PLAY */
@@ -200,8 +228,38 @@ private:
     bool hostPlaying = false, hostSync = true;
     double hostPpq = 0.0, hostBpm = 120.0;
     float bufL[2][CH] = {}, bufR[2][CH] = {};
+    float layerOutL[2][CH] = {}, layerOutR[2][CH] = {};
     float outL[CH] = {}, outR[CH] = {};
     int gpos = CH;
+    int renderSampleCursor = 0;
+
+    float vintageDriftScale = 1.0f;
+    float stereoVoiceSpread = 0.0f;
+    int bendRangeOverride = 0;
+    int polyLimitOverride = 0;
+    int voiceStealMode = 0;
+    int qualityOverride = -1;
+    float masterTuneCents = 0.0f;
+    bool useCustomTuning = false;
+    float tuningCents[128] = {};
+    MidiOutEvent midiOutBuf[MAX_MIDI_OUT] = {};
+    int midiOutCount = 0;
+    void pushMidiOut(uint8_t status, uint8_t d1, uint8_t d2)
+    {
+        if (midiOutCount < MAX_MIDI_OUT)
+            midiOutBuf[midiOutCount++] = {status, d1, d2, renderSampleCursor};
+    }
+    float tuneOffsetSemis(float midiNote) const
+    {
+        float semis = masterTuneCents * 0.01f;
+        if (!useCustomTuning)
+            return semis;
+        const int lo = std::max(0, std::min(127, (int)std::floor(midiNote)));
+        const int hi = std::min(127, lo + 1);
+        const float frac = clampf(midiNote - (float)lo, 0.0f, 1.0f);
+        const float c = tuningCents[lo] + (tuningCents[hi] - tuningCents[lo]) * frac;
+        return semis + (c - midiNote * 100.0f) * 0.01f;
+    }
 
     /* parts */
     int cap(int layer) const;

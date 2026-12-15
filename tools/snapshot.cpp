@@ -537,12 +537,112 @@ int main(int argc, char **argv)
         check(nrpn == 52 && held < 1e-4f,
               "NRPN 16383 on, key 64 and off move the sequence to 52, and the key is silent; a key after does not");
     }
+    {
+        /* Phase 0 & Suite regression checks: OOB PC bounds-check, CC 120/123 panic with CC mappings,
+         * CC 121 clears midiCc performance overrides, param lock blocks CC chart, Layer A/B copy+swap,
+         * Undo/Redo, A/B Compare, ExtendedSettings state round-trip, PatchBankManager, Arp MIDI Out. */
+        proc.setCurrentProgram(3);
+        proc.editLayer = 1;
+        send({juce::MidiMessage::controllerEvent(1, 0, 12), juce::MidiMessage::controllerEvent(1, 32, 12),
+              juce::MidiMessage::programChange(1, 127)});
+        check(proc.getCurrentProgram() == 3 && proc.editLayer.load() == 1,
+              "out-of-bounds MIDI program change does not mutate editLayer or program");
+        send({juce::MidiMessage::controllerEvent(1, 0, 0), juce::MidiMessage::controllerEvent(1, 32, 0)});
+        proc.editLayer = 0;
+
+        /* CC 120/123 still silence audio even if mapped to a parameter, and CC 121 clears performance override */
+        const auto cutId = ReevesProcessor::layerId(0, rv::L_CUTOFF);
+        proc.loadBasicProgram();
+        proc.setValue(0, rv::L_CUTOFF, 100);
+        proc.midiCc.assignCc(cutId, 120);
+        send({juce::MidiMessage::noteOn(1, 60, (juce::uint8)110)});
+        for (int b = 0; b < 6; ++b) block({});
+        send({juce::MidiMessage::controllerEvent(1, 120, 0)});
+        const float afterPanic = block({});
+        proc.midiCc.assignCc(cutId, 71);
+        ccs({{71, 20}});
+        const int overridden = proc.value(0, rv::L_CUTOFF);
+        ccs({{121, 0}});
+        const int resetVal = proc.value(0, rv::L_CUTOFF);
+        proc.midiCc.assignCc(cutId, -1);
+        check(afterPanic < 1e-5f && overridden != 100 && resetVal == 100,
+              "CC 120 panic runs even when mapped and CC 121 clears midiCc performance overrides");
+
+        /* Parameter lock blocks CC chart writes */
+        proc.setValue(0, rv::L_CUTOFF, 90);
+        proc.midiCc.setLocked(cutId, true);
+        ccs({{102, 127}});
+        const bool lockedHeld = proc.value(0, rv::L_CUTOFF) == 90;
+        proc.midiCc.setLocked(cutId, false);
+        check(lockedHeld, "locked parameter ignores hardware CC chart writes");
+
+        /* Layer A <-> B copy & swap */
+        proc.loadBasicProgram();
+        proc.setValue(0, rv::L_CUTOFF, 42);
+        proc.setValue(1, rv::L_CUTOFF, 133);
+        proc.copyLayer(0, 1);
+        const bool copiedOk = proc.value(1, rv::L_CUTOFF) == 42;
+        proc.setValue(1, rv::L_CUTOFF, 111);
+        proc.swapLayers();
+        const bool swappedOk = proc.value(0, rv::L_CUTOFF) == 111 && proc.value(1, rv::L_CUTOFF) == 42;
+        check(copiedOk && swappedOk, "Layer copy A->B and swap A<->B preserve layer parameters");
+
+        /* Undo / Redo + A/B Compare + ExtendedSettings round-trip */
+        proc.undoMgr.reset(proc.currentProgram().name[0] ? juce::MemoryBlock() : juce::MemoryBlock());
+        proc.setCurrentProgram(0);
+        proc.setValue(0, rv::L_CUTOFF, 55);
+        proc.setValue(0, rv::L_CUTOFF, 120);
+        const bool didUndo = proc.performUndo() && proc.value(0, rv::L_CUTOFF) == 55;
+        const bool didRedo = proc.performRedo() && proc.value(0, rv::L_CUTOFF) == 120;
+        check(didUndo && didRedo, "Undo and Redo round-trip discrete parameter edits");
+
+        proc.selectAbSlot(0);
+        proc.setValue(0, rv::L_CUTOFF, 33);
+        proc.selectAbSlot(1);
+        proc.setValue(0, rv::L_CUTOFF, 144);
+        proc.selectAbSlot(0);
+        const bool abOk = proc.value(0, rv::L_CUTOFF) == 33;
+        auto es = proc.extendedSettings;
+        es.rt.ignoreProgramChange = true;
+        es.rt.limiterMode = static_cast<int>(suite::SafetyLimiter::Mode::Brickwall);
+        es.rt.postFx.enabled = true;
+        proc.applyExtendedSettings(es);
+        juce::MemoryBlock st;
+        proc.getStateInformation(st);
+        es.rt.ignoreProgramChange = false;
+        es.rt.postFx.enabled = false;
+        proc.applyExtendedSettings(es);
+        proc.setStateInformation(st.getData(), (int)st.getSize());
+        const bool extRestored = proc.extendedSettings.rt.ignoreProgramChange
+            && proc.extendedSettings.rt.limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Brickwall)
+            && proc.extendedSettings.rt.postFx.enabled;
+        es.rt.ignoreProgramChange = false;
+        es.rt.limiterMode = static_cast<int>(suite::SafetyLimiter::Mode::SoftClip);
+        es.rt.postFx.enabled = false;
+        proc.applyExtendedSettings(es);
+        check(abOk && extRestored, "A/B compare and ExtendedSettings round-trip through DAW state");
+
+        /* Arp MIDI Output emitted in processBlock */
+        proc.loadBasicProgram();
+        proc.setValue(0, rv::L_ARP_ON, 1);
+        juce::MidiBuffer arpMidi;
+        arpMidi.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), 0);
+        buf.clear();
+        proc.processBlock(buf, arpMidi);
+        int outNotes = 0;
+        for (const auto meta : arpMidi)
+            if (meta.getMessage().isNoteOn())
+                ++outNotes;
+        proc.command(ReevesProcessor::C_PANIC);
+        block({});
+        check(outNotes > 0, "arpeggiator emits MIDI Note-On events on plugin MIDI output");
+    }
     std::printf("host checks: %d failed\n", fails);
 
     if (num.size() > 2)                          /* (after the host checks, which leave layer A) */
         proc.editLayer = (int)num[2];
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
-    ed->setSize(ReevesPanel::W, ReevesPanel::H);
+    ed->setSize(ReevesPanel::W, ReevesPanel::H + ReevesEditor::kToolbarH + ReevesEditor::kHoverBarH);
     ReevesPanel *panel = nullptr;
     for (auto *c : ed->getChildren())            /* (the zoom's and the tips' parts come first) */
         if (auto *p = dynamic_cast<ReevesPanel *>(c))

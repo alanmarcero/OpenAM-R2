@@ -9,10 +9,20 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
+#include <memory>
 #include "Engine.h"
 #include "Rev2Midi.h"
+#include "suite/AbSlots.h"
+#include "suite/ExtendedSettings.h"
 #include "suite/LastSessionState.h"
+#include "suite/LockFreeQueue.h"
 #include "suite/MidiCcMapping.h"
+#include "suite/ParameterUndo.h"
+#include "suite/PatchBankManager.h"
+#include "suite/PostFxRack.h"
+#include "suite/SafetyLimiter.h"
+#include "suite/StandaloneAudioBridge.h"
+#include "suite/WavDragButton.h"
 
 /* the '08 bank in presets/ */
 constexpr int NFACTORY = 128;
@@ -42,7 +52,7 @@ public:
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "OpenAM-R2"; }
     bool acceptsMidi() const override { return true; }
-    bool producesMidi() const override { return false; }
+    bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 10.0; }
 
@@ -141,7 +151,66 @@ public:
     void markSessionStateDirty() noexcept { lastSession.markDirty(); }
     suite::LastSessionState &lastSessionForTesting() noexcept { return lastSession; }
 
+    /* Layer A/B copy & swap */
+    void copyLayer(int fromLayer, int toLayer);
+    void swapLayers();
+
+    /* Suite workflow: Extended Settings, Patch Bank, Undo/Redo, A/B, Audition, Drag-to-DAW */
+    suite::ExtendedSettings extendedSettings;
+    suite::PatchBankManager patchBank{"OpenAM-R2"};
+    suite::StateUndoManager undoMgr;
+    suite::AbCompareSlots abSlots;
+
+    void applyExtendedSettings(const suite::ExtendedSettings &s);
+    const suite::MtsEspClient &mtsEspClient() const noexcept { return mtsClient; }
+    void loadScalaFile(const juce::File &f);
+    void loadKbmFile(const juce::File &f);
+    void loadTunFile(const juce::File &f);
+    void resetCustomTuning();
+    void refreshPatchBankIndex();
+    bool loadPatchRecord(const suite::PatchRecord &r);
+    void revertCurrentPatch();
+    void randomizeUnlocked(float amount01);
+    void copyPatchToClipboard();
+    bool pastePatchFromClipboard();
+    void triggerAuditionChord();
+    void captureUndoSnapshot(const juce::String &tag = {});
+    bool performUndo();
+    bool performRedo();
+    void selectAbSlot(int slot);
+    void copyAbToOther();
+    bool isPatchDirty() const noexcept { return patchDirty.load(std::memory_order_relaxed); }
+    void markPatchClean();
+    void setMasterVolumeDb(float db);
+    void setLimiterMode(suite::SafetyLimiter::Mode m);
+    void setLockMasterSection(bool locked);
+    void togglePostFxBypass();
+    void clearClipIndicator() noexcept { clearClipPending.store(true, std::memory_order_relaxed); }
+    juce::File writeCapturedWavTemp();
+    juce::File writeSequenceMidiTemp();
+    bool exportCurrentProgramSyx(const juce::File &dest) const;
+    bool exportAllUserProgramsZip(const juce::File &dest) const;
+    void createUserBankFolder(const juce::String &bankName);
+    void renameUserBankFolder(const juce::String &bankId, const juce::String &newName);
+    void duplicateUserBankFolder(const juce::String &bankId);
+    void deleteUserBankFolder(const juce::String &bankId);
+
+    std::atomic<float> outPeakL{0.0f}, outPeakR{0.0f}, outGrDb{0.0f}, cpuLoadNow{0.0f};
+    std::atomic<bool> outClipped{false};
+    std::atomic<int> activeVoicesNow{0};
+    std::atomic<bool> patchDirty{false};
+    juce::String lastLoadedHash;
+
 private:
+    struct LiveSeqFeedback {
+        rv::SeqData seq[2];
+        int8_t chord[2][16];
+    };
+    struct TuningSnapshot {
+        float cents[128] = {};
+        float masterCents = 0.0f;
+        bool custom = false;
+    };
     rv::Engine engine;
     juce::RangedAudioParameter *lparam[2][rv::NLAYER] = {};
     juce::RangedAudioParameter *pparam[rv::NPROGRAM] = {};
@@ -154,10 +223,14 @@ private:
     std::array<int, 128> keyNote;               /* each key's note after TRANSPOSE (-1: none) */
     std::atomic<bool> panicPending{false};
 
-    /* a whole program for the engine (a program change, a project opened): taken at the next block */
-    mutable juce::SpinLock progLock;
-    rv::Program pending, live;                  /* (live: the engine's sequences and chords, for the editor and saves) */
-    std::atomic<bool> pendingSet{false};
+    /* Lock-free UI <-> Audio program/feedback transfer (zero SpinLock in processBlock) */
+    rv::Program live;                           /* message-thread copy of name/seq/chord/fromP08 */
+    suite::SpscRing<rv::Program, 8> pendingProgFifo;
+    mutable suite::TripleBuffer<LiveSeqFeedback> liveFeedback;
+    std::atomic<bool> liveFeedbackReady{false};
+    std::vector<std::unique_ptr<std::vector<rv::Program>>> userBankSnapshots;
+    std::atomic<const std::vector<rv::Program> *> rtUserPrograms{nullptr};
+    std::atomic<int> totalPrograms{NFACTORY};
     std::array<std::array<std::array<std::atomic<bool>, rv::GSEQ_STEPS>, rv::GSEQ_TRACKS>, 2> lockedGatedSteps{};
     std::atomic<bool> restorePlay{false};       /* state restore: keep PLAY on if saved with PLAY on */
     /* a program change: the engine takes it at once, the timer sets the host's parameters */
@@ -169,6 +242,27 @@ private:
     std::array<std::atomic<int>, 2 * rv::NLAYER + rv::NPROGRAM> follow;
     std::atomic<float> midiVolume{1.0f};        /* CC 7, 0..1: scales MASTER VOLUME */
     int nrpnMsb = 0, nrpn = -1, dataMsb = 0;   /* the NRPN being received (-1: none) */
+    suite::TripleBuffer<suite::RtSettings> rtSettingsBuf;
+    suite::TripleBuffer<TuningSnapshot> rtTuningBuf;
+    suite::TuningTable tuningTable;
+    suite::MtsEspClient mtsClient;
+    suite::SafetyLimiter safetyLimiter;
+    suite::PostFxRack postFxRack;
+    std::atomic<bool> clearClipPending{false};
+    std::atomic<bool> auditionPending{false};
+    int auditionSamplesLeft = 0;
+    bool auditionActive = false;
+    double currentSampleRate = 48000.0;
+    juce::AudioBuffer<float> captureRing;
+    std::atomic<int> captureWritePos{0};
+    bool applyingState = false;
+    rv::Program cleanProgram;
+    juce::String patchClipboardXml;
+    void publishRtSettings();
+    void updateTuningSnapshot();
+    juce::MemoryBlock captureFullStateBlob() const;
+    void applyFullStateBlob(const juce::MemoryBlock &mb);
+    static uint64_t computeProgramHash(const rv::Program &p);
     /* MIDI-input SysEx, up to a Rev2 program dump */
     struct Sysex {
         int len = 0;

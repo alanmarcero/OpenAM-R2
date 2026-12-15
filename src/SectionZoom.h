@@ -137,7 +137,7 @@ public:
         : driver(d), accent(c), closeTop(top), closeBottom(bottom)
     {
         setInterceptsMouseClicks(true, false);
-        setWantsKeyboardFocus(true);
+        setWantsKeyboardFocus(false);
     }
     juce::Rectangle<float> hole;   /* (the section, in the editor's coordinates) */
     Driver &driver;
@@ -259,10 +259,17 @@ public:
         }
     }
 
+    void setViewport(juce::Rectangle<int> vp)
+    {
+        viewport = vp;
+        hasViewport = true;
+    }
+
     /* the editor's resized(): in place of the panel's plain scale */
     void resized()
     {
-        shade.setBounds(editor.getLocalBounds());
+        const auto vp = currentViewport();
+        shade.setBounds(vp);
         if (isTimerRunning()) {   /* (the window changed mid-animation: straight there) */
             stopTimer();
             setMoving(false);
@@ -271,7 +278,7 @@ public:
         panel.setTransform(m);
         if (zoomed >= 0) {
             setSharp(shown(zoomed), m.mat00 / scale());
-            shade.hole = shown(zoomed).transformedBy(m);
+            shade.hole = shown(zoomed).transformedBy(m).translated(-(float)vp.getX(), -(float)vp.getY());
             shade.repaint();
         }
     }
@@ -286,10 +293,13 @@ public:
         start = juce::Time::getMillisecondCounterHiRes() - (editor.isShowing() ? 0.0 : 1000.0);   /* (not on screen: at once) */
         setMoving(true);
         if (section >= 0) {
+            shade.setWantsKeyboardFocus(true);
             shade.setVisible(true);
             shade.toFront(false);
             if (editor.isShowing())
                 shade.grabKeyboardFocus();
+        } else {
+            shade.setWantsKeyboardFocus(false);
         }
         startTimerHz(60);
         animate();
@@ -297,24 +307,30 @@ public:
     int zoomedSection() const { return zoomed; }
 
 private:
-    float scale() const { return (float)editor.getWidth() / W; }
+    juce::Rectangle<int> currentViewport() const { return hasViewport ? viewport : editor.getLocalBounds(); }
+    float scale() const
+    {
+        const auto vp = currentViewport();
+        return juce::jmin((float)vp.getWidth() / W, (float)vp.getHeight() / H);
+    }
     /* what a zoom shows: the section with its name */
     juce::Rectangle<float> shown(int i) const { return sections[(size_t)i].area.getUnion(sections[(size_t)i].tab); }
     juce::AffineTransform transform(int section) const
     {
+        const auto vp = currentViewport();
         const float s = scale();
         if (section < 0)
-            return juce::AffineTransform::scale(s);
+            return juce::AffineTransform::scale(s).translated((float)vp.getX(), (float)vp.getY());
         /* the section (and a margin) as large as the window allows, in its middle; at most 3.5 times the panel's size;
          * at the panel's edge the panel still fills the window (nothing beyond it), the section a little off centre */
         auto r = shown(section).expanded(14.0f);
-        const float ew = (float)editor.getWidth(), eh = (float)editor.getHeight();
+        const float ew = (float)vp.getWidth(), eh = (float)vp.getHeight();
         float z = juce::jmin(ew / r.getWidth(), eh / r.getHeight(), s * 3.5f);
         float tx = (ew - r.getWidth() * z) * 0.5f - r.getX() * z;
         float ty = (eh - r.getHeight() * z) * 0.5f - r.getY() * z;
         tx = juce::jlimit(juce::jmin(0.0f, ew - W * z), 0.0f, tx);
         ty = juce::jlimit(juce::jmin(0.0f, eh - H * z), 0.0f, ty);
-        return juce::AffineTransform::scale(z).translated(tx, ty);
+        return juce::AffineTransform::scale(z).translated(tx + (float)vp.getX(), ty + (float)vp.getY());
     }
     void setMoving(bool m)
     {
@@ -341,7 +357,8 @@ private:
                                 lerp(from.mat12, to.mat12));
         panel.setTransform(m);
         if (zoomed >= 0) {
-            shade.hole = shown(zoomed).transformedBy(m);
+            const auto vp = currentViewport();
+            shade.hole = shown(zoomed).transformedBy(m).translated(-(float)vp.getX(), -(float)vp.getY());
             shade.repaint();
         }
         if (t >= 1.0) {
@@ -359,6 +376,8 @@ private:
 
     juce::Component &editor, &panel;
     float W, H;
+    juce::Rectangle<int> viewport;
+    bool hasViewport = false;
     juce::Colour tabCol;
     Sharp *sharp;
     std::vector<Section> sections;

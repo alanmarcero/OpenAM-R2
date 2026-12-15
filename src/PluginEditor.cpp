@@ -20,8 +20,8 @@ const juce::Rectangle<float> KB_WELL(66.5f, 198.2f, 418.2f, 64.2f);
 
 inline bool isMenuTrigger(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
 
-/* a right-click (or alt-click, or ctrl-click on the Mac) on a control: Lock Param, CC Assignment and Value menus for
- * the parameter (if any); the value never changes until an item is picked. true: the click is the menu's. */
+/* a right-click (or alt-click, or ctrl-click on the Mac) on a control: unified Lock Param, CC Assignment
+ * (including Wiggle MIDI Learn), Value submenu, Reset, Enter Value, Copy/Paste Value. */
 static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
                    const std::function<juce::RangedAudioParameter *()> &param)
 {
@@ -33,78 +33,7 @@ static bool ccMenu(juce::Component &c, const juce::MouseEvent &e,
     auto *panel = c.findParentComponentOfClass<Panel>();
     if (!p || !panel)
         return true;
-
-    juce::PopupMenu menu;
-    panel->proc.midiCc.addLockMenuItem(menu, p->paramID, 1);
-
-    juce::PopupMenu ccSub;
-    panel->proc.midiCc.addMenuItems(ccSub, p->paramID, 10000);
-    menu.addSubMenu("CC Assignment", ccSub);
-
-    juce::PopupMenu valSub;
-    std::vector<float> vals;
-    const auto range = p->getNormalisableRange();
-    const bool isInt = dynamic_cast<juce::AudioParameterInt *>(p) != nullptr
-                       || dynamic_cast<juce::AudioParameterChoice *>(p) != nullptr
-                       || dynamic_cast<juce::AudioParameterBool *>(p) != nullptr;
-    const float curNorm = p->getValue();
-
-    auto addVal = [&](float norm) {
-        const int id = 20000 + (int)vals.size();
-        vals.push_back(norm);
-        const bool ticked = std::fabs(curNorm - norm) < 1e-4f;
-        valSub.addItem(id, p->getText(norm, 64), true, ticked);
-    };
-
-    if (isInt) {
-        const int lo = juce::roundToInt(range.start);
-        const int hi = juce::roundToInt(range.end);
-        const int count = hi - lo + 1;
-        if (count <= 32) {
-            for (int v = lo; v <= hi; ++v)
-                addVal(p->convertTo0to1((float)v));
-        } else {
-            const int step = count <= 130 ? 5 : 10;
-            const int anchor = (lo == 0 && hi == 254) ? 127 : 0;   /* keep signed 0 (raw 127) on a rounded tick */
-            int prev = lo - 1;
-            auto pushInt = [&](int v) {
-                v = juce::jlimit(lo, hi, v);
-                if (v > prev) {
-                    addVal(p->convertTo0to1((float)v));
-                    prev = v;
-                }
-            };
-            pushInt(lo);
-            const int firstDisp = (int)std::ceil((double)(lo - anchor) / (double)step) * step;
-            for (int d = firstDisp; anchor + d < hi; d += step)
-                pushInt(anchor + d);
-            pushInt(hi);
-        }
-    } else {
-        for (int i = 0; i <= 20; ++i)
-            addVal((float)i / 20.0f);
-    }
-    menu.addSubMenu("Value", valSub);
-
-    menu.showMenuAsync(
-        juce::PopupMenu::Options().withTargetComponent(&c),
-        [paramId = p->paramID, p, vals = std::move(vals),
-         safe = juce::Component::SafePointer<juce::Component>(&c)](int selection) {
-            if (safe == nullptr)
-                return;
-            auto *pnl = safe->findParentComponentOfClass<Panel>();
-            if (pnl == nullptr)
-                return;
-            if (selection == 1) {
-                pnl->proc.midiCc.applyLockMenuItem(paramId, selection, 1);
-            } else if (selection >= 10000 && selection <= 10128) {
-                pnl->proc.midiCc.applyMenuItem(paramId, selection, 10000);
-            } else if (selection >= 20000 && selection < 20000 + (int)vals.size()) {
-                p->beginChangeGesture();
-                p->setValueNotifyingHost(vals[(size_t)(selection - 20000)]);
-                p->endChangeGesture();
-            }
-        });
+    panel->proc.midiCc.showMenu(p->paramID, c);
     return true;
 }
 
@@ -307,6 +236,9 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
+        if (auto *pnl = findParentComponentOfClass<Panel>())
+            if (!pnl->proc.extendedSettings.scrollWheelEnabled)
+                return;
         int d = w.deltaY > 0 ? 1 : w.deltaY < 0 ? -1 : 0;
         if (d == 0)
             return;
@@ -1527,6 +1459,8 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
+        if (!panel.proc.extendedSettings.scrollWheelEnabled)
+            return;
         int d = w.deltaY > 0 ? 1 : w.deltaY < 0 ? -1 : 0;
         if (!d)
             return;
@@ -1985,12 +1919,25 @@ void Panel::programMenu(juce::Rectangle<int> screen)
     if (proc.userPrograms.empty())
         m.addItem(-1, "(WRITE keeps the sound as a program of your own)", false, false);
     m.addSeparator();
+    static constexpr int COPY_A_TO_B = 100001, COPY_B_TO_A = 100002, SWAP_AB = 100003;
+    m.addItem(COPY_A_TO_B, "Copy Layer A -> Layer B");
+    m.addItem(COPY_B_TO_A, "Copy Layer B -> Layer A");
+    m.addItem(SWAP_AB, "Swap Layer A <-> Layer B");
+    m.addSeparator();
     m.addItem(IMPORT, "Import programs (.syx, .mid, .zip)...");
     juce::Component::SafePointer<Panel> self(this);
     m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(screen).withMinimumWidth(260), [self](int r) {
-        if (self && r == IMPORT) {
+        if (!self)
+            return;
+        if (r == IMPORT) {
             self->folderButton(pfio::IMPORT);
-        } else if (self && r > 0) {
+        } else if (r == COPY_A_TO_B) {
+            self->proc.copyLayer(0, 1);
+        } else if (r == COPY_B_TO_A) {
+            self->proc.copyLayer(1, 0);
+        } else if (r == SWAP_AB) {
+            self->proc.swapLayers();
+        } else if (r > 0) {
             self->proc.setCurrentProgram(r - 1);
             self->page = P_HOME;
         }
@@ -2093,7 +2040,7 @@ constexpr float V1_PITCH = 29.28125f, V2_PITCH = 27.56f, V3_PITCH = 27.5f;
 const EditFrame EDIT_FRAMES[] = {
     {1, 6.6f, 278.0f, 0, "OSCILLATORS", 9, V1_PITCH},
     {1, 289.6f, 68.5f, 0, "GLIDE", 2, V1_PITCH},
-    {1, 363.1f, 122.0f, 0, "MISC PARAMS", 4, V1_PITCH},
+    {1, 363.1f, 122.0f, 0, "MISC PARAMS", 5, 23.6f},
     {1, 6.6f, 175.69f, 1, "LOW-PASS FILTER", 6, V1_PITCH},
     {1, 187.29f, 146.41f, 1, "AMPLIFIER", 5, V1_PITCH},
     {1, 338.69f, 146.41f, 1, "AUXILIARY ENVELOPE", 5, V1_PITCH},
@@ -2138,7 +2085,8 @@ const Cell CELLS[] = {
     {L_GLIDE_MODE, F_GLIDE, 1, 0, "MODE"},    {L_O1_GLIDE, F_GLIDE, 0, 1, "OSC 1"},
     {L_O2_GLIDE, F_GLIDE, 1, 1, "OSC 2"},     {L_UNISON, F_MISC, 0, 0, "UNISON"},
     {L_UNI_MODE, F_MISC, 1, 0, "VOICES"},     {L_UNI_DETUNE, F_MISC, 2, 0, "DETUNE"},
-    {L_KEY_MODE, F_MISC, 3, 0, "KEY MODE"},   {L_PGM_VOL, F_MISC, 0, 1, "PGM VOLUME"},
+    {L_UNI_POLY, F_MISC, 3, 0, "UNI POLY"},   {L_KEY_MODE, F_MISC, 4, 0, "KEY MODE"},
+    {L_PGM_VOL, F_MISC, 0, 1, "PGM VOLUME"},
     {L_PB_RANGE, F_MISC, 1, 1, "BEND RANGE"}, {L_PAN_MODE, F_MISC, 2, 1, "PAN MODE"},
     {L_UNI_WIDTH, F_MISC, 3, 1, "UNI WIDTH"},
     {L_CUTOFF, F_LPF, 0, 2, "CUTOFF"},        {L_RESO, F_LPF, 1, 2, "RESONANCE"},
@@ -2966,10 +2914,48 @@ void Panel::showView(int v)
 }
 
 /* ============================================================================== the editor === */
-ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(p), panel(p)
+ReevesEditor::ReevesEditor(ReevesProcessor &p)
+    : AudioProcessorEditor(&p),
+      proc(p),
+      panel(p),
+      toolbar(
+          suite::SuiteToolbar::Callbacks{
+              [this] { toggleBrowser(); },
+              [this] { panel.stepProgram(-1); },
+              [this] { panel.stepProgram(1); },
+              [this] { proc.performUndo(); },
+              [this] { proc.performRedo(); },
+              [this](int slot) { proc.selectAbSlot(slot); },
+              [this] { proc.copyAbToOther(); },
+              [this] {
+                  proc.command(ReevesProcessor::C_PANIC);
+                  proc.clearClipIndicator();
+              },
+              [this](float db) { proc.setMasterVolumeDb(db); },
+              [this](int mode) { proc.setLimiterMode(static_cast<suite::SafetyLimiter::Mode>(mode)); },
+              [this](bool locked) { proc.setLockMasterSection(locked); },
+              [this] { proc.togglePostFxBypass(); },
+              [this](float scale) { applyZoomScale(scale); },
+              [this] { applyKeyboardVisible(!proc.extendedSettings.keyboardVisible); },
+              [this] { toggleSettings(); },
+              [this] { return proc.writeCapturedWavTemp(); },
+              [this] { return proc.writeSequenceMidiTemp(); }
+          },
+          true, true, true)
 {
+    setTitle("OpenAM-R2 Synthesizer");
+    setDescription("OpenAM-R2 Prophet Rev2 dual-layer analog synthesizer");
+    panel.setTitle("Front Panel");
+    panel.setDescription("Prophet Rev2 front panel controls");
+
     addAndMakeVisible(panel);
     panel.setBounds(0, 0, ReevesPanel::W, ReevesPanel::H);
+    addAndMakeVisible(toolbar);
+    addAndMakeVisible(hoverBar);
+    hoverBar.clearInfo();
+
+    setWantsKeyboardFocus(proc.extendedSettings.qwertyCaptureEnabled);
+
     /* the section zoom's sections: the page's frames, each with its title (a click there zooms) */
     panel.viewChanged = [this] {
         std::vector<Frame> frames;
@@ -2991,29 +2977,36 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
         zoom.setSections(sections);
     };
     panel.viewChanged();
-    const double W = ReevesPanel::W, H = ReevesPanel::H;
-    /* the window: never larger than the screen it opens on (a MacBook Air too); the first time at 0.75 (it fits a
-     * 1440 x 900 screen), after that at its last size */
+
+    currentPanelH = proc.extendedSettings.keyboardVisible ? ReevesPanel::H : ReevesPanel::H_NO_KB;
+    panel.setSize(ReevesPanel::W, currentPanelH);
+    zoom.setPanelSize((float)ReevesPanel::W, (float)currentPanelH);
+    applyTheme(proc.extendedSettings.theme);
+
+    const double W = ReevesPanel::W;
+    const double H = (double)currentPanelH;
+    const int chromeH = kToolbarH + (proc.extendedSettings.hoverBarEnabled ? kHoverBarH : 0);
+
     auto area = juce::Rectangle<int>(0, 0, 1920, 1080);
     if (auto *d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
         area = d->userArea;
-    double fit = juce::jmin((area.getWidth() - 40) / W, (area.getHeight() - 90) / H);
-    fit = juce::jlimit(0.4, 1.6, fit);
-    /* the size it was left at, read before the limits below resize the empty window (that resize would otherwise
-     * overwrite it with the smallest size); a new instance: the size last used anywhere */
+    double fit = juce::jmin((area.getWidth() - 40) / W, (area.getHeight() - 90 - chromeH) / H);
+    fit = juce::jlimit(0.4, 2.0, fit);
+
     const double keptScale = (double)proc.uiScale.load();
     const bool keptSet = proc.uiScaleSet;
     setResizable(true, true);
-    setLookAndFeel(&panel.getLookAndFeel());   /* (the resize corner's grooves) */
-    setResizeLimits((int)(W * 0.4), (int)(H * 0.4), (int)(W * juce::jmax(0.5, fit)), (int)(H * juce::jmax(0.5, fit)));
-    getConstrainer()->setFixedAspectRatio(W / H);
+    setLookAndFeel(&panel.getLookAndFeel());
+    setResizeLimits((int)(W * 0.4), (int)(H * 0.4) + chromeH,
+                    (int)(W * juce::jmax(0.5, fit)), (int)(H * juce::jmax(0.5, fit)) + chromeH);
     double s = keptScale;
     if (!keptSet)
         s = winsize::last("OpenAM-R2", 0.75);
     s = juce::jlimit(0.4, fit, s);
     sized = true;
-    setSize((int)std::lround(W * s), (int)std::lround(H * s));
-    swtd::fitToScreen(*this);   /* never larger than the screen it opens on */
+    setSize((int)std::lround(W * s), (int)std::lround(H * s) + chromeH);
+    swtd::fitToScreen(*this);
+
     tips.setFinder([](juce::Component &c, juce::Point<int> pt) -> swtd::Found {
         juce::ignoreUnused(pt);
         if (auto *knob = dynamic_cast<Knob *>(&c))
@@ -3038,12 +3031,319 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
             return kb->tip();
         return {};
     });
+
+    toolbar.setZoomPercent((int)std::lround(s * 100.0));
+    timerCallback();
+    startTimerHz(20);
+}
+
+ReevesEditor::~ReevesEditor()
+{
+    stopTimer();
+    browserOverlay.reset();
+    settingsOverlay.reset();
+    setLookAndFeel(nullptr);
+}
+
+void ReevesEditor::applyTheme(suite::UiTheme theme)
+{
+    const auto pal = suite::ToolbarTheme::forTheme(theme, rvui::col::litBody);
+    toolbar.setTheme(pal);
+    hoverBar.setTheme(pal);
+}
+
+void ReevesEditor::applyZoomScale(float scale)
+{
+    auto area = juce::Rectangle<int>(0, 0, 1920, 1080);
+    if (auto *d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        area = d->userArea;
+    const int chromeH = kToolbarH + (proc.extendedSettings.hoverBarEnabled ? kHoverBarH : 0);
+    const float fit = (float)juce::jmin((area.getWidth() - 40) / (double)ReevesPanel::W,
+                                        (area.getHeight() - 90 - chromeH) / (double)currentPanelH);
+    const float target = scale <= 0.0f ? juce::jlimit(0.4f, 2.0f, fit) : juce::jlimit(0.4f, 2.0f, scale);
+    setSize((int)std::lround((double)ReevesPanel::W * target),
+            (int)std::lround((double)currentPanelH * target) + chromeH);
+    toolbar.setZoomPercent((int)std::lround(target * 100.0f));
+}
+
+void ReevesEditor::applyKeyboardVisible(bool visible)
+{
+    if (proc.extendedSettings.keyboardVisible == visible)
+        return;
+    proc.extendedSettings.keyboardVisible = visible;
+    currentPanelH = visible ? ReevesPanel::H : ReevesPanel::H_NO_KB;
+    panel.setSize(ReevesPanel::W, currentPanelH);
+    zoom.setPanelSize((float)ReevesPanel::W, (float)currentPanelH);
+    const int chromeH = kToolbarH + (proc.extendedSettings.hoverBarEnabled ? kHoverBarH : 0);
+    const float s = (float)getWidth() / (float)ReevesPanel::W;
+    setResizeLimits((int)(ReevesPanel::W * 0.4), (int)(currentPanelH * 0.4) + chromeH,
+                    (int)(ReevesPanel::W * 2.0), (int)(currentPanelH * 2.0) + chromeH);
+    setSize(getWidth(), (int)std::lround((double)currentPanelH * s) + chromeH);
+    proc.markSessionStateDirty();
+}
+
+void ReevesEditor::toggleBrowser()
+{
+    if (settingsOverlay != nullptr)
+        settingsOverlay->setVisible(false);
+    if (browserOverlay == nullptr) {
+        suite::PatchBrowserComponent::Callbacks cb;
+        cb.onLoadPatch = [this](const suite::PatchRecord &r) { proc.loadPatchRecord(r); };
+        cb.onAutoAudition = [this] { proc.triggerAuditionChord(); };
+        cb.onSavePatch = [this](const juce::String &name, const juce::String &) {
+            proc.writeProgram(name.isEmpty() ? proc.programName() : name, 0);
+            if (browserOverlay)
+                browserOverlay->reload();
+        };
+        cb.onSavePatchAs = [this](const juce::String &name, const juce::String &) {
+            proc.writeProgram(name.isEmpty() ? proc.programName() : name, 0);
+            if (browserOverlay)
+                browserOverlay->reload();
+        };
+        cb.onRevertPatch = [this] { proc.revertCurrentPatch(); };
+        cb.onInitPatch = [this] { proc.loadBasicProgram(); };
+        cb.onMutatePatch = [this](float amt) { proc.randomizeUnlocked(amt); };
+        cb.onCopyPatch = [this] { proc.copyPatchToClipboard(); };
+        cb.onPastePatch = [this] { proc.pastePatchFromClipboard(); };
+        cb.onImportFiles = [this] {
+            fileChooser = std::make_unique<juce::FileChooser>("Import Programs (.oamr2, .syx, .mid, .zip)",
+                                                              ReevesProcessor::programFolder(), "*.oamr2;*.syx;*.mid;*.zip");
+            fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                         | juce::FileBrowserComponent::canSelectMultipleItems,
+                                     [this](const juce::FileChooser &fc) {
+                                         const auto res = fc.getResults();
+                                         if (res.isEmpty())
+                                             return;
+                                         pfio::importFiles(res, ReevesProcessor::programFolder(),
+                                                           ReevesProcessor::IMPORT_EXT, true);
+                                         proc.rescanUser();
+                                         if (browserOverlay)
+                                             browserOverlay->reload();
+                                     });
+        };
+        cb.onExportSyx = [this] {
+            fileChooser = std::make_unique<juce::FileChooser>("Export Current Program (.syx)",
+                                                              ReevesProcessor::programFolder().getChildFile(
+                                                                  juce::File::createLegalFileName(proc.programName()) + ".syx"),
+                                                              "*.syx");
+            fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                     [this](const juce::FileChooser &fc) {
+                                         const auto f = fc.getResult();
+                                         if (f != juce::File())
+                                             proc.exportCurrentProgramSyx(f);
+                                     });
+        };
+        cb.onExportZip = [this] {
+            fileChooser = std::make_unique<juce::FileChooser>("Export Patch Pack (.zip)",
+                                                              ReevesProcessor::programFolder().getSiblingFile("OpenAM-R2-Pack.zip"),
+                                                              "*.zip");
+            fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                     [this](const juce::FileChooser &fc) {
+                                         const auto f = fc.getResult();
+                                         if (f != juce::File())
+                                             proc.exportAllUserProgramsZip(f);
+                                     });
+        };
+        cb.onCreateUserBank = [this](const juce::String &name) {
+            proc.createUserBankFolder(name);
+            if (browserOverlay) browserOverlay->reload();
+        };
+        cb.onRenameUserBank = [this](const juce::String &id, const juce::String &name) {
+            proc.renameUserBankFolder(id, name);
+            if (browserOverlay) browserOverlay->reload();
+        };
+        cb.onDuplicateUserBank = [this](const juce::String &id) {
+            proc.duplicateUserBankFolder(id);
+            if (browserOverlay) browserOverlay->reload();
+        };
+        cb.onDeleteUserBank = [this](const juce::String &id) {
+            proc.deleteUserBankFolder(id);
+            if (browserOverlay) browserOverlay->reload();
+        };
+        browserOverlay = std::make_unique<suite::PatchBrowserComponent>(proc.patchBank, std::move(cb));
+        addChildComponent(*browserOverlay);
+    }
+    const bool show = !browserOverlay->isVisible();
+    if (show) {
+        proc.refreshPatchBankIndex();
+        browserOverlay->reload();
+        browserOverlay->setBounds(getLocalBounds().withTrimmedTop(kToolbarH).reduced(24, 16));
+        browserOverlay->setVisible(true);
+        browserOverlay->toFront(true);
+    } else {
+        browserOverlay->setVisible(false);
+    }
+}
+
+void ReevesEditor::toggleSettings()
+{
+    if (browserOverlay != nullptr)
+        browserOverlay->setVisible(false);
+    if (settingsOverlay == nullptr) {
+        suite::HardwareRomInfo hw;
+        hw.isHardwareEmulator = false;
+        suite::ExtendedSettingsDialog::Callbacks cb;
+        cb.onSettingsChanged = [this](const suite::ExtendedSettings &s) {
+            const bool prevKb = proc.extendedSettings.keyboardVisible;
+            const bool prevHover = proc.extendedSettings.hoverBarEnabled;
+            proc.applyExtendedSettings(s);
+            applyTheme(s.theme);
+            setWantsKeyboardFocus(s.qwertyCaptureEnabled);
+            if (prevKb != s.keyboardVisible) {
+                proc.extendedSettings.keyboardVisible = prevKb;
+                applyKeyboardVisible(s.keyboardVisible);
+            } else if (prevHover != s.hoverBarEnabled) {
+                resized();
+            }
+        };
+        cb.onSaveDefaults = [this] { proc.extendedSettings.saveDefaults("OpenAM-R2"); };
+        cb.onLoadScala = [this](const juce::File &f) { proc.loadScalaFile(f); };
+        cb.onLoadKbm = [this](const juce::File &f) { proc.loadKbmFile(f); };
+        cb.onLoadTun = [this](const juce::File &f) { proc.loadTunFile(f); };
+        cb.onResetTuning = [this] { proc.resetCustomTuning(); };
+        cb.onSaveCcProfile = [this](const juce::File &f) { proc.midiCc.saveProfile(f); };
+        cb.onLoadCcProfile = [this](const juce::File &f) { proc.midiCc.loadProfile(f); };
+        settingsOverlay = std::make_unique<suite::ExtendedSettingsDialog>(
+            proc.extendedSettings, &proc.midiCc, &proc.mtsEspClient(), hw, std::move(cb), "OpenAM-R2");
+        addChildComponent(*settingsOverlay);
+    }
+    const bool show = !settingsOverlay->isVisible();
+    if (show) {
+        settingsOverlay->setBounds(getLocalBounds().withTrimmedTop(kToolbarH).reduced(24, 16));
+        settingsOverlay->setVisible(true);
+        settingsOverlay->toFront(true);
+    } else {
+        settingsOverlay->setVisible(false);
+    }
+}
+
+bool ReevesEditor::keyPressed(const juce::KeyPress &key)
+{
+    if (key.getModifiers().isCommandDown()) {
+        if (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z') {
+            if (key.getModifiers().isShiftDown())
+                return proc.performRedo();
+            return proc.performUndo();
+        }
+        if (key.getKeyCode() == 'y' || key.getKeyCode() == 'Y')
+            return proc.performRedo();
+    }
+    return false;
+}
+
+bool ReevesEditor::isInterestedInFileDrag(const juce::StringArray &files)
+{
+    for (const auto &f : files) {
+        const juce::File file(f);
+        if (file.hasFileExtension(".oamr2;.syx;.mid;.zip;.scl;.kbm;.tun"))
+            return true;
+    }
+    return false;
+}
+
+void ReevesEditor::filesDropped(const juce::StringArray &files, int, int)
+{
+    juce::Array<juce::File> patches;
+    for (const auto &f : files) {
+        const juce::File file(f);
+        if (file.hasFileExtension(".scl")) { proc.loadScalaFile(file); continue; }
+        if (file.hasFileExtension(".kbm")) { proc.loadKbmFile(file); continue; }
+        if (file.hasFileExtension(".tun")) { proc.loadTunFile(file); continue; }
+        if (file.hasFileExtension(".oamr2;.syx;.mid;.zip"))
+            patches.add(file);
+    }
+    if (!patches.isEmpty()) {
+        pfio::importFiles(patches, ReevesProcessor::programFolder(), ReevesProcessor::IMPORT_EXT, true);
+        proc.rescanUser();
+        if (browserOverlay != nullptr)
+            browserOverlay->reload();
+    }
+}
+
+void ReevesEditor::updateHoverBarFromMouse()
+{
+    if (!hoverBar.isVisible())
+        return;
+    const auto screenPos = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition().roundToInt();
+    auto *under = juce::Desktop::getInstance().findComponentAt(screenPos);
+    if (under != nullptr && (under == &panel || panel.isParentOf(under))) {
+        if (auto *k = dynamic_cast<Knob *>(under)) {
+            const auto f = k->tip();
+            if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(f.param)) {
+                const auto pid = rp->paramID;
+                hoverBar.setInfo(rp->getName(40), rp->getCurrentValueAsText(),
+                                 proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
+                                 proc.midiCc.learningParamId() == pid, k->label);
+                return;
+            }
+        }
+        if (auto *b = dynamic_cast<Btn *>(under)) {
+            const auto f = b->tip();
+            if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(f.param)) {
+                const auto pid = rp->paramID;
+                hoverBar.setInfo(rp->getName(40), rp->getCurrentValueAsText(),
+                                 proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
+                                 proc.midiCc.learningParamId() == pid, b->label);
+                return;
+            }
+        }
+    }
+    if (panel.shownGlobal != nullptr) {
+        const auto pid = panel.shownGlobal->paramID;
+        hoverBar.setInfo(panel.shownGlobal->getName(40), panel.shownGlobal->getCurrentValueAsText(),
+                         proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
+                         proc.midiCc.learningParamId() == pid, "Active global parameter");
+    } else if (panel.shownParam >= 0) {
+        auto *p = proc.lp(panel.shownLayer, panel.shownParam);
+        const auto pid = p->paramID;
+        hoverBar.setInfo(p->getName(40), panel.valueText(panel.shownLayer, panel.shownParam, proc.value(panel.shownLayer, panel.shownParam)),
+                         proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
+                         proc.midiCc.learningParamId() == pid,
+                         panel.shownLayer ? "Layer B parameter" : "Layer A parameter");
+    } else {
+        hoverBar.clearInfo();
+    }
+}
+
+void ReevesEditor::timerCallback()
+{
+    const auto pNum = proc.programNumber(proc.getCurrentProgram());
+    toolbar.setPatchDisplay(pNum + " " + proc.programName(), proc.isPatchDirty());
+    toolbar.setUndoState(proc.undoMgr.canUndo(), proc.undoMgr.canRedo());
+    toolbar.setAbState(proc.abSlots.activeSlot());
+    toolbar.setMasterState(proc.extendedSettings.rt.masterVolumeDb,
+                           (int)proc.extendedSettings.rt.limiterMode,
+                           proc.extendedSettings.rt.lockMasterSection);
+    toolbar.setPostFxActive(proc.extendedSettings.rt.postFx.enabled);
+    toolbar.setKeyboardVisibleState(proc.extendedSettings.keyboardVisible);
+    toolbar.updateTelemetry(proc.outPeakL.load(std::memory_order_relaxed),
+                            proc.outPeakR.load(std::memory_order_relaxed),
+                            proc.outGrDb.load(std::memory_order_relaxed),
+                            proc.outClipped.load(std::memory_order_relaxed),
+                            proc.activeVoicesNow.load(std::memory_order_relaxed),
+                            proc.cpuLoadNow.load(std::memory_order_relaxed) * 100.0f);
+    updateHoverBarFromMouse();
 }
 
 void ReevesEditor::resized()
 {
-    float s = (float)getWidth() / (float)ReevesPanel::W;
-    zoom.resized();                          /* (the panel's scale, or the zoomed section's) */
+    auto b = getLocalBounds();
+    toolbar.setBounds(b.removeFromTop(kToolbarH));
+    const bool showHover = proc.extendedSettings.hoverBarEnabled;
+    hoverBar.setVisible(showHover);
+    if (showHover)
+        hoverBar.setBounds(b.removeFromBottom(kHoverBarH));
+
+    zoom.setViewport(b);
+    zoom.resized();
+
+    if (browserOverlay != nullptr && browserOverlay->isVisible())
+        browserOverlay->setBounds(getLocalBounds().withTrimmedTop(kToolbarH).reduced(24, 16));
+    if (settingsOverlay != nullptr && settingsOverlay->isVisible())
+        settingsOverlay->setBounds(getLocalBounds().withTrimmedTop(kToolbarH).reduced(24, 16));
+
+    const float s = (float)b.getWidth() / (float)ReevesPanel::W;
+    toolbar.setZoomPercent((int)std::lround(s * 100.0f));
     if (!sized)
         return;
     proc.uiScale = s;

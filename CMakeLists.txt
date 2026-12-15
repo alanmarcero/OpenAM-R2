@@ -53,7 +53,7 @@ juce_add_plugin(OpenAMR2
     FORMATS ${OPENAMR2_FORMATS}
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
-    NEEDS_MIDI_OUTPUT FALSE
+    NEEDS_MIDI_OUTPUT TRUE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
@@ -99,6 +99,12 @@ target_link_libraries(OpenAMR2 PRIVATE
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/OpenAMSuite.cmake")
+openam_configure_audio_drivers(OpenAMR2)
+openam_attach_low_latency_standalone(OpenAMR2 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+openam_add_clap_target(OpenAMR2 "com.alanmarcero.openamr2" instrument synthesizer analog stereo)
+openam_sign_macos_bundles(OpenAMR2)
+
 # a picture of the editor, without a window (tools/snapshot.cpp): -DOPENAMR2_SNAPSHOT=ON
 option(OPENAMR2_SNAPSHOT "build OpenAMR2Shot, the editor's picture" OFF)
 if(OPENAMR2_SNAPSHOT)
@@ -109,4 +115,25 @@ if(OPENAMR2_SNAPSHOT)
     target_compile_definitions(OpenAMR2Shot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
         JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(OpenAMR2Shot PRIVATE OpenAMR2Data juce::juce_audio_utils juce::juce_recommended_config_flags)
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(openamr2_engine_tests tests/engine_tests.cpp dsp/Engine.cpp dsp/Params.cpp dsp/Rev2Syx.cpp dsp/P08Program.cpp dsp/P08Syx.cpp)
+    target_include_directories(openamr2_engine_tests PRIVATE dsp)
+    target_compile_definitions(openamr2_engine_tests PRIVATE _USE_MATH_DEFINES
+        OPENAMR2_BANK="${CMAKE_CURRENT_SOURCE_DIR}/presets/Alan-M_Prophet_08_Patches_rev4.syx")
+    add_test(NAME openamr2_engine_tests COMMAND openamr2_engine_tests)
+
+    add_executable(openamr2_midi_tests tests/midi_tests.cpp dsp/Rev2Midi.cpp dsp/Rev2Syx.cpp dsp/Params.cpp)
+    target_include_directories(openamr2_midi_tests PRIVATE dsp)
+    add_test(NAME openamr2_midi_tests COMMAND openamr2_midi_tests)
+
+    add_executable(openamr2_sysex_tests tests/sysex_tests.cpp dsp/P08Program.cpp dsp/P08Syx.cpp dsp/Rev2Syx.cpp dsp/Params.cpp)
+    target_include_directories(openamr2_sysex_tests PRIVATE dsp)
+    add_test(NAME openamr2_sysex_tests COMMAND openamr2_sysex_tests "${CMAKE_CURRENT_SOURCE_DIR}/presets/Alan-M_Prophet_08_Patches_rev4.syx")
+
+    if(OPENAMR2_SNAPSHOT)
+        add_test(NAME openamr2_host_shot COMMAND OpenAMR2Shot "${CMAKE_BINARY_DIR}/openamr2_ctest_shot.png" 0.75)
+    endif()
 endif()

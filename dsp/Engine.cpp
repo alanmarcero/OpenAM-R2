@@ -258,6 +258,7 @@ void Engine::layerModeChange(int l, int oldUni, int oldArp, int oldUniPoly)
     Layer &ly = L_[l];
     if (oldArp && !ly.P[L_ARP_ON]) {
         if (ly.arpPlaying >= 0) {
+            pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)ly.arpPlaying, 0);
             stopNote(l, K_ARP);
             ly.arpPlaying = -1;
         }
@@ -296,10 +297,11 @@ void Engine::setVoices(int n)
 
 int Engine::cap(int l) const
 {
+    int eff = polyLimitOverride > 0 ? std::min(nVoices, polyLimitOverride) : nVoices;
     int m = prog.prog[G_LAYER_MODE];
     if (m == LM_SINGLE)
-        return l == prog.prog[G_EDIT_B] ? nVoices : 0;
-    return nVoices / 2;
+        return l == prog.prog[G_EDIT_B] ? eff : 0;
+    return std::max(1, eff / 2);
 }
 void Engine::poolRange(int l, int &first, int &count) const
 {
@@ -629,11 +631,32 @@ int Engine::findVoice(int l)
         return best;
     for (int pass = 0; pass < 2 && best < 0; pass++) {
         bestAge = 0xFFFFFFFFu;
+        float bestLevel = 1e9f;
+        int bestPitch = voiceStealMode == 3 ? -1 : 999;
         for (int i = base; i < base + c; i++) {
             Voice &v = V[i];
             if (pass == 0 && (v.gate || v.sus))
                 continue;
-            if (v.age < bestAge) {
+            if (voiceStealMode == 1) {
+                const float lvl = v.e[1].v;
+                if (best < 0 || lvl < bestLevel || (lvl == bestLevel && v.age < bestAge)) {
+                    best = i;
+                    bestLevel = lvl;
+                    bestAge = v.age;
+                }
+            } else if (voiceStealMode == 2) {
+                if (best < 0 || v.note < bestPitch || (v.note == bestPitch && v.age < bestAge)) {
+                    best = i;
+                    bestPitch = v.note;
+                    bestAge = v.age;
+                }
+            } else if (voiceStealMode == 3) {
+                if (best < 0 || v.note > bestPitch || (v.note == bestPitch && v.age < bestAge)) {
+                    best = i;
+                    bestPitch = v.note;
+                    bestAge = v.age;
+                }
+            } else if (v.age < bestAge) {
                 best = i;
                 bestAge = v.age;
             }
@@ -908,6 +931,17 @@ void Engine::allOff()
 {
     for (int l = 0; l < 2; l++) {
         Layer &ly = L_[l];
+        if (ly.arpPlaying >= 0) {
+            pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)ly.arpPlaying, 0);
+            ly.arpPlaying = -1;
+        }
+        for (int k = 0; k < PSEQ_NOTES; k++) {
+            if (ly.sounding[k] >= 2) {
+                const int n = clampf((float)(ly.sounding[k] - 2 + ly.shift), 0.0f, 127.0f);
+                pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)n, 0);
+            }
+            ly.sounding[k] = 0;
+        }
         ly.nKeys = 0;
         ly.arpN = 0;
         ly.arpI = -1;
@@ -915,8 +949,6 @@ void Engine::allOff()
         ly.gRunning = false;
         ly.anyHeld = false;
         ly.recHeld = 0;
-        for (auto &s : ly.sounding)
-            s = 0;
     }
     for (auto &v : V) {
         v.gate = v.sus = false;
@@ -943,8 +975,15 @@ void Engine::panic()
     }
     for (int l = 0; l < 2; l++) {
         L_[l].fx.clear();
+        L_[l].dcL = L_[l].dcR = L_[l].dcxL = L_[l].dcxR = 0.0f;
+        L_[l].lpL = L_[l].lpR = 0.0f;
         seqPlay(l, false);
     }
+    std::memset(outL, 0, sizeof(outL));
+    std::memset(outR, 0, sizeof(outR));
+    std::memset(layerOutL, 0, sizeof(layerOutL));
+    std::memset(layerOutR, 0, sizeof(layerOutR));
+    gpos = CH;
 }
 
 void Engine::host(bool playing, double ppq, double bpm, bool sync)
@@ -975,6 +1014,7 @@ void Engine::seqPlay(int l, bool on)
     prog.layer[l][L_SEQ_ON] = on ? 1 : 0;
     if (on) {
         if (ly.arpPlaying >= 0) {
+            pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)ly.arpPlaying, 0);
             stopNote(l, K_ARP);
             ly.arpPlaying = -1;
         }
@@ -1119,6 +1159,7 @@ void Engine::clockChunk(int l)
         /* the gate's second half: the arp's note let go, the poly step's (unless the next is a tie), the
          * gated sequencer's envelopes */
         if (ly.arpPlaying >= 0) {   /* estimate: an arp note lasts half a step */
+            pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)ly.arpPlaying, 0);
             stopNote(l, K_ARP);
             ly.arpPlaying = -1;
         }
@@ -1169,6 +1210,7 @@ void Engine::arpRebuild(int l)
     if (ly.arpN == 0) {
         ly.arpI = -1;
         if (ly.arpPlaying >= 0) {
+            pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)ly.arpPlaying, 0);
             stopNote(l, K_ARP);
             ly.arpPlaying = -1;
         }
@@ -1182,6 +1224,7 @@ void Engine::arpStep(int l)
     if (ly.arpN == 0)
         return;
     if (ly.arpPlaying >= 0) {
+        pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)ly.arpPlaying, 0);
         stopNote(l, K_ARP);
         ly.arpPlaying = -1;
     }
@@ -1251,6 +1294,7 @@ void Engine::arpStep(int l)
     if (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED && P[L_SEQ_MODE] == GS_KEYSTEP)
         gatedStep(l, true);                      /* (key step: an arp note is a key) */
     playNote(l, K_ARP, note, ov[k]);   /* estimate: at its key's velocity */
+    pushMidiOut((uint8_t)(0x90 | (l & 1)), (uint8_t)note, (uint8_t)clampf(ov[k] * 127.0f, 1.0f, 127.0f));
 }
 
 void Engine::polyStep(int l)
@@ -1276,6 +1320,7 @@ void Engine::polyStep(int l)
         const int note = st[k] - 2 + ly.shift;   /* estimate: a note out of 0-127 does not play */
         if (st[k] >= 2 && (!monoUni || k == pick) && note >= 0 && note <= 127) {
             playNote(l, K_SEQ + k, note, s.vel[ly.pStep][k] / 127.0f);   /* estimate: the stored velocity */
+            pushMidiOut((uint8_t)(0x90 | (l & 1)), (uint8_t)note, (uint8_t)std::max(1, (int)s.vel[ly.pStep][k]));
             ly.sounding[k] = st[k];
         }
     }
@@ -1285,6 +1330,10 @@ void Engine::polyNotesOff(int l)
     Layer &ly = L_[l];
     for (int k = 0; k < PSEQ_NOTES; k++)
         if (ly.sounding[k]) {
+            if (ly.sounding[k] >= 2) {
+                const int n = clampf((float)(ly.sounding[k] - 2 + ly.shift), 0.0f, 127.0f);
+                pushMidiOut((uint8_t)(0x80 | (l & 1)), (uint8_t)n, 0);
+            }
             stopNote(l, K_SEQ + k);
             ly.sounding[k] = 0;
         }
@@ -1588,9 +1637,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.p2 = v.p2 < v.t2 ? minf(v.p2 + st, v.t2) : maxf(v.p2 - st, v.t2);
     } else
         v.p2 = v.t2;
-    float bendS = ctl[0] * (float)P[L_PB_RANGE];
+    float bendS = ctl[0] * (float)(bendRangeOverride > 0 ? bendRangeOverride : P[L_PB_RANGE]);
     /* estimate: FREQ 24 plays the key's pitch; with KEY off the key counts as note 24, so FREQ 60 plays 261.6 Hz */
-    float k1 = P[L_O1_KEY] ? v.p1 : 24.0f, k2 = P[L_O2_KEY] ? v.p2 : 24.0f;
+    float k1 = P[L_O1_KEY] ? v.p1 + tuneOffsetSemis(v.p1) : 24.0f + masterTuneCents * 0.01f;
+    float k2 = P[L_O2_KEY] ? v.p2 + tuneOffsetSemis(v.p2) : 24.0f + masterTuneCents * 0.01f;
 
     float et[3], ek[3];
     for (int i = 0; i < 3; i++)
@@ -1605,11 +1655,13 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     }
     bool pole4 = P[L_POLE4] != 0;
     const float uniGain = v.uniCount > 1 ? 1.0f / std::sqrt((float)v.uniCount) : 1.0f;
-    float pgmConst = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN * v.calGain * uniGain;
+    const float calGainScaled = 1.0f + (v.calGain - 1.0f) * vintageDriftScale;
+    const float calResScaled = 1.0f + (v.calRes - 1.0f) * vintageDriftScale;
+    float pgmConst = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN * calGainScaled * uniGain;
     const float uniDet = v.uniCount > 1 ? uniNorm(v.uniIdx, v.uniCount) * (float)P[L_UNI_DETUNE] * 2.5f : 0.0f;
     const float uniPanOff = v.uniCount > 1 ? uniPan(v.uniIdx, v.uniCount) * ((float)P[L_UNI_WIDTH] * 0.01f) : 0.0f;
     bool sync = P[L_SYNC] != 0;
-    float keyTrack = ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f + v.calCut;
+    float keyTrack = ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f + v.calCut * vintageDriftScale;
 
     auto shapeOf = [this](int sh, float &modW) {
         if (!prog.fromP08)
@@ -1621,9 +1673,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     };
     auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2) {
         float srRaw = clampf(slopRawBase + dm[MD_SLOP], 0.0f, 127.0f);
-        float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
-        float sl1 = srCents > 0.0f ? v.dr1 + 0.45f * v.ds1 * srCents : 0.0f;
-        float sl2 = srCents > 0.0f ? v.dr2 + 0.45f * v.ds2 * srCents : 0.0f;
+        float srCents = (prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f)) * vintageDriftScale;
+        float sl1 = srCents > 0.0f ? (v.dr1 + 0.45f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
+        float sl2 = srCents > 0.0f ? (v.dr2 + 0.45f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
         float n1Val = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (sl1 + uniDet) * 0.01f
                       + bendS + dm[MD_OSC1_FREQ] + dm[MD_OSC_FREQ];
         v.n1 = n1Val;
@@ -1646,7 +1698,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + dm[MD_PAN], 0.0f, 127.0f) / 127.0f;
         else
             pan = v.panSlot * (float)P[L_PAN_SPREAD] / 127.0f + dm[MD_PAN] / 127.0f;
-        pan += uniPanOff;
+        pan += uniPanOff + v.panSlot * stereoVoiceSpread;
         outTgt[SM_G1] = 0.5f * (1.0f - mix);
         outTgt[SM_G2] = 0.5f * mix;
         outTgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + dm[MD_SUB], 0.0f, 127.0f) / 127.0f;
@@ -1655,8 +1707,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             outTgt[SM_GN] *= 2.0f;
         outTgt[SM_CUT] = cutU * (10.0f / 164.0f) + keyTrack;
         outTgt[SM_ENV] = famt * (0.96f / 12.0f);
-        outTgt[SM_RES] = pole4 ? clampf(reso4(resNorm) * v.calRes, 0.0f, 1.22f)
-                               : reso2(clampf(resNorm * v.calRes, 0.0f, 1.0f));
+        outTgt[SM_RES] = pole4 ? clampf(reso4(resNorm) * calResScaled, 0.0f, 1.22f)
+                               : reso2(clampf(resNorm * calResScaled, 0.0f, 1.0f));
         outTgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + dm[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f;
         outTgt[SM_AMT] =
             clampf((float)P[L_AENV_AMT] + dm[MD_AENV_AMT] + dm[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
@@ -1680,9 +1732,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.sm[i] = tgt[i];
     }
     const float steal = 1.0f / (0.0045f * sr);
-    /* the filter's rate: HIGH 4x, ECO 2x (each halved from 88.2 kHz up) */
-    int os = quality ? 4 : 2;
-    if (sr > 80000.0f)
+    /* the filter's rate: HIGH 4x, ECO 2x, or qualityOverride 0=1x / 1=2x / 2=4x */
+    int os = qualityOverride == 0 ? 1 : (qualityOverride == 1 ? 2 : (qualityOverride == 2 ? 4 : (quality ? 4 : 2)));
+    if (sr > 80000.0f && os > 1)
         os /= 2;
     if (sr > 160000.0f)
         os = 1;
@@ -2007,6 +2059,10 @@ void Engine::chunk()
     };
     for (int s = 0; s < CH; s++) {
         float g = volNow + (vol - volNow) * (float)(s + 1) / (float)CH;
+        layerOutL[0][s] = safe(busSat(g * bufL[0][s]));
+        layerOutR[0][s] = safe(busSat(g * bufR[0][s]));
+        layerOutL[1][s] = safe(busSat(g * bufL[1][s]));
+        layerOutR[1][s] = safe(busSat(g * bufR[1][s]));
         outL[s] = safe(busSat(g * (bufL[0][s] + bufL[1][s])));
         outR[s] = safe(busSat(g * (bufR[0][s] + bufR[1][s])));
     }
@@ -2015,6 +2071,12 @@ void Engine::chunk()
 
 void Engine::render(float *L, float *R, int n)
 {
+    renderMulti(L, R, nullptr, nullptr, nullptr, nullptr, n);
+}
+
+void Engine::renderMulti(float *L, float *R, float *lAL, float *lAR, float *lBL, float *lBR, int n)
+{
+    renderSampleCursor = 0;
     while (n > 0) {
         if (gpos >= CH) {
             chunk();
@@ -2023,9 +2085,22 @@ void Engine::render(float *L, float *R, int n)
         int k = std::min(CH - gpos, n);
         std::memcpy(L, outL + gpos, sizeof(float) * (size_t)k);
         std::memcpy(R, outR + gpos, sizeof(float) * (size_t)k);
+        if (lAL)
+            std::memcpy(lAL, layerOutL[0] + gpos, sizeof(float) * (size_t)k);
+        if (lAR)
+            std::memcpy(lAR, layerOutR[0] + gpos, sizeof(float) * (size_t)k);
+        if (lBL)
+            std::memcpy(lBL, layerOutL[1] + gpos, sizeof(float) * (size_t)k);
+        if (lBR)
+            std::memcpy(lBR, layerOutR[1] + gpos, sizeof(float) * (size_t)k);
         gpos += k;
+        renderSampleCursor += k;
         L += k;
         R += k;
+        if (lAL) lAL += k;
+        if (lAR) lAR += k;
+        if (lBL) lBL += k;
+        if (lBR) lBR += k;
         n -= k;
     }
 }
