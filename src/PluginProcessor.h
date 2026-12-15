@@ -32,6 +32,7 @@ public:
     {
         engine.allOff();
         keysUp();
+        keyboardState.allNotesOff(0);
     }
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout &layouts) const override;
@@ -84,6 +85,7 @@ public:
     std::atomic<bool> beatLed[2] = {};
     std::atomic<float> bpmNow{120.0f};
     std::atomic<float> lfoNow[2][4] = {};
+    std::atomic<float> pitchBendNow{0.0f}, modWheelNow{0.0f};
     std::atomic<bool> holdNow{false};
     juce::MidiKeyboardState keyboardState;
     juce::MidiMessageCollector uiMidi;          /* the editor's wheels */

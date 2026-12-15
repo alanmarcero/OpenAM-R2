@@ -88,6 +88,9 @@ juce::Rectangle<float> buttonBezel(juce::Point<float> c, bool wide);
 /* a small LED at c: level 0 unlit (with the panel), above 0 lit (live, with its glow) */
 void drawLed(juce::Graphics &, juce::Point<float> c, float level);
 
-/* the face, the gap round it, the cheeks */
+/* the face, the gap round it, the cheeks, and the lower Prophet Rev2 keyboard/wheel bay */
 void drawFace(juce::Graphics &);
+void drawKeyboardDeck(juce::Graphics &, juce::Rectangle<float> pitchSlot, juce::Rectangle<float> modSlot,
+                      juce::Rectangle<float> kbWell);
+void drawRev2Wheel(juce::Graphics &, juce::Rectangle<float> slot, float value, bool isPitch, bool dragging);
 } // namespace rvui

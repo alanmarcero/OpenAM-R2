@@ -15,6 +15,8 @@ using Panel = ReevesPanel;
 namespace
 {
 const juce::Rectangle<float> GLASS(230.3f, 23.0f, 30.9f, 27.0f);   /* the display's screen (face mm) */
+const juce::Rectangle<float> PITCH_SLOT(13.8f, 202.2f, 12.2f, 44.5f), MOD_SLOT(42.0f, 202.2f, 12.2f, 44.5f);
+const juce::Rectangle<float> KB_WELL(66.5f, 198.2f, 418.2f, 64.2f);
 
 inline bool isMenuTrigger(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
 
@@ -1048,6 +1050,317 @@ private:
     int shownKey = -1;
 };
 
+/* Prophet Rev2 matte-black knurled pitch-bend (spring-return) and modulation wheels. */
+class Rev2Wheel : public juce::Component, public Panel::Live
+{
+public:
+    Rev2Wheel(Panel &pn, juce::Rectangle<float> slotMm, bool pitchWheel)
+        : panel(pn), slot(slotMm), isPitch(pitchWheel), value(pitchWheel ? 0.5f : 0.0f)
+    {
+        setBounds(toPanel(slotMm.expanded(1.4f)).getSmallestIntegerContainer());
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+    }
+    ~Rev2Wheel() override
+    {
+        if (dragging && isPitch)
+            setWheel(0.5f);
+    }
+    swtd::Found tip() const { return {nullptr, isPitch ? "PITCH" : "MOD"}; }
+    void paint(juce::Graphics &g) override
+    {
+        g.addTransform(juce::AffineTransform::translation(-X0, -Y0).scaled(MM).translated(-getPosition().toFloat()));
+        drawRev2Wheel(g, slot, value, isPitch, dragging);
+    }
+    void poll() override
+    {
+        if (dragging)
+            return;
+        const float liveVal = isPitch ? juce::jlimit(0.0f, 1.0f, 0.5f + 0.5f * panel.proc.pitchBendNow.load(std::memory_order_relaxed))
+                                      : juce::jlimit(0.0f, 1.0f, panel.proc.modWheelNow.load(std::memory_order_relaxed));
+        if (std::abs(liveVal - value) < 1e-4f)
+            return;
+        value = liveVal;
+        repaint();
+    }
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        if (isMenuTrigger(e))
+            return;
+        dragging = true;
+        startY = e.position.y;
+        startV = value;
+        repaint();
+    }
+    void mouseDrag(const juce::MouseEvent &e) override
+    {
+        if (!dragging)
+            return;
+        const float travel = slot.getHeight() * MM * (e.mods.isShiftDown() ? 2.6f : 0.85f);
+        setWheel(juce::jlimit(0.0f, 1.0f, startV + (startY - e.position.y) / juce::jmax(1.0f, travel)));
+    }
+    void mouseUp(const juce::MouseEvent &) override
+    {
+        if (!dragging)
+            return;
+        dragging = false;
+        if (isPitch) {
+            setWheel(0.5f);
+            return;
+        }
+        repaint();
+    }
+    void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
+    {
+        if (isPitch || std::abs(w.deltaY) < 1e-6f)
+            return;
+        const float step = e.mods.isShiftDown() ? 0.01f : 0.05f;
+        setWheel(juce::jlimit(0.0f, 1.0f, value + (w.deltaY > 0.0f ? step : -step)));
+    }
+    void mouseDoubleClick(const juce::MouseEvent &e) override
+    {
+        if (isMenuTrigger(e))
+            return;
+        setWheel(isPitch ? 0.5f : 0.0f);
+    }
+
+private:
+    void setWheel(float next)
+    {
+        value = next;
+        const double ts = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        if (isPitch) {
+            const int raw = juce::jlimit(0, 16383, (int)std::lround(value * 16383.0f));
+            panel.proc.pitchBendNow.store((float)(raw - 8192) / 8192.0f, std::memory_order_relaxed);
+            panel.proc.uiMidi.addMessageToQueue(juce::MidiMessage::pitchWheel(1, raw).withTimeStamp(ts));
+            repaint();
+            return;
+        }
+        const int ccVal = juce::jlimit(0, 127, (int)std::lround(value * 127.0f));
+        panel.proc.modWheelNow.store((float)ccVal / 127.0f, std::memory_order_relaxed);
+        panel.proc.uiMidi.addMessageToQueue(juce::MidiMessage::controllerEvent(1, 1, ccVal).withTimeStamp(ts));
+        repaint();
+    }
+
+    Panel &panel;
+    juce::Rectangle<float> slot;
+    bool isPitch = false, dragging = false;
+    float value = 0.0f, startY = 0.0f, startV = 0.0f;
+};
+
+/* 61-key Prophet Rev2 semi-weighted Fatar keyboard (C2..C7, MIDI 36..96: 36 white, 25 black). */
+class Rev2Keyboard : public juce::Component, private juce::MidiKeyboardStateListener, private juce::AsyncUpdater
+{
+public:
+    static constexpr int LOW_NOTE = 36, HIGH_NOTE = 96, NUM_WHITE = 36;
+
+    Rev2Keyboard(juce::MidiKeyboardState &ks, juce::Rectangle<float> wellMm) : state(ks)
+    {
+        setBounds(toPanel(wellMm).getSmallestIntegerContainer());
+        state.addListener(this);
+        setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        setOpaque(true);
+    }
+    ~Rev2Keyboard() override
+    {
+        cancelPendingUpdate();
+        if (mouseNote >= 0) {
+            state.noteOff(1, mouseNote, 0.0f);
+            mouseNote = -1;
+        }
+        state.removeListener(this);
+    }
+    swtd::Found tip() const { return {nullptr, "KEYBOARD"}; }
+    void paint(juce::Graphics &g) override
+    {
+        using namespace juce;
+        const float w = (float)getWidth(), h = (float)getHeight();
+        g.fillAll(Colour(0xff060607));
+
+        std::array<bool, 128> down{};
+        for (int n = LOW_NOTE; n <= HIGH_NOTE; n++)
+            down[(size_t)n] = state.isNoteOnForChannels(0xffff, n);
+
+        // Pass 1: 61-key Fatar semi-weighted white keys
+        for (int n = LOW_NOTE; n <= HIGH_NOTE; n++) {
+            if (isBlack(n))
+                continue;
+            const auto r = keyRect(n);
+            const bool pressed = down[(size_t)n], hover = hoverNote == n && !pressed;
+            const auto k = r.withTrimmedLeft(0.65f).withTrimmedRight(0.65f).withTrimmedBottom(pressed ? 1.2f : 4.5f);
+            const float lipH = pressed ? 5.5f : 10.5f;
+            const auto face = k.withTrimmedBottom(lipH), lip = k.withTop(face.getBottom());
+
+            ColourGradient grad(Colour(pressed ? 0xfff8d4d6 : (hover ? 0xfffbfbfc : 0xfff5f5f3)), face.getX(), face.getY(),
+                                Colour(pressed ? 0xfff1b0b6 : (hover ? 0xffefeff2 : 0xffe8e8e4)), face.getX(), face.getBottom(), false);
+            grad.addColour(0.16, Colour(pressed ? 0xfff7c5ca : 0xfffbfbfa));
+            g.setGradientFill(grad);
+            g.fillRoundedRectangle(k, 2.4f);
+
+            ColourGradient lipGrad(Colour(pressed ? 0xffd92836 : 0xffcbcbc6), lip.getX(), lip.getY(),
+                                   Colour(pressed ? 0xff820e18 : 0xff979792), lip.getX(), lip.getBottom(), false);
+            g.setGradientFill(lipGrad);
+            g.fillRoundedRectangle(lip.expanded(0.0f, 0.5f), 2.0f);
+
+            g.setColour(pressed ? col::litMid.withAlpha(0.85f) : Colours::white.withAlpha(0.9f));
+            g.drawHorizontalLine((int)face.getBottom(), face.getX() + 1.0f, face.getRight() - 1.0f);
+            g.setColour(Colours::white.withAlpha(pressed ? 0.25f : 0.65f));
+            g.drawVerticalLine((int)(k.getX() + 0.6f), k.getY() + 2.5f, face.getBottom() - 1.0f);
+
+            if (pressed) {
+                g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.28f), k.getX(), k.getCentreY(),
+                                                 Colours::transparentBlack, k.getX() + 5.5f, k.getCentreY(), false));
+                g.fillRect(k.withWidth(5.5f));
+                g.setGradientFill(ColourGradient(Colours::transparentBlack, k.getRight() - 5.5f, k.getCentreY(),
+                                                 Colours::black.withAlpha(0.22f), k.getRight(), k.getCentreY(), false));
+                g.fillRect(k.withLeft(k.getRight() - 5.5f));
+                g.setColour(col::litBody);
+                g.fillRoundedRectangle(face.getCentreX() - face.getWidth() * 0.26f, face.getBottom() - 6.5f, face.getWidth() * 0.52f, 2.8f, 1.3f);
+            }
+            if (n % 12 == 0) {
+                g.setColour(pressed ? Colour(0xff7e0c16) : Colour(0xff7d7e82));
+                g.setFont(Font(FontOptions(10.5f, Font::bold)));
+                g.drawText("C" + String(n / 12 - 1), (int)face.getX(), (int)(face.getBottom() - 24.0f), (int)face.getWidth(), 13,
+                           Justification::centred);
+            }
+        }
+
+        // Classic Sequential crimson keybed felt strip & top overhang shadow
+        g.setColour(Colour(0xff6b0d14));
+        g.fillRect(0.0f, 0.0f, w, 5.0f);
+        g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.68f), 0.0f, 3.0f, Colours::transparentBlack, 0.0f, 18.0f, false));
+        g.fillRect(0.0f, 3.0f, w, 15.0f);
+
+        // Pass 2: Sculpted glossy Fatar black sharps
+        for (int n = LOW_NOTE; n <= HIGH_NOTE; n++) {
+            if (!isBlack(n))
+                continue;
+            const auto r = keyRect(n);
+            const bool pressed = down[(size_t)n], hover = hoverNote == n && !pressed;
+            const float shX = pressed ? 1.5f : 3.5f, shY = pressed ? 2.2f : 5.2f;
+            g.setColour(Colours::black.withAlpha(pressed ? 0.28f : 0.36f));
+            g.fillRoundedRectangle(r.translated(shX, shY), 2.8f);
+
+            const auto bk = pressed ? r.translated(0.0f, 2.0f) : r;
+            g.setGradientFill(ColourGradient(Colour(0xff232428), bk.getX(), bk.getY(), Colour(0xff08090b), bk.getX(), bk.getBottom(), false));
+            g.fillRoundedRectangle(bk, 2.6f);
+
+            const float rampH = pressed ? 9.0f : 13.5f;
+            const auto ramp = bk.reduced(1.5f, 1.0f).removeFromBottom(rampH);
+            g.setGradientFill(ColourGradient(Colour(pressed ? 0xffb81d2c : 0xff45474e), ramp.getX(), ramp.getY(),
+                                             Colour(pressed ? 0xff4f0810 : 0xff101114), ramp.getX(), ramp.getBottom(), false));
+            g.fillRoundedRectangle(ramp, 1.8f);
+
+            const auto topCap = bk.reduced(2.4f, 0.0f).withTrimmedTop(1.2f).withTrimmedBottom(rampH + 0.6f);
+            g.setGradientFill(ColourGradient(Colour(pressed ? 0xff4a161c : (hover ? 0xff3b3d44 : 0xff2f3137)), topCap.getX(), topCap.getY(),
+                                             Colour(pressed ? 0xff22090d : 0xff141519), topCap.getX(), topCap.getBottom(), false));
+            g.fillRoundedRectangle(topCap, 1.6f);
+
+            g.setColour(Colours::white.withAlpha(pressed ? 0.22f : 0.16f));
+            g.drawVerticalLine((int)(topCap.getX() + 0.6f), topCap.getY() + 2.0f, topCap.getBottom() - 2.0f);
+            g.setColour(pressed ? col::litMid.withAlpha(0.92f) : Colours::white.withAlpha(0.28f));
+            g.drawHorizontalLine((int)topCap.getBottom(), topCap.getX() + 1.2f, topCap.getRight() - 1.2f);
+            if (pressed) {
+                g.setColour(col::litBody);
+                g.fillRoundedRectangle(topCap.getCentreX() - topCap.getWidth() * 0.28f, topCap.getBottom() - 6.5f, topCap.getWidth() * 0.56f, 2.4f, 1.0f);
+            }
+            g.setColour(Colours::black.withAlpha(0.8f));
+            g.drawRoundedRectangle(bk, 2.6f, 0.9f);
+        }
+        g.setColour(Colours::black.withAlpha(0.62f));
+        g.drawHorizontalLine((int)(h - 1.0f), 0.0f, w);
+    }
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        if (isMenuTrigger(e))
+            return;
+        const int n = hitNote(e.position);
+        if (n < 0)
+            return;
+        mouseNote = n;
+        state.noteOn(1, n, velocityAt(e.position.y, isBlack(n)));
+        repaint();
+    }
+    void mouseDrag(const juce::MouseEvent &e) override
+    {
+        if (isMenuTrigger(e))
+            return;
+        const int n = hitNote(e.position);
+        if (n == mouseNote)
+            return;
+        if (mouseNote >= 0)
+            state.noteOff(1, mouseNote, 0.0f);
+        mouseNote = n;
+        if (mouseNote >= 0)
+            state.noteOn(1, mouseNote, velocityAt(e.position.y, isBlack(mouseNote)));
+        repaint();
+    }
+    void mouseUp(const juce::MouseEvent &) override
+    {
+        if (mouseNote < 0)
+            return;
+        state.noteOff(1, mouseNote, 0.0f);
+        mouseNote = -1;
+        repaint();
+    }
+    void mouseMove(const juce::MouseEvent &e) override
+    {
+        const int n = hitNote(e.position);
+        if (n == hoverNote)
+            return;
+        hoverNote = n;
+        repaint();
+    }
+    void mouseExit(const juce::MouseEvent &) override
+    {
+        if (hoverNote < 0)
+            return;
+        hoverNote = -1;
+        repaint();
+    }
+
+private:
+    static bool isBlack(int note)
+    {
+        const int pc = ((note % 12) + 12) % 12;
+        return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
+    }
+    juce::Rectangle<float> keyRect(int note) const
+    {
+        const float whiteW = (float)getWidth() / (float)NUM_WHITE, h = (float)getHeight();
+        const int rel = note - LOW_NOTE, oct = rel / 12, pc = rel % 12;
+        static constexpr int WHITE_IN_OCT[12] = {0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6};
+        const int wi = oct * 7 + WHITE_IN_OCT[pc];
+        if (!isBlack(note))
+            return {(float)wi * whiteW, 0.0f, whiteW, h};
+        static constexpr float SHIFT[12] = {0.0f, -0.09f, 0.0f, 0.09f, 0.0f, 0.0f, -0.10f, 0.0f, 0.0f, 0.0f, 0.10f, 0.0f};
+        const float bw = whiteW * 0.62f, bh = h * 0.61f, cx = ((float)wi + 1.0f + SHIFT[pc]) * whiteW;
+        return {cx - bw * 0.5f, 0.0f, bw, bh};
+    }
+    int hitNote(juce::Point<float> p) const
+    {
+        if (!getLocalBounds().toFloat().contains(p))
+            return -1;
+        for (int n = LOW_NOTE; n <= HIGH_NOTE; n++)
+            if (isBlack(n) && keyRect(n).contains(p))
+                return n;
+        for (int n = LOW_NOTE; n <= HIGH_NOTE; n++)
+            if (!isBlack(n) && keyRect(n).contains(p))
+                return n;
+        return -1;
+    }
+    float velocityAt(float y, bool black) const
+    {
+        const float maxH = black ? (float)getHeight() * 0.61f : (float)getHeight();
+        return juce::jlimit(0.45f, 0.98f, 0.45f + 0.52f * juce::jlimit(0.0f, 1.0f, y / juce::jmax(1.0f, maxH)));
+    }
+    void handleNoteOn(juce::MidiKeyboardState *, int, int, float) override { triggerAsyncUpdate(); }
+    void handleNoteOff(juce::MidiKeyboardState *, int, int, float) override { triggerAsyncUpdate(); }
+    void handleAsyncUpdate() override { repaint(); }
+
+    juce::MidiKeyboardState &state;
+    int mouseNote = -1, hoverNote = -1;
+};
+
 } // namespace
 
 /* ---------------------------------------------------------------------------------- OLED --- */
@@ -2017,6 +2330,9 @@ void Panel::build()
                 btn->param = [this] { return proc.pp(G_LAYER_MODE); };
         }
     }
+    add<Rev2Wheel>(*this, PITCH_SLOT, true)->setComponentID("wheel:pitch");
+    add<Rev2Wheel>(*this, MOD_SLOT, false)->setComponentID("wheel:mod");
+    add<Rev2Keyboard>(proc.keyboardState, KB_WELL)->setComponentID("keyboard:rev2");
     building = ON_FRONT;   /* (from here FRONT's own, under the top strip) */
     /* LOW FREQUENCY OSCILLATORS */
     {
@@ -2465,6 +2781,7 @@ void Panel::paintBackground(juce::Graphics &g)
     using namespace juce;
     g.addTransform(AffineTransform::translation(-X0, -Y0).scaled(MM));
     drawFace(g);
+    drawKeyboardDeck(g, PITCH_SLOT, MOD_SLOT, KB_WELL);
     /* the print: the name where the logo sits, FRONT's frames, MODULATION between its rules (its capitals centred on
      * them), FRONT's box round Poly with its arrow down to PLAY and PLAY's box; EDIT's frames */
     drawPrint(g, "OpenAM-R2", Role::wordmark, {427.5f, 24.8f}, 0);
@@ -2715,6 +3032,10 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p) : AudioProcessorEditor(&p), proc(
             return roll->tip();
         if (auto *st = dynamic_cast<EditStatus *>(&c))
             return st->tip();
+        if (auto *wh = dynamic_cast<Rev2Wheel *>(&c))
+            return wh->tip();
+        if (auto *kb = dynamic_cast<Rev2Keyboard *>(&c))
+            return kb->tip();
         return {};
     });
 }
