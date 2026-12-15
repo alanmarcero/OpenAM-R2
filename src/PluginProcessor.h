@@ -11,6 +11,7 @@
 #include <atomic>
 #include "Engine.h"
 #include "Rev2Midi.h"
+#include "suite/LastSessionState.h"
 #include "suite/MidiCcMapping.h"
 
 /* the '08 bank in presets/ */
@@ -20,7 +21,11 @@ class ReevesProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     ReevesProcessor();
-    ~ReevesProcessor() override { stopTimer(); }
+    ~ReevesProcessor() override
+    {
+        stopTimer();
+        lastSession.shutdown();
+    }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void reset() override
@@ -131,6 +136,8 @@ public:
     void setCompare(bool on);
     bool isGatedStepLocked(int layer, int track, int step) const noexcept;
     void setGatedStepLocked(int layer, int track, int step, bool locked) noexcept;
+    void markSessionStateDirty() noexcept { lastSession.markDirty(); }
+    suite::LastSessionState &lastSessionForTesting() noexcept { return lastSession; }
 
 private:
     rv::Engine engine;
@@ -196,6 +203,8 @@ private:
     static void programToXml(const rv::Program &p, juce::XmlElement &x);
     static bool programFromXml(const juce::XmlElement &x, rv::Program &p);
     static std::vector<rv::Program> programsIn(const juce::File &f);
+
+    suite::LastSessionState lastSession{*this, "OpenAM-R2"};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ReevesProcessor)
 };
