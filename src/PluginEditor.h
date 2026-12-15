@@ -19,11 +19,15 @@
 #include "ui/Look.h"
 #include "SectionZoom.h"
 #include "ui/Render.h"
+#include "suite/ExtendedSettingsDialog.h"
+#include "suite/PatchBrowserComponent.h"
+#include "suite/SuiteToolbar.h"
+#include "suite/WavDragButton.h"
 
 class ReevesPanel : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr int W = 1864, H = 980;
+    static constexpr int W = 1864, H = 980, H_NO_KB = 714;
     explicit ReevesPanel(ReevesProcessor &);
     ~ReevesPanel() override;
     void paint(juce::Graphics &) override;
@@ -103,21 +107,43 @@ private:
     friend class Oled;
 };
 
-class ReevesEditor : public juce::AudioProcessorEditor
+class ReevesEditor : public juce::AudioProcessorEditor,
+                     public juce::FileDragAndDropTarget,
+                     private juce::Timer
 {
 public:
+    static constexpr int kToolbarH = suite::SuiteToolbar::kBarHeight;
+    static constexpr int kHoverBarH = suite::HoverInfoBar::kBarHeight;
+
     explicit ReevesEditor(ReevesProcessor &);
-    ~ReevesEditor() override { setLookAndFeel(nullptr); }
+    ~ReevesEditor() override;
     void resized() override;
+    bool keyPressed(const juce::KeyPress &key) override;
+    bool isInterestedInFileDrag(const juce::StringArray &files) override;
+    void filesDropped(const juce::StringArray &files, int x, int y) override;
     bool sized = false;                      /* (resizes during the constructor keep nothing) */
 
 private:
+    void timerCallback() override;
+    void applyZoomScale(float scale);
+    void applyKeyboardVisible(bool visible);
+    void updateHoverBarFromMouse();
+    void toggleBrowser();
+    void toggleSettings();
+    void applyTheme(suite::UiTheme theme);
+
     ReevesProcessor &proc;
     juce::SharedResourcePointer<rvui::UiResources> resources;   // (before the panel: freed after it)
     ReevesPanel panel;
+    suite::SuiteToolbar toolbar;
+    suite::HoverInfoBar hoverBar;
+    std::unique_ptr<suite::PatchBrowserComponent> browserOverlay;
+    std::unique_ptr<suite::ExtendedSettingsDialog> settingsOverlay;
+    std::unique_ptr<juce::FileChooser> fileChooser;
     szoom::Driver zoom{*this, panel, (float)ReevesPanel::W, (float)ReevesPanel::H, rvui::col::ink, rvui::col::ink,
                        rvui::col::closeTop, rvui::col::closeBottom, &panel.sharp};
     /* tooltips (the control under the mouse: its name and a line on what it does; SwtdHelp.h) */
     swtd::Tips tips { this, "openamr2", kTips };
+    int currentPanelH = ReevesPanel::H;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ReevesEditor)
 };

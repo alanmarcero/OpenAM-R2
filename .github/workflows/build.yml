@@ -130,6 +130,8 @@ jobs:
           $o = "OpenAM-R2-Windows"
           New-Item -ItemType Directory -Force $o | Out-Null
           Copy-Item -Recurse "$a/VST3/OpenAM-R2.vst3" $o/
+          if (Test-Path "$a/CLAP/OpenAM-R2.clap") { Copy-Item -Recurse "$a/CLAP/OpenAM-R2.clap" $o/ }
+          if (Test-Path "$a/Standalone/OpenAM-R2.exe") { Copy-Item "$a/Standalone/OpenAM-R2.exe" $o/ }
           Copy-Item README.md, fonts/OFL-Saira.txt $o/
           Compress-Archive -Path $o -DestinationPath OpenAM-R2-Windows.zip
 
@@ -151,7 +153,8 @@ jobs:
           o=OpenAM-R2-macOS
           mkdir -p $o
           cp -R "$a/VST3/OpenAM-R2.vst3" "$a/AU/OpenAM-R2.component" "$a/Standalone/OpenAM-R2.app" $o/
-          for b in $o/*.vst3 $o/*.component $o/*.app; do codesign --force --deep -s - "$b"; done
+          if [ -e "$a/CLAP/OpenAM-R2.clap" ]; then cp -R "$a/CLAP/OpenAM-R2.clap" $o/; fi
+          for b in $o/*.vst3 $o/*.component $o/*.clap $o/*.app; do [ -e "$b" ] && codesign --force --deep -s - "$b"; done
           cp README.md fonts/OFL-Saira.txt $o/
           lipo -info "$o/OpenAM-R2.vst3/Contents/MacOS/OpenAM-R2"
           ditto -c -k --sequesterRsrc --keepParent $o $o.zip
@@ -182,6 +185,7 @@ jobs:
           o=OpenAM-R2-Linux
           mkdir -p $o
           cp -R "$a/VST3/OpenAM-R2.vst3" "$a/LV2/OpenAM-R2.lv2" "$a/Standalone/OpenAM-R2" $o/
+          if [ -e "$a/CLAP/OpenAM-R2.clap" ]; then cp -R "$a/CLAP/OpenAM-R2.clap" $o/; fi
           cp README.md fonts/OFL-Saira.txt $o/
           tar czf $o.tar.gz $o
 

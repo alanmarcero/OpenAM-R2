@@ -98,9 +98,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayou
         }
         layout.add(std::move(group));
     }
+    auto progGroup = std::make_unique<juce::AudioProcessorParameterGroup>("program", "Program", " | ");
     for (int p = 0; p < NPROGRAM; p++) {
         const ParamDef &d = PROGRAM[p];
-        layout.add(std::make_unique<juce::AudioParameterInt>(
+        progGroup->addChild(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{d.id, 1}, d.name, d.lo, d.hi, d.def,
             juce::AudioParameterIntAttributes().withStringFromValueFunction([p](int v, int) {
                 const ParamDef &q = PROGRAM[p];
@@ -110,24 +111,32 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayou
                 return juce::String(N[v % 12]) + juce::String(v / 12 - 2);
             })));
     }
-    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"voices", 1}, "Voices",
+    layout.add(std::move(progGroup));
+    auto globGroup = std::make_unique<juce::AudioProcessorParameterGroup>("global", "Global", " | ");
+    globGroup->addChild(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"voices", 1}, "Voices",
                                                             juce::StringArray{"8 Voice", "16 Voice", "24 Voice"}, 2));
-    layout.add(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"host_sync", 1}, "Host Sync", true));
-    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"quality", 1}, "Quality",
+    globGroup->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{"host_sync", 1}, "Host Sync", true));
+    globGroup->addChild(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"quality", 1}, "Quality",
                                                             juce::StringArray{"ECO (2x)", "HIGH (4x)"}, 1));
-    layout.add(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"transpose", 1}, "Transpose", -2, 2, 0));
-    layout.add(std::make_unique<juce::AudioParameterFloat>(
+    globGroup->addChild(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"transpose", 1}, "Transpose", -2, 2, 0));
+    globGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"volume", 1}, "Master Volume", juce::NormalisableRange<float>(0.0f, 1.0f), VOLUME_DEFAULT,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
             return v <= 0.0001f ? juce::String("-inf") : juce::String(20.0f * std::log10(volumeGain(v)), 1) + " dB";
         })));
+    layout.add(std::move(globGroup));
     return layout;
 }
 
 ReevesProcessor::ReevesProcessor()
-    : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor(BusesProperties()
+                         .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+                         .withOutput("Layer A", juce::AudioChannelSet::stereo(), false)
+                         .withOutput("Layer B", juce::AudioChannelSet::stereo(), false)),
       apvts(*this, nullptr, "OpenAM-R2", createLayout())
 {
+    suite::StandaloneAudioBridge::instance();
+    extendedSettings.loadDefaults("OpenAM-R2");
     for (int l = 0; l < 2; l++)
         for (int p = 0; p < NLAYER; p++) {
             lparam[l][p] = apvts.getParameter(layerId(l, p));
@@ -143,7 +152,14 @@ ReevesProcessor::ReevesProcessor()
     keyNote.fill(-1);
     loadUserPrograms();
     live = factory()[0];
+    cleanProgram = live;
     applyProgram(factory()[0], true);
+    markPatchClean();
+    publishRtSettings();
+    updateTuningSnapshot();
+    refreshPatchBankIndex();
+    undoMgr.reset(captureFullStateBlob());
+    abSlots.captureCurrentIntoActive(captureFullStateBlob());
     lastSession.initialize();
     startTimerHz(30);
 }
@@ -158,6 +174,8 @@ void ReevesProcessor::setValue(int l, int p, int v)
     q->beginChangeGesture();
     q->setValueNotifyingHost(q->convertTo0to1((float)v));
     q->endChangeGesture();
+    patchDirty.store(true, std::memory_order_relaxed);
+    captureUndoSnapshot();
 }
 void ReevesProcessor::setProgValue(int p, int v)
 {
@@ -165,6 +183,8 @@ void ReevesProcessor::setProgValue(int p, int v)
     q->beginChangeGesture();
     q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(PROGRAM[p].lo, PROGRAM[p].hi, v)));
     q->endChangeGesture();
+    patchDirty.store(true, std::memory_order_relaxed);
+    captureUndoSnapshot();
 }
 
 void ReevesProcessor::command(Cmd c, int layer, int a, int b, int v)
@@ -199,28 +219,34 @@ void ReevesProcessor::setGatedStepLocked(int layer, int track, int step, bool lo
 void ReevesProcessor::applyProgram(const Program &p, bool toHost)
 {
     Program kept = p;
-    {
-        juce::SpinLock::ScopedLockType lock(progLock);
-        for (int l = 0; l < 2; l++) {
-            for (int i = 0; i < NLAYER; i++) {
-                if (midiCc.isLocked(lparam[l][i]->paramID))
-                    kept.layer[l][i] = (int16_t)value(l, i);
-            }
-            for (int t = 0; t < GSEQ_TRACKS; t++) {
-                for (int s = 0; s < GSEQ_STEPS; s++) {
-                    if (isGatedStepLocked(l, t, s))
-                        kept.seq[l].gated[t][s] = live.seq[l].gated[t][s];
-                }
+    const LiveSeqFeedback fb = liveFeedbackReady.load(std::memory_order_acquire) ? liveFeedback.read() : LiveSeqFeedback{};
+    for (int l = 0; l < 2; l++) {
+        for (int i = 0; i < NLAYER; i++) {
+            if (midiCc.isLocked(lparam[l][i]->paramID))
+                kept.layer[l][i] = (int16_t)value(l, i);
+        }
+        for (int t = 0; t < GSEQ_TRACKS; t++) {
+            for (int s = 0; s < GSEQ_STEPS; s++) {
+                if (isGatedStepLocked(l, t, s))
+                    kept.seq[l].gated[t][s] = liveFeedbackReady.load(std::memory_order_acquire) ? fb.seq[l].gated[t][s] : live.seq[l].gated[t][s];
             }
         }
-        for (int i = 0; i < NPROGRAM; i++) {
-            if (midiCc.isLocked(pparam[i]->paramID))
-                kept.prog[i] = (int16_t)progValue(i);
-        }
-        pending = kept;
-        live = kept;
     }
-    pendingSet.store(true);
+    for (int i = 0; i < NPROGRAM; i++) {
+        if (midiCc.isLocked(pparam[i]->paramID))
+            kept.prog[i] = (int16_t)progValue(i);
+    }
+    live = kept;
+    LiveSeqFeedback initFb{};
+    std::memcpy(initFb.seq, kept.seq, sizeof(initFb.seq));
+    std::memcpy(initFb.chord, kept.chord, sizeof(initFb.chord));
+    liveFeedback.publish(initFb);
+    liveFeedbackReady.store(false, std::memory_order_release);
+    if (!pendingProgFifo.push(kept)) {
+        Program dropped;
+        pendingProgFifo.pop(dropped);
+        pendingProgFifo.push(kept);
+    }
     if (toHost) {
         for (int l = 0; l < 2; l++)
             for (int i = 0; i < NLAYER; i++) {
@@ -244,7 +270,13 @@ void ReevesProcessor::setCurrentProgram(int index)
     compare = false;
     editLayer = 0;                              /* a recalled program edits layer A (the guide, p.6) */
     restorePlay.store(false);
-    applyProgram(index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)].program, true);
+    midiCc.clearPerformance();
+    const Program &src = index < NFACTORY ? factory()[(size_t)index] : userPrograms[(size_t)(index - NFACTORY)].program;
+    applyProgram(src, true);
+    cleanProgram = currentProgram();
+    markPatchClean();
+    if (!applyingState)
+        captureUndoSnapshot();
     updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
     lastSession.markDirty();
 }
@@ -268,38 +300,36 @@ juce::String ReevesProcessor::programNumber(int index) const
 
 juce::String ReevesProcessor::programName() const
 {
-    juce::SpinLock::ScopedLockType lock(progLock);
     return juce::String(live.name);
 }
 void ReevesProcessor::setProgramName(const juce::String &n)
 {
-    {
-        juce::SpinLock::ScopedLockType lock(progLock);
-        std::snprintf(live.name, NAME_LEN, "%s", n.substring(0, NAME_LEN - 1).toRawUTF8());
-    }
+    std::snprintf(live.name, NAME_LEN, "%s", n.substring(0, NAME_LEN - 1).toRawUTF8());
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     lastSession.markDirty();
 }
 SeqData ReevesProcessor::seqCopy(int l) const
 {
-    juce::SpinLock::ScopedLockType lock(progLock);
+    if (liveFeedbackReady.load(std::memory_order_acquire))
+        return liveFeedback.read().seq[l];
     return live.seq[l];
 }
 std::array<int8_t, 16> ReevesProcessor::chordCopy(int l) const
 {
-    juce::SpinLock::ScopedLockType lock(progLock);
     std::array<int8_t, 16> c;
+    const auto &src = liveFeedbackReady.load(std::memory_order_acquire) ? liveFeedback.read().chord[l] : live.chord[l];
     for (int i = 0; i < 16; i++)
-        c[(size_t)i] = live.chord[l][i];
+        c[(size_t)i] = src[i];
     return c;
 }
 
 Program ReevesProcessor::currentProgram() const
 {
-    Program p;
-    {
-        juce::SpinLock::ScopedLockType lock(progLock);
-        p = live;
+    Program p = live;
+    if (liveFeedbackReady.load(std::memory_order_acquire)) {
+        const auto fb = liveFeedback.read();
+        std::memcpy(p.seq, fb.seq, sizeof(p.seq));
+        std::memcpy(p.chord, fb.chord, sizeof(p.chord));
     }
     for (int l = 0; l < 2; l++)
         for (int i = 0; i < NLAYER; i++)
@@ -334,7 +364,10 @@ void ReevesProcessor::loadBasicProgram()
     programInit(p);
     compare = false;
     restorePlay.store(false);
+    midiCc.clearPerformance();
     applyProgram(p, true);
+    markPatchClean();
+    captureUndoSnapshot();
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
     lastSession.markDirty();
 }
@@ -433,8 +466,16 @@ void ReevesProcessor::loadUserPrograms()
     }
     /* banks last */
     std::stable_partition(list.begin(), list.end(), [](const UserProgram &u) { return u.group.isEmpty(); });
-    juce::SpinLock::ScopedLockType lock(progLock);   /* (the audio thread reads it on a program change) */
     userPrograms.swap(list);
+    auto snap = std::make_unique<std::vector<rv::Program>>();
+    snap->reserve(userPrograms.size());
+    for (const auto &u : userPrograms)
+        snap->push_back(u.program);
+    const auto *ptr = snap.get();
+    userBankSnapshots.push_back(std::move(snap));
+    rtUserPrograms.store(ptr, std::memory_order_release);
+    totalPrograms.store(NFACTORY + (int)userPrograms.size(), std::memory_order_release);
+    refreshPatchBankIndex();
 }
 
 ReevesProcessor::Written ReevesProcessor::writeProgram(const juce::String &name, int slot)
@@ -457,6 +498,7 @@ ReevesProcessor::Written ReevesProcessor::writeProgram(const juce::String &name,
     for (size_t i = 0; i < userPrograms.size(); i++)
         if (userPrograms[i].file == w.file) {
             program = w.program = NFACTORY + (int)i;
+            markPatchClean();
             updateHostDisplay(ChangeDetails().withProgramChanged(true));
             break;
         }
@@ -466,22 +508,35 @@ ReevesProcessor::Written ReevesProcessor::writeProgram(const juce::String &name,
 /* ------------------------------------------------------------------------------- the block --- */
 bool ReevesProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+        return false;
+    for (int bus = 1; bus < layouts.outputBuses.size(); ++bus) {
+        const auto &cs = layouts.outputBuses.getReference(bus);
+        if (!cs.isDisabled() && cs != juce::AudioChannelSet::stereo())
+            return false;
+    }
+    return true;
 }
 
 void ReevesProcessor::prepareToPlay(double sampleRate, int)
 {
-    uiMidi.reset(sampleRate);
-    engine.prepare(sampleRate);
+    currentSampleRate = sampleRate > 8000.0 ? sampleRate : 48000.0;
+    uiMidi.reset(currentSampleRate);
+    engine.prepare(currentSampleRate);
+    safetyLimiter.prepare(currentSampleRate);
+    postFxRack.prepare(currentSampleRate);
+    captureRing.setSize(2, (int)(currentSampleRate * 8.0), false, true, true);
+    captureWritePos.store(0, std::memory_order_relaxed);
     keysUp();
-    Program cur = currentProgram();             /* (it takes the lock itself: not inside it) */
-    {
-        juce::SpinLock::ScopedLockType lock(progLock);
-        pending = cur;
+    Program cur = currentProgram();
+    if (!pendingProgFifo.push(cur)) {
+        Program dropped;
+        pendingProgFifo.pop(dropped);
+        pendingProgFifo.push(cur);
     }
-    pendingSet.store(true);
     started = false;
     sentVoices = -1;
+    setLatencySamples(safetyLimiter.latencySamples());
 }
 
 void ReevesProcessor::keysUp() { keyNote.fill(-1); }
@@ -573,17 +628,23 @@ void ReevesProcessor::setEngineProgram(const Program &p)
 /* bank select counts in 128s: bank 0 is the factory bank */
 void ReevesProcessor::programChange(int pc)
 {
+    if (rtSettingsBuf.read().ignoreProgramChange)
+        return;
     const int index = (bankMsb * 128 + bankLsb) * 128 + pc;
+    const int count = totalPrograms.load(std::memory_order_acquire);
+    if (index < 0 || index >= count)
+        return;
     editLayer = 0;                              /* (now: the CCs after it edit layer A) */
     restorePlay.store(false);
+    midiCc.clearPerformance();
     for (auto &f : follow)   /* (the program replaces the values that MIDI set before it) */
         f.store(-1);
     if (index < NFACTORY)
         setEngineProgram(factory()[(size_t)index]);
-    else {
-        juce::SpinLock::ScopedTryLockType lock(progLock);   /* (if the list is locked, the timer sets it) */
-        if (lock.isLocked() && index - NFACTORY < (int)userPrograms.size())
-            setEngineProgram(userPrograms[(size_t)(index - NFACTORY)].program);
+    else if (const auto *uList = rtUserPrograms.load(std::memory_order_acquire)) {
+        const size_t uIdx = (size_t)(index - NFACTORY);
+        if (uIdx < uList->size())
+            setEngineProgram((*uList)[uIdx]);
     }
     pcProgram.store(index);
     pcSeq.fetch_add(1);
@@ -725,52 +786,108 @@ void ReevesProcessor::midiValue(int layer, const MidiTarget &t, int v)
 {
     switch (t.kind) {
     case MidiTarget::LAYER:
+        if (midiCc.isLocked(lparam[layer][t.param]->paramID))
+            return;
         setLayerParam(layer, t.param, v);
         follow[(size_t)(layer * NLAYER + t.param)].store(v);
         break;
     case MidiTarget::PROGRAM:
+        if (midiCc.isLocked(pparam[t.param]->paramID))
+            return;
         engine.setProgramParam(t.param, v);
         sentP[t.param] = (int16_t)v;
         follow[(size_t)(2 * NLAYER + t.param)].store(v);
         break;
-    case MidiTarget::GATED: engine.setGatedStep(layer, t.param / GSEQ_STEPS, t.param % GSEQ_STEPS, v); break;
+    case MidiTarget::GATED:
+        if (isGatedStepLocked(layer, t.param / GSEQ_STEPS, t.param % GSEQ_STEPS))
+            return;
+        engine.setGatedStep(layer, t.param / GSEQ_STEPS, t.param % GSEQ_STEPS, v);
+        break;
     case MidiTarget::NONE: break;
     }
 }
 
 void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
 {
+    const auto &rt = rtSettingsBuf.read();
+    if (!m.isSysEx() && rt.midiChannelFilter > 0 && m.getChannel() > 0 && m.getChannel() != rt.midiChannelFilter)
+        return;
+
     if (m.isNoteOn() || m.isNoteOff()) {
-        int &played = keyNote[(size_t)m.getNoteNumber()];
+        const int rawKey = m.getNoteNumber();
+        int &played = keyNote[(size_t)rawKey];
         if (played >= 0)
             engine.noteOff(played);
-        played = m.getNoteNumber() + 12 * transpose;
+        int note = rawKey + 12 * transpose;
+        if (m.isNoteOn() && rt.scaleLockType != 0 && note >= 0 && note <= 127)
+            note = suite::applyScaleLock(note, rt.scaleLockRoot, static_cast<suite::ScaleLockType>(rt.scaleLockType));
+        played = note;
         /* p.48: RECORD held, the key transposes the sequences. estimate: it is silent and counts after TRANSPOSE */
         const bool holdKey = m.isNoteOn() && recHold.load();
         if (holdKey)
             engine.seqTranspose(played);
         if (m.isNoteOff() || played < 0 || played > 127 || holdKey)
             played = -1;
-        else   /* (velocity from MIDI skips the global velocity curve: Sequential support, one source) */
-            engine.noteOn(played, m.getFloatVelocity());
+        else {
+            const float vel = rt.velocityCurve == 0.0f
+                ? m.getFloatVelocity()
+                : (float)suite::shapeVelocity127(m.getVelocity(), rt.velocityCurve) / 127.0f;
+            engine.noteOn(played, vel);
+        }
     } else if (m.isPitchWheel()) {   /* estimate: the bend, both pressures and the CCs below act linearly */
         const float bend = (float)(m.getPitchWheelValue() - 8192) / 8192.0f;
         engine.bend(bend);
         pitchBendNow.store(bend, std::memory_order_relaxed);
-    } else if (m.isChannelPressure())
-        engine.pressure((float)m.getChannelPressureValue() / 127.0f);
-    else if (m.isAftertouch()) {
-        if (const int note = keyNote[(size_t)m.getNoteNumber()]; note >= 0)   /* (the key after TRANSPOSE) */
-            engine.polyPressure(note, (float)m.getAfterTouchValue() / 127.0f);
-    } else if (m.isSustainPedalOn() || m.isSustainPedalOff())
-        engine.sustain(m.isSustainPedalOn());
-    else if (m.isProgramChange())
+    } else if (m.isChannelPressure()) {
+        const float p = suite::shapeCurve01((float)m.getChannelPressureValue() / 127.0f, rt.aftertouchCurve);
+        engine.pressure(p);
+    } else if (m.isAftertouch()) {
+        if (const int note = keyNote[(size_t)m.getNoteNumber()]; note >= 0) {
+            const float p = suite::shapeCurve01((float)m.getAfterTouchValue() / 127.0f, rt.aftertouchCurve);
+            engine.polyPressure(note, p);
+        }
+    } else if (m.isProgramChange()) {
         programChange(m.getProgramChangeNumber());
-    else if (m.isSysEx())
+    } else if (m.isSysEx()) {
         queueSysex(m);
-    else if (m.isController()) {
+    } else if (m.isController()) {
         const int cc = m.getControllerNumber(), raw = m.getControllerValue();
         const float v = (float)raw / 127.0f;
+        /* Panic / All Notes Off / Reset All Controllers always execute even if CCs are mapped */
+        if (cc == 120) {
+            engine.panic();
+            safetyLimiter.reset();
+            postFxRack.reset();
+            keysUp();
+            return;
+        }
+        if (cc == 123) {
+            engine.allOff();
+            keysUp();
+            return;
+        }
+        if (cc == 121) {
+            engine.bend(0.0f);
+            engine.modWheel(0.0f);
+            pitchBendNow.store(0.0f, std::memory_order_relaxed);
+            modWheelNow.store(0.0f, std::memory_order_relaxed);
+            engine.pressure(0.0f);
+            for (int note = 0; note < 128; note++)
+                engine.polyPressure(note, 0.0f);
+            engine.breath(0.0f);
+            engine.foot(0.0f);
+            engine.expression(0.0f);
+            engine.brightness(0.0f);
+            engine.sustain(false);
+            midiVolume.store(1.0f);
+            midiCc.clearPerformance();
+            return;
+        }
+        if (cc == 64) {
+            const bool down = raw >= 64;
+            engine.sustain(rt.sustainInverted ? !down : down);
+            return;
+        }
         dataEntry(cc, raw);                       /* (NRPN data entry works on a mapped CC too) */
         if (midiCc.applyCc(cc, raw)) {
             sendParams();
@@ -788,29 +905,6 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         case 7: midiVolume.store(v); break;
         case 11: engine.expression(v); break;
         case 74: engine.brightness(v); break;
-        case 120:
-            engine.panic();
-            keysUp();
-            break;
-        case 123:
-            engine.allOff();
-            keysUp();
-            break;
-        case 121:                                 /* the guide: every controller to 0, MIDI volume to full */
-            engine.bend(0.0f);
-            engine.modWheel(0.0f);
-            pitchBendNow.store(0.0f, std::memory_order_relaxed);
-            modWheelNow.store(0.0f, std::memory_order_relaxed);
-            engine.pressure(0.0f);
-            for (int note = 0; note < 128; note++)
-                engine.polyPressure(note, 0.0f);
-            engine.breath(0.0f);
-            engine.foot(0.0f);
-            engine.expression(0.0f);
-            engine.brightness(0.0f);
-            engine.sustain(false);
-            midiVolume.store(1.0f);
-            break;
         default:
             if (const int n = ccNrpn(cc); n >= 0) {   /* the chart, on the layer the panel edits */
                 const MidiTarget t = nrpnTarget(n);
@@ -818,27 +912,50 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
             }
             break;
         }
-    } else if (m.isAllNotesOff() || m.isAllSoundOff()) {
-        engine.allOff();
-        keysUp();
     }
 }
 
 void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    const double tStartMs = juce::Time::getMillisecondCounterHiRes();
     const int n = buffer.getNumSamples();
-    float *L = buffer.getWritePointer(0), *R = buffer.getWritePointer(buffer.getNumChannels() > 1 ? 1 : 0);
+    if (n <= 0)
+        return;
 
-    /* a whole program (a program change, a project): its sequences and chords, then the parameters below */
-    if (pendingSet.exchange(false)) {
-        Program p;
-        {
-            juce::SpinLock::ScopedLockType lock(progLock);
-            p = pending;
-        }
-        setEngineProgram(p);
+    auto mainBus = getBusBuffer(buffer, false, 0);
+    float *L = mainBus.getWritePointer(0);
+    float *R = mainBus.getNumChannels() > 1 ? mainBus.getWritePointer(1) : L;
+
+    float *lAL = nullptr, *lAR = nullptr, *lBL = nullptr, *lBR = nullptr;
+    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled()) {
+        auto bA = getBusBuffer(buffer, false, 1);
+        if (bA.getNumChannels() >= 2) { lAL = bA.getWritePointer(0); lAR = bA.getWritePointer(1); }
     }
+    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled()) {
+        auto bB = getBusBuffer(buffer, false, 2);
+        if (bB.getNumChannels() >= 2) { lBL = bB.getWritePointer(0); lBR = bB.getWritePointer(1); }
+    }
+
+    const auto rt = rtSettingsBuf.read();
+    const auto ts = rtTuningBuf.read();
+    engine.setMicrotuning(ts.cents, ts.masterCents, ts.custom);
+    engine.setVintageDriftScale(rt.vintageDrift * 2.0f);
+    engine.setStereoVoiceSpread(rt.voiceSpread);
+    engine.setBendRangeOverride(rt.pitchBendRangeOverride);
+    engine.setPolyLimitOverride(rt.polyphonyLimit);
+    engine.setVoiceStealMode(rt.voiceStealPriority);
+    const int qSetting = isNonRealtime() ? rt.offlineQuality : rt.realtimeQuality;
+    engine.setQualityOverride(qSetting == 0 ? 0 : (qSetting == 1 ? 1 : (qSetting == 2 ? 2 : -1)));
+
+    /* a whole program (a program change, a project): drain SPSC queue to latest */
+    Program latestProg;
+    bool gotProg = false;
+    while (pendingProgFifo.pop(latestProg))
+        gotProg = true;
+    if (gotProg)
+        setEngineProgram(latestProg);
+
     sendParams();
     int voices = 8 * (1 + (int)std::lround(apvts.getRawParameterValue("voices")->load()));
     if (voices != sentVoices) {
@@ -870,6 +987,8 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
             case C_GSTEP: engine.setGatedStep(c.layer, c.a, c.b, c.v); break;
             case C_PANIC:
                 engine.panic();
+                safetyLimiter.reset();
+                postFxRack.reset();
                 keysUp();
                 keyboardState.allNotesOff(0);
                 break;
@@ -881,6 +1000,19 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         for (int i = 0; i < n2; i++)
             run(cmds[(size_t)(s2 + i)]);
         fifo.finishedRead(n1 + n2);
+    }
+
+    if (auditionPending.exchange(false, std::memory_order_acq_rel)) {
+        if (auditionActive) {
+            engine.noteOff(60);
+            engine.noteOff(64);
+            engine.noteOff(67);
+        }
+        engine.noteOn(60, 0.78f);
+        engine.noteOn(64, 0.72f);
+        engine.noteOn(67, 0.72f);
+        auditionActive = true;
+        auditionSamplesLeft = (int)(currentSampleRate * 0.45);
     }
 
     /* the host's tempo and position; with no tempo (the standalone app) each layer keeps its own BPM */
@@ -902,17 +1034,77 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     uiMidi.removeNextBlockOfMessages(midi, n);
     keyboardState.processNextMidiBuffer(midi, 0, n, true);
 
+    juce::MidiBuffer midiOut;
+    rv::Engine::MidiOutEvent outEv[rv::Engine::MAX_MIDI_OUT];
+    auto flushMidiOut = [&](int baseSample) {
+        const int cnt = engine.drainMidiOut(outEv, rv::Engine::MAX_MIDI_OUT);
+        for (int i = 0; i < cnt; ++i) {
+            const uint8_t bytes[3] = {outEv[i].status, outEv[i].d1, outEv[i].d2};
+            midiOut.addEvent(bytes, 3, juce::jlimit(0, juce::jmax(0, n - 1), baseSample + outEv[i].sampleOffset));
+        }
+    };
+
     int done = 0;
     for (const auto meta : midi) {
         int at = juce::jlimit(0, n, meta.samplePosition);
         if (at > done) {
-            engine.render(L + done, R + done, at - done);
+            engine.renderMulti(L + done, R + done,
+                               lAL ? lAL + done : nullptr, lAR ? lAR + done : nullptr,
+                               lBL ? lBL + done : nullptr, lBR ? lBR + done : nullptr,
+                               at - done);
+            flushMidiOut(done);
             done = at;
         }
         handleMidi(meta.getMessage());
     }
-    if (n > done)
-        engine.render(L + done, R + done, n - done);
+    if (n > done) {
+        engine.renderMulti(L + done, R + done,
+                           lAL ? lAL + done : nullptr, lAR ? lAR + done : nullptr,
+                           lBL ? lBL + done : nullptr, lBR ? lBR + done : nullptr,
+                           n - done);
+        flushMidiOut(done);
+    }
+
+    if (auditionActive) {
+        auditionSamplesLeft -= n;
+        if (auditionSamplesLeft <= 0) {
+            engine.noteOff(60);
+            engine.noteOff(64);
+            engine.noteOff(67);
+            auditionActive = false;
+        }
+    }
+
+    /* Optional Post-FX Rack (bypassed by default) + Safety Limiter */
+    postFxRack.process(L, R, n, rt.postFx, (float)bpm);
+
+    if (clearClipPending.exchange(false, std::memory_order_relaxed))
+        safetyLimiter.clearClip();
+    safetyLimiter.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    safetyLimiter.setMasterVolumeDb(rt.masterVolumeDb);
+    safetyLimiter.setCeilingDb(rt.limiterCeilingDb);
+    safetyLimiter.process(L, R, n);
+
+    outPeakL.store(safetyLimiter.peakL(), std::memory_order_relaxed);
+    outPeakR.store(safetyLimiter.peakR(), std::memory_order_relaxed);
+    outGrDb.store(safetyLimiter.gainReductionDb(), std::memory_order_relaxed);
+    outClipped.store(safetyLimiter.clipped(), std::memory_order_relaxed);
+
+    /* Capture ring for Drag-to-DAW WAV */
+    const int ringLen = captureRing.getNumSamples();
+    if (ringLen > 0) {
+        int wp = captureWritePos.load(std::memory_order_relaxed);
+        float *cL = captureRing.getWritePointer(0);
+        float *cR = captureRing.getWritePointer(1);
+        for (int i = 0; i < n; ++i) {
+            cL[wp] = L[i];
+            cR[wp] = R[i];
+            if (++wp >= ringLen) wp = 0;
+        }
+        captureWritePos.store(wp, std::memory_order_relaxed);
+    }
+
+    midi.swapWith(midiOut);
 
     /* for the editor */
     for (int v = 0; v < MAXV; v++) {
@@ -929,6 +1121,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     }
     bpmNow.store(engine.bpmNow(0), std::memory_order_relaxed);
     holdNow.store(engine.holding(), std::memory_order_relaxed);
+    activeVoicesNow.store(engine.voicesSounding(), std::memory_order_relaxed);
     /* what the engine changed itself: PLAY and the arp (PLAY's stop turns it off), for the host's parameters */
     for (int l = 0; l < 2; l++)
         for (const int i : {L_SEQ_ON, L_ARP_ON})
@@ -936,18 +1129,19 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
                 sentL[l][i] = engine.program().layer[l][i];
                 follow[(size_t)(l * NLAYER + i)].store(sentL[l][i]);
             }
-    /* what the engine changed itself: the sequences, the chords */
-    {
+    /* what the engine changed itself: wait-free TripleBuffer publish of sequences & chords */
+    if (pendingProgFifo.empty()) {
         const Program &ep = engine.program();
-        juce::SpinLock::ScopedTryLockType lock(progLock);
-        if (lock.isLocked() && !pendingSet.load()) {
-            std::memcpy(live.seq, ep.seq, sizeof live.seq);
-            std::memcpy(live.chord, ep.chord, sizeof live.chord);
-        }
+        LiveSeqFeedback fb{};
+        std::memcpy(fb.seq, ep.seq, sizeof(fb.seq));
+        std::memcpy(fb.chord, ep.chord, sizeof(fb.chord));
+        liveFeedback.publish(fb);
+        liveFeedbackReady.store(true, std::memory_order_release);
     }
 
-    for (int c = 2; c < buffer.getNumChannels(); c++)
-        buffer.clear(c, 0, n);
+    const double blockBudgetMs = 1000.0 * (double)n / currentSampleRate;
+    const float load = blockBudgetMs > 0.0 ? (float)((juce::Time::getMillisecondCounterHiRes() - tStartMs) / blockBudgetMs) : 0.0f;
+    cpuLoadNow.store(cpuLoadNow.load(std::memory_order_relaxed) * 0.85f + load * 0.15f, std::memory_order_relaxed);
 }
 
 /* ------------------------------------------------------------------------------ state --- */
@@ -970,6 +1164,10 @@ void ReevesProcessor::getStateInformation(juce::MemoryBlock &destData)
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     auto *pg = xml->createNewChildElement(PROGRAM_TAG);
     programToXml(currentProgram(), *pg);
+    if (auto extXml = extendedSettings.toXml())
+        xml->addChildElement(extXml.release());
+    if (auto abXml = abSlots.toXml())
+        xml->addChildElement(abXml.release());
     copyXmlToBinary(*xml, destData);
 }
 
@@ -984,12 +1182,31 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
 
     {
         auto suppressDirty = lastSession.suppressMarkingDirty();
+        applyingState = true;
 
         Program p;
         bool hasProg = false;
         if (auto *pg = xml->getChildByName(PROGRAM_TAG)) {
             hasProg = programFromXml(*pg, p);
             xml->removeChildElement(pg, true);
+        }
+        if (auto *extXml = xml->getChildByName("OpenAMExtendedSettings")) {
+            suite::ExtendedSettings restored;
+            restored.fromXml(extXml);
+            if (extendedSettings.rt.lockMasterSection) {
+                restored.rt.masterVolumeDb = extendedSettings.rt.masterVolumeDb;
+                restored.rt.limiterMode = extendedSettings.rt.limiterMode;
+                restored.rt.limiterCeilingDb = extendedSettings.rt.limiterCeilingDb;
+                restored.rt.lockMasterSection = true;
+            }
+            extendedSettings = restored;
+            publishRtSettings();
+            updateTuningSnapshot();
+            xml->removeChildElement(extXml, true);
+        }
+        if (auto *abXml = xml->getChildByName("OpenAMAbCompare")) {
+            abSlots.fromXml(abXml);
+            xml->removeChildElement(abXml, true);
         }
         auto state = juce::ValueTree::fromXml(*xml);
         midiCc.restoreState(state);
@@ -1024,9 +1241,496 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
             restorePlay.store(true);
             applyProgram(p, false);
         }
+        applyingState = false;
     }
 
     lastSession.onExternalStateRestored();
+}
+
+/* ----------------------------------------------------------- Suite Workflow & Layer Ops --- */
+void ReevesProcessor::copyLayer(int fromLayer, int toLayer)
+{
+    if (fromLayer < 0 || fromLayer > 1 || toLayer < 0 || toLayer > 1 || fromLayer == toLayer)
+        return;
+    Program p = currentProgram();
+    for (int i = 0; i < NLAYER; ++i)
+        p.layer[toLayer][i] = p.layer[fromLayer][i];
+    p.seq[toLayer] = p.seq[fromLayer];
+    std::memcpy(p.chord[toLayer], p.chord[fromLayer], sizeof(p.chord[toLayer]));
+    applyProgram(p, true);
+    patchDirty.store(true, std::memory_order_relaxed);
+    captureUndoSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::swapLayers()
+{
+    Program p = currentProgram();
+    for (int i = 0; i < NLAYER; ++i)
+        std::swap(p.layer[0][i], p.layer[1][i]);
+    std::swap(p.seq[0], p.seq[1]);
+    int8_t tmp[16];
+    std::memcpy(tmp, p.chord[0], sizeof(tmp));
+    std::memcpy(p.chord[0], p.chord[1], sizeof(tmp));
+    std::memcpy(p.chord[1], tmp, sizeof(tmp));
+    applyProgram(p, true);
+    patchDirty.store(true, std::memory_order_relaxed);
+    captureUndoSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::publishRtSettings()
+{
+    rtSettingsBuf.publish(extendedSettings.rt);
+}
+
+void ReevesProcessor::updateTuningSnapshot()
+{
+    TuningSnapshot ts{};
+    const double a4 = juce::jlimit(415.0, 466.0, (double)extendedSettings.rt.masterTuneA4Hz);
+    ts.masterCents = extendedSettings.rt.masterTuneCents + (float)(1200.0 * std::log2(a4 / 440.0));
+    tuningTable.resetTo12Tet(a4, (double)extendedSettings.rt.masterTuneCents);
+    bool loadedCustom = false;
+    if (extendedSettings.sclFilePath.isNotEmpty()) {
+        const juce::File f(extendedSettings.sclFilePath);
+        if (f.existsAsFile()) {
+            std::string kbmText;
+            if (extendedSettings.kbmFilePath.isNotEmpty()) {
+                const juce::File kf(extendedSettings.kbmFilePath);
+                if (kf.existsAsFile())
+                    kbmText = kf.loadFileAsString().toStdString();
+            }
+            loadedCustom = tuningTable.loadSclText(f.loadFileAsString().toStdString(), kbmText);
+        }
+    } else if (extendedSettings.tunFilePath.isNotEmpty()) {
+        const juce::File f(extendedSettings.tunFilePath);
+        if (f.existsAsFile())
+            loadedCustom = tuningTable.loadTunText(f.loadFileAsString().toStdString());
+    }
+    const bool hasMts = mtsClient.hasMaster();
+    ts.custom = loadedCustom || hasMts;
+    for (int n = 0; n < 128; ++n) {
+        const double hz = tuningTable.noteToHz(n, hasMts ? &mtsClient : nullptr);
+        ts.cents[n] = (float)(1200.0 * std::log2(juce::jmax(1.0, hz) / 440.0) + 6900.0);
+    }
+    rtTuningBuf.publish(ts);
+}
+
+void ReevesProcessor::applyExtendedSettings(const suite::ExtendedSettings &s)
+{
+    extendedSettings = s;
+    publishRtSettings();
+    updateTuningSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::loadScalaFile(const juce::File &f)
+{
+    extendedSettings.sclFilePath = f.getFullPathName();
+    extendedSettings.tunFilePath.clear();
+    updateTuningSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::loadKbmFile(const juce::File &f)
+{
+    extendedSettings.kbmFilePath = f.getFullPathName();
+    updateTuningSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::loadTunFile(const juce::File &f)
+{
+    extendedSettings.tunFilePath = f.getFullPathName();
+    extendedSettings.sclFilePath.clear();
+    extendedSettings.kbmFilePath.clear();
+    updateTuningSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::resetCustomTuning()
+{
+    extendedSettings.sclFilePath.clear();
+    extendedSettings.kbmFilePath.clear();
+    extendedSettings.tunFilePath.clear();
+    updateTuningSnapshot();
+    lastSession.markDirty();
+}
+
+uint64_t ReevesProcessor::computeProgramHash(const Program &p)
+{
+    uint64_t h = 14695981039346656037ull;
+    auto mix = [&](const void *ptr, size_t len) {
+        const auto *b = static_cast<const uint8_t *>(ptr);
+        for (size_t i = 0; i < len; ++i) {
+            h ^= b[i];
+            h *= 1099511628211ull;
+        }
+    };
+    mix(p.layer, sizeof(p.layer));
+    mix(p.prog, sizeof(p.prog));
+    mix(p.seq, sizeof(p.seq));
+    return h;
+}
+
+void ReevesProcessor::refreshPatchBankIndex()
+{
+    std::vector<suite::BankRecord> banks;
+    {
+        suite::BankRecord fb;
+        fb.id = "factory";
+        fb.name = "Factory ('08 Bank)";
+        fb.kind = suite::BankKind::Factory;
+        fb.readOnly = true;
+        fb.originalIndex = 0;
+        fb.patches.reserve(NFACTORY);
+        for (int i = 0; i < NFACTORY; ++i) {
+            const auto &p = factory()[(size_t)i];
+            suite::PatchRecord r;
+            r.uri = "factory::" + juce::String(i);
+            r.bankId = fb.id;
+            r.bankIndex = 0;
+            r.slotIndex = i;
+            r.name = juce::String(p.name).trim();
+            r.stdCategory = suite::mapNativeCategoryToStandard({}, r.name);
+            r.contentHash = computeProgramHash(p);
+            r.readOnly = true;
+            fb.patches.push_back(std::move(r));
+        }
+        banks.push_back(std::move(fb));
+    }
+
+    std::map<juce::String, int> groupToBankIdx;
+    auto ensureUserBank = [&](const juce::String &grp, const juce::File &folder) -> suite::BankRecord & {
+        const auto key = grp.isEmpty() ? juce::String("User Programs") : grp;
+        auto it = groupToBankIdx.find(key);
+        if (it != groupToBankIdx.end())
+            return banks[(size_t)it->second];
+        suite::BankRecord ub;
+        ub.id = "user:" + key;
+        ub.name = key;
+        ub.kind = suite::BankKind::User;
+        ub.readOnly = false;
+        ub.originalIndex = (int)banks.size();
+        ub.folderPath = folder;
+        const int idx = (int)banks.size();
+        banks.push_back(std::move(ub));
+        groupToBankIdx[key] = idx;
+        return banks[(size_t)idx];
+    };
+    ensureUserBank({}, programFolder());
+    for (int i = 0; i < (int)userPrograms.size(); ++i) {
+        const auto &u = userPrograms[(size_t)i];
+        auto &ub = ensureUserBank(u.group, u.file.getParentDirectory());
+        suite::PatchRecord r;
+        r.uri = ub.id + "::" + juce::String(NFACTORY + i);
+        r.bankId = ub.id;
+        r.bankIndex = ub.originalIndex;
+        r.slotIndex = NFACTORY + i;
+        r.name = juce::String(u.program.name).trim();
+        r.stdCategory = suite::mapNativeCategoryToStandard({}, r.name);
+        r.contentHash = computeProgramHash(u.program);
+        r.readOnly = false;
+        r.sourceFile = u.file;
+        ub.patches.push_back(std::move(r));
+    }
+    patchBank.setBanks(std::move(banks));
+}
+
+bool ReevesProcessor::loadPatchRecord(const suite::PatchRecord &r)
+{
+    if (r.slotIndex >= 0 && r.slotIndex < programCount()) {
+        setCurrentProgram(r.slotIndex);
+        patchBank.recordRecent(r.uri);
+        return true;
+    }
+    if (r.sourceFile.existsAsFile()) {
+        auto progs = programsIn(r.sourceFile);
+        if (!progs.empty()) {
+            compare = false;
+            editLayer = 0;
+            restorePlay.store(false);
+            midiCc.clearPerformance();
+            applyProgram(progs[0], true);
+            markPatchClean();
+            patchBank.recordRecent(r.uri);
+            captureUndoSnapshot();
+            lastSession.markDirty();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ReevesProcessor::exportCurrentProgramSyx(const juce::File &dest) const
+{
+    const Program p = currentProgram();
+    P08Dump d;
+    std::vector<std::string> losses;
+    programToP08(p, d.raw.data(), losses);
+    d.bank = 1;
+    d.number = -1;
+    const auto bytes = p08WriteSyx(d);
+    return !bytes.empty() && dest.replaceWithData(bytes.data(), bytes.size());
+}
+
+bool ReevesProcessor::exportAllUserProgramsZip(const juce::File &dest) const
+{
+    auto files = programFolder().findChildFiles(juce::File::findFiles, true, "*");
+    std::vector<juce::File> vec;
+    for (const auto &f : files)
+        vec.push_back(f);
+    if (vec.empty()) {
+        auto tmp = juce::File::createTempFile(".oamr2");
+        juce::XmlElement xml(PROGRAM_TAG);
+        programToXml(currentProgram(), xml);
+        xml.writeTo(tmp);
+        vec.push_back(tmp);
+        const bool ok = suite::PatchBankManager::exportFilesToZip(dest, vec);
+        tmp.deleteFile();
+        return ok;
+    }
+    return suite::PatchBankManager::exportFilesToZip(dest, vec);
+}
+
+void ReevesProcessor::createUserBankFolder(const juce::String &bankName)
+{
+    const auto clean = juce::File::createLegalFileName(bankName.trim());
+    if (clean.isEmpty())
+        return;
+    programFolder().getChildFile(clean).createDirectory();
+    rescanUser();
+}
+
+void ReevesProcessor::renameUserBankFolder(const juce::String &bankId, const juce::String &newName)
+{
+    const auto clean = juce::File::createLegalFileName(newName.trim());
+    if (clean.isEmpty() || !bankId.startsWith("user:"))
+        return;
+    const auto oldRel = bankId.fromFirstOccurrenceOf("user:", false, false);
+    if (oldRel == "User Programs")
+        return;
+    auto oldDir = programFolder().getChildFile(oldRel);
+    if (oldDir.isDirectory()) {
+        oldDir.moveFileTo(oldDir.getSiblingFile(clean));
+        rescanUser();
+    }
+}
+
+void ReevesProcessor::duplicateUserBankFolder(const juce::String &bankId)
+{
+    if (!bankId.startsWith("user:"))
+        return;
+    const auto oldRel = bankId.fromFirstOccurrenceOf("user:", false, false);
+    if (oldRel == "User Programs")
+        return;
+    auto oldDir = programFolder().getChildFile(oldRel);
+    if (oldDir.isDirectory()) {
+        auto dest = oldDir.getNonexistentSibling();
+        oldDir.copyDirectoryTo(dest);
+        rescanUser();
+    }
+}
+
+void ReevesProcessor::deleteUserBankFolder(const juce::String &bankId)
+{
+    if (!bankId.startsWith("user:"))
+        return;
+    const auto oldRel = bankId.fromFirstOccurrenceOf("user:", false, false);
+    if (oldRel == "User Programs")
+        return;
+    auto oldDir = programFolder().getChildFile(oldRel);
+    if (oldDir.isDirectory()) {
+        oldDir.deleteRecursively();
+        rescanUser();
+    }
+}
+
+void ReevesProcessor::revertCurrentPatch()
+{
+    applyProgram(cleanProgram, true);
+    markPatchClean();
+    captureUndoSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::randomizeUnlocked(float amount01)
+{
+    suite::PatchBankManager::mutateApvtsParameters(
+        apvts, amount01,
+        [this](const juce::String &id) { return midiCc.isLocked(id); },
+        [](const juce::String &id) {
+            return id == "volume" || id == "voices" || id == "host_sync" || id == "quality" || id == "transpose" || id == "edit_b";
+        },
+        (uint32_t)juce::Time::getMillisecondCounter());
+    patchDirty.store(true, std::memory_order_relaxed);
+    captureUndoSnapshot();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::copyPatchToClipboard()
+{
+    juce::XmlElement xml(PROGRAM_TAG);
+    programToXml(currentProgram(), xml);
+    patchClipboardXml = xml.toString();
+    juce::SystemClipboard::copyTextToClipboard(patchClipboardXml);
+}
+
+bool ReevesProcessor::pastePatchFromClipboard()
+{
+    auto text = juce::SystemClipboard::getTextFromClipboard();
+    if (text.isEmpty())
+        text = patchClipboardXml;
+    auto xml = juce::XmlDocument::parse(text);
+    if (!xml || !xml->hasTagName(PROGRAM_TAG))
+        return false;
+    Program p;
+    if (!programFromXml(*xml, p))
+        return false;
+    applyProgram(p, true);
+    patchDirty.store(true, std::memory_order_relaxed);
+    captureUndoSnapshot();
+    lastSession.markDirty();
+    return true;
+}
+
+void ReevesProcessor::triggerAuditionChord()
+{
+    auditionPending.store(true, std::memory_order_release);
+}
+
+juce::MemoryBlock ReevesProcessor::captureFullStateBlob() const
+{
+    juce::MemoryBlock mb;
+    const_cast<ReevesProcessor *>(this)->getStateInformation(mb);
+    return mb;
+}
+
+void ReevesProcessor::applyFullStateBlob(const juce::MemoryBlock &mb)
+{
+    if (mb.isEmpty())
+        return;
+    setStateInformation(mb.getData(), (int)mb.getSize());
+}
+
+void ReevesProcessor::captureUndoSnapshot(const juce::String &tag)
+{
+    if (applyingState)
+        return;
+    undoMgr.pushSnapshot(captureFullStateBlob(), tag);
+}
+
+bool ReevesProcessor::performUndo()
+{
+    juce::MemoryBlock mb;
+    if (!undoMgr.undo(mb))
+        return false;
+    applyFullStateBlob(mb);
+    return true;
+}
+
+bool ReevesProcessor::performRedo()
+{
+    juce::MemoryBlock mb;
+    if (!undoMgr.redo(mb))
+        return false;
+    applyFullStateBlob(mb);
+    return true;
+}
+
+void ReevesProcessor::selectAbSlot(int slot)
+{
+    abSlots.selectSlot(slot, [this] { return captureFullStateBlob(); },
+                       [this](const juce::MemoryBlock &mb) { applyFullStateBlob(mb); });
+}
+
+void ReevesProcessor::copyAbToOther()
+{
+    abSlots.copyActiveToOther([this] { return captureFullStateBlob(); });
+}
+
+void ReevesProcessor::markPatchClean()
+{
+    cleanProgram = currentProgram();
+    lastLoadedHash = juce::String::toHexString((juce::int64)computeProgramHash(cleanProgram));
+    patchDirty.store(false, std::memory_order_relaxed);
+}
+
+void ReevesProcessor::setMasterVolumeDb(float db)
+{
+    extendedSettings.rt.masterVolumeDb = juce::jlimit(-24.0f, 12.0f, db);
+    publishRtSettings();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::setLimiterMode(suite::SafetyLimiter::Mode m)
+{
+    extendedSettings.rt.limiterMode = static_cast<int>(m);
+    publishRtSettings();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::setLockMasterSection(bool locked)
+{
+    extendedSettings.rt.lockMasterSection = locked;
+    publishRtSettings();
+    lastSession.markDirty();
+}
+
+void ReevesProcessor::togglePostFxBypass()
+{
+    extendedSettings.rt.postFx.enabled = !extendedSettings.rt.postFx.enabled;
+    publishRtSettings();
+    lastSession.markDirty();
+}
+
+juce::File ReevesProcessor::writeCapturedWavTemp()
+{
+    const int ringLen = captureRing.getNumSamples();
+    if (ringLen <= 0)
+        return {};
+    const int copyLen = juce::jmin(ringLen, (int)(currentSampleRate * 4.0));
+    juce::AudioBuffer<float> out(2, copyLen);
+    const int wp = captureWritePos.load(std::memory_order_relaxed);
+    int rp = (wp - copyLen + ringLen) % ringLen;
+    for (int i = 0; i < copyLen; ++i) {
+        out.setSample(0, i, captureRing.getSample(0, rp));
+        out.setSample(1, i, captureRing.getSample(1, rp));
+        if (++rp >= ringLen) rp = 0;
+    }
+    return suite::WavDragButton::writeTempWav("OpenAM-R2_" + programName(), out, currentSampleRate);
+}
+
+juce::File ReevesProcessor::writeSequenceMidiTemp()
+{
+    const int l = editLayer.load();
+    const auto sd = seqCopy(l);
+    juce::MidiMessageSequence seq;
+    constexpr int tpq = 480;
+    const int steps = sd.length > 0 ? (int)sd.length : 16;
+    const int stepTicks = tpq / 4; // 16th-note grid
+    for (int s = 0; s < steps; ++s) {
+        const double t0 = (double)(s * stepTicks);
+        const double t1 = t0 + stepTicks * 0.8;
+        bool hasAny = false;
+        for (int k = 0; k < PSEQ_NOTES; ++k) {
+            const uint8_t raw = sd.note[s][k];
+            if (raw >= 2) {
+                const int note = juce::jlimit(0, 127, (int)raw - 2);
+                const uint8_t vel = juce::jlimit<uint8_t>(1, 127, sd.vel[s][k] ? sd.vel[s][k] : 100);
+                seq.addEvent(juce::MidiMessage::noteOn(1, note, vel), t0);
+                seq.addEvent(juce::MidiMessage::noteOff(1, note), t1);
+                hasAny = true;
+            }
+        }
+        if (!hasAny && sd.length == 0 && s < 8) {
+            static constexpr int arpPreview[8] = {60, 64, 67, 72, 67, 64, 60, 55};
+            seq.addEvent(juce::MidiMessage::noteOn(1, arpPreview[s], (juce::uint8)100), t0);
+            seq.addEvent(juce::MidiMessage::noteOff(1, arpPreview[s]), t1);
+        }
+    }
+    seq.updateMatchedPairs();
+    return suite::MidiDragButton::writeTempMidi("OpenAM-R2_Seq_" + programName(), seq, tpq);
 }
 
 juce::AudioProcessorEditor *ReevesProcessor::createEditor() { return new ReevesEditor(*this); }
