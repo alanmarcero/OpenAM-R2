@@ -1002,7 +1002,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
                 safetyLimiter.reset();
                 postFxRack.reset();
                 keysUp();
-                keyboardState.allNotesOff(0);
+                keyboardState.reset();
                 break;
             default: break;
             }
