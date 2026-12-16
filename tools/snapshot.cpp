@@ -158,6 +158,48 @@ int main(int argc, char **argv)
                   && std::memcmp(before.seq, after.seq, sizeof before.seq) == 0 && after.fromP08 == before.fromP08
                   && std::memcmp(before.p08, after.p08, sizeof before.p08) == 0,
               "the state brings the program back: parameters, name, sequences and the '08 bytes");
+
+        // Regression: lockMasterSection preserves master volume & limiter across setStateInformation()
+        proc.setMasterVolumeDb(-5.5f);
+        proc.setLimiterMode(suite::SafetyLimiter::Mode::Brickwall);
+        proc.setLockMasterSection(true);
+        if (auto *vp = proc.apvts.getParameter("volume"))
+            vp->setValueNotifyingHost(0.37f);
+        proc.setStateInformation(st.getData(), (int)st.getSize());
+        const float lockedVol = proc.apvts.getParameter("volume") != nullptr
+                                    ? proc.apvts.getParameter("volume")->getValue()
+                                    : 0.0f;
+        check(proc.extendedSettings.rt.lockMasterSection
+                  && std::abs(proc.extendedSettings.rt.masterVolumeDb - (-5.5f)) < 0.01f
+                  && proc.extendedSettings.rt.limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Brickwall)
+                  && std::abs(lockedVol - 0.37f) < 0.01f,
+              "lockMasterSection preserves master volume & limiter across setStateInformation()");
+        proc.setLockMasterSection(false);
+        proc.setStateInformation(st.getData(), (int)st.getSize());
+
+        // Regression: mono 1-channel 2048-sample buffer under stereo bus layout never reads OOB
+        {
+            juce::AudioBuffer<float> monoBuf(1, 2048);
+            bool allFinite = true;
+            float monoPeak = 0.0f;
+            for (int b = 0; b < 8; ++b) {
+                monoBuf.clear();
+                juce::MidiBuffer mm;
+                if (b == 0)
+                    mm.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)110), 0);
+                proc.processBlock(monoBuf, mm);
+                for (int i = 0; i < monoBuf.getNumSamples(); ++i) {
+                    const float s = monoBuf.getSample(0, i);
+                    if (!std::isfinite(s)) allFinite = false;
+                    monoPeak = juce::jmax(monoPeak, std::abs(s));
+                }
+            }
+            juce::MidiBuffer moff;
+            moff.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+            proc.processBlock(monoBuf, moff);
+            check(allFinite && monoPeak > 0.001f,
+                  "mono 1-ch 2048-sample buffer renders finite audio safely under stereo bus layout");
+        }
     }
     {
         proc.setCurrentProgram(5);
