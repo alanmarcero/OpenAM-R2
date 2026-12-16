@@ -253,6 +253,7 @@ private:
     int auditionSamplesLeft = 0;
     bool auditionActive = false;
     double currentSampleRate = 48000.0;
+    std::vector<float> monoScratchR;
     juce::AudioBuffer<float> captureRing;
     std::atomic<int> captureWritePos{0};
     bool applyingState = false;

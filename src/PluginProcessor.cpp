@@ -518,9 +518,10 @@ bool ReevesProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const
     return true;
 }
 
-void ReevesProcessor::prepareToPlay(double sampleRate, int)
+void ReevesProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     currentSampleRate = sampleRate > 8000.0 ? sampleRate : 48000.0;
+    monoScratchR.assign(static_cast<size_t>(std::max(16384, samplesPerBlock)), 0.0f);
     uiMidi.reset(currentSampleRate);
     engine.prepare(currentSampleRate);
     safetyLimiter.prepare(currentSampleRate);
@@ -920,21 +921,32 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     juce::ScopedNoDenormals noDenormals;
     const double tStartMs = juce::Time::getMillisecondCounterHiRes();
     const int n = buffer.getNumSamples();
-    if (n <= 0)
+    const int totalBufCh = buffer.getNumChannels();
+    if (n <= 0 || totalBufCh <= 0)
         return;
 
-    auto mainBus = getBusBuffer(buffer, false, 0);
-    float *L = mainBus.getWritePointer(0);
-    float *R = mainBus.getNumChannels() > 1 ? mainBus.getWritePointer(1) : L;
+    // Bounds-check bus pointers directly against buffer.getNumChannels() so 1-ch buffers never read OOB.
+    const int bus0Ch = getChannelCountOfBus(false, 0);
+    const int mainCh = std::min(totalBufCh, std::max(1, bus0Ch));
+    const bool isStereoMain = (mainCh > 1);
+    float *L = buffer.getWritePointer(0);
+    float *R = isStereoMain ? buffer.getWritePointer(1) : nullptr;
+    const bool useMonoScratch = (!isStereoMain && n <= static_cast<int>(monoScratchR.size()));
+    if (useMonoScratch)
+        R = monoScratchR.data();
 
     float *lAL = nullptr, *lAR = nullptr, *lBL = nullptr, *lBR = nullptr;
-    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled()) {
-        auto bA = getBusBuffer(buffer, false, 1);
-        if (bA.getNumChannels() >= 2) { lAL = bA.getWritePointer(0); lAR = bA.getWritePointer(1); }
+    int chOff = bus0Ch;
+    const int bus1Ch = (getBusCount(false) > 1) ? getChannelCountOfBus(false, 1) : 0;
+    if (getBusCount(false) > 1 && getBus(false, 1)->isEnabled() && bus1Ch >= 2 && chOff + 2 <= totalBufCh) {
+        lAL = buffer.getWritePointer(chOff);
+        lAR = buffer.getWritePointer(chOff + 1);
     }
-    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled()) {
-        auto bB = getBusBuffer(buffer, false, 2);
-        if (bB.getNumChannels() >= 2) { lBL = bB.getWritePointer(0); lBR = bB.getWritePointer(1); }
+    chOff += bus1Ch;
+    const int bus2Ch = (getBusCount(false) > 2) ? getChannelCountOfBus(false, 2) : 0;
+    if (getBusCount(false) > 2 && getBus(false, 2)->isEnabled() && bus2Ch >= 2 && chOff + 2 <= totalBufCh) {
+        lBL = buffer.getWritePointer(chOff);
+        lBR = buffer.getWritePointer(chOff + 1);
     }
 
     const auto rt = rtSettingsBuf.read();
@@ -1044,24 +1056,45 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         }
     };
 
+    auto renderSpan = [&](int start, int count) {
+        if (count <= 0)
+            return;
+        if (R != nullptr) {
+            engine.renderMulti(L + start, R + start,
+                               lAL ? lAL + start : nullptr, lAR ? lAR + start : nullptr,
+                               lBL ? lBL + start : nullptr, lBR ? lBR + start : nullptr,
+                               count);
+            return;
+        }
+        const int scratchCap = static_cast<int>(monoScratchR.size());
+        int pos = 0;
+        while (pos < count) {
+            const int chunk = scratchCap > 0 ? std::min(count - pos, scratchCap) : (count - pos);
+            float *tmpR = scratchCap > 0 ? monoScratchR.data() : (L + start + pos);
+            engine.renderMulti(L + start + pos, tmpR,
+                               lAL ? lAL + start + pos : nullptr, lAR ? lAR + start + pos : nullptr,
+                               lBL ? lBL + start + pos : nullptr, lBR ? lBR + start + pos : nullptr,
+                               chunk);
+            if (tmpR != L + start + pos) {
+                for (int i = 0; i < chunk; ++i)
+                    L[start + pos + i] = 0.5f * (L[start + pos + i] + tmpR[i]);
+            }
+            pos += chunk;
+        }
+    };
+
     int done = 0;
     for (const auto meta : midi) {
         int at = juce::jlimit(0, n, meta.samplePosition);
         if (at > done) {
-            engine.renderMulti(L + done, R + done,
-                               lAL ? lAL + done : nullptr, lAR ? lAR + done : nullptr,
-                               lBL ? lBL + done : nullptr, lBR ? lBR + done : nullptr,
-                               at - done);
+            renderSpan(done, at - done);
             flushMidiOut(done);
             done = at;
         }
         handleMidi(meta.getMessage());
     }
     if (n > done) {
-        engine.renderMulti(L + done, R + done,
-                           lAL ? lAL + done : nullptr, lAR ? lAR + done : nullptr,
-                           lBL ? lBL + done : nullptr, lBR ? lBR + done : nullptr,
-                           n - done);
+        renderSpan(done, n - done);
         flushMidiOut(done);
     }
 
@@ -1076,14 +1109,35 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     }
 
     /* Optional Post-FX Rack (bypassed by default) + Safety Limiter */
-    postFxRack.process(L, R, n, rt.postFx, (float)bpm);
+    if (R != nullptr) {
+        postFxRack.process(L, R, n, rt.postFx, (float)bpm);
+        if (useMonoScratch) {
+            for (int i = 0; i < n; ++i)
+                L[i] = 0.5f * (L[i] + R[i]);
+        }
+    } else {
+        const int scratchCap = static_cast<int>(monoScratchR.size());
+        int pos = 0;
+        while (pos < n) {
+            const int chunk = scratchCap > 0 ? std::min(n - pos, scratchCap) : (n - pos);
+            float *tmpR = scratchCap > 0 ? monoScratchR.data() : (L + pos);
+            if (tmpR != L + pos)
+                std::memcpy(tmpR, L + pos, static_cast<size_t>(chunk) * sizeof(float));
+            postFxRack.process(L + pos, tmpR, chunk, rt.postFx, (float)bpm);
+            if (tmpR != L + pos) {
+                for (int i = 0; i < chunk; ++i)
+                    L[pos + i] = 0.5f * (L[pos + i] + tmpR[i]);
+            }
+            pos += chunk;
+        }
+    }
 
     if (clearClipPending.exchange(false, std::memory_order_relaxed))
         safetyLimiter.clearClip();
     safetyLimiter.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
     safetyLimiter.setMasterVolumeDb(rt.masterVolumeDb);
     safetyLimiter.setCeilingDb(rt.limiterCeilingDb);
-    safetyLimiter.process(L, R, n);
+    safetyLimiter.process(L, isStereoMain ? R : nullptr, n);
 
     outPeakL.store(safetyLimiter.peakL(), std::memory_order_relaxed);
     outPeakR.store(safetyLimiter.peakR(), std::memory_order_relaxed);
@@ -1096,9 +1150,10 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         int wp = captureWritePos.load(std::memory_order_relaxed);
         float *cL = captureRing.getWritePointer(0);
         float *cR = captureRing.getWritePointer(1);
+        const float *srcR = isStereoMain ? R : L;
         for (int i = 0; i < n; ++i) {
             cL[wp] = L[i];
-            cR[wp] = R[i];
+            cR[wp] = srcR[i];
             if (++wp >= ringLen) wp = 0;
         }
         captureWritePos.store(wp, std::memory_order_relaxed);
@@ -1184,6 +1239,13 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
         auto suppressDirty = lastSession.suppressMarkingDirty();
         applyingState = true;
 
+        const bool prevLock = extendedSettings.rt.lockMasterSection;
+        const float prevMasterDb = extendedSettings.rt.masterVolumeDb;
+        const int prevLimiterMode = extendedSettings.rt.limiterMode;
+        const float prevCeilingDb = extendedSettings.rt.limiterCeilingDb;
+        auto *volParam = apvts.getParameter("volume");
+        const float prevVolNorm = volParam != nullptr ? volParam->getValue() : VOLUME_DEFAULT;
+
         Program p;
         bool hasProg = false;
         if (auto *pg = xml->getChildByName(PROGRAM_TAG)) {
@@ -1193,10 +1255,10 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
         if (auto *extXml = xml->getChildByName("OpenAMExtendedSettings")) {
             suite::ExtendedSettings restored;
             restored.fromXml(extXml);
-            if (extendedSettings.rt.lockMasterSection) {
-                restored.rt.masterVolumeDb = extendedSettings.rt.masterVolumeDb;
-                restored.rt.limiterMode = extendedSettings.rt.limiterMode;
-                restored.rt.limiterCeilingDb = extendedSettings.rt.limiterCeilingDb;
+            if (prevLock) {
+                restored.rt.masterVolumeDb = prevMasterDb;
+                restored.rt.limiterMode = prevLimiterMode;
+                restored.rt.limiterCeilingDb = prevCeilingDb;
                 restored.rt.lockMasterSection = true;
             }
             extendedSettings = restored;
@@ -1231,6 +1293,8 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
         uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
         editLayer = (int)state.getProperty("editLayer", 0);
         apvts.replaceState(state);
+        if (prevLock && volParam != nullptr)
+            volParam->setValueNotifyingHost(prevVolNorm);
         if (hasProg) {
             /* the parameters came with the state; the sequences, chords and name with the program */
             for (int l = 0; l < 2; l++)
