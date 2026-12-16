@@ -610,6 +610,19 @@ int main(int argc, char **argv)
         check(afterPanic < 1e-5f && overridden != 100 && resetVal == 100,
               "CC 120 panic runs even when mapped and CC 121 clears midiCc performance overrides");
 
+        /* Regression: C_PANIC + reset() must NOT inject stale MidiKeyboardState NoteOff on next block */
+        send({juce::MidiMessage::noteOn(1, 60, (juce::uint8)110)});
+        block({});
+        proc.command(ReevesProcessor::C_PANIC, 0, 0, 0, 0);
+        block({});
+        juce::MidiBuffer nextNote;
+        nextNote.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)110), 0);
+        float postPanicPeak = block(nextNote);
+        for (int b = 0; b < 3; ++b) postPanicPeak = juce::jmax(postPanicPeak, block({}));
+        send({juce::MidiMessage::noteOff(1, 60)});
+        block({});
+        check(postPanicPeak > 0.005f, "Note-On immediately after C_PANIC sounds cleanly (keyboardState.reset() fix)");
+
         /* Parameter lock blocks CC chart writes */
         proc.setValue(0, rv::L_CUTOFF, 90);
         proc.midiCc.setLocked(cutId, true);

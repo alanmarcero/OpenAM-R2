@@ -42,7 +42,7 @@ public:
     {
         engine.allOff();
         keysUp();
-        keyboardState.allNotesOff(0);
+        keyboardState.reset();
     }
     void releaseResources() override {}
     bool isBusesLayoutSupported(const BusesLayout &layouts) const override;
