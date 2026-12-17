@@ -23,6 +23,13 @@ public:
     void prepare(float sampleRate)
     {
         sr = sampleRate;
+        kp = 1.0f - std::exp(-1.0f / (0.02f * sr));     /* the parameters' glide: 20 ms */
+        kx = 1.0f / (0.012f * sr);                      /* a crossfade: 12 ms */
+        ktBbd = 1.0f - std::pow(1.0f - 0.00012f, 44100.0f / sr);
+        ktDly = 1.0f - std::pow(1.0f - 0.00035f, 44100.0f / sr);
+        eckMono = 1.0f - std::exp(-2.0f * PI * 7500.0f / sr);
+        eckDdl = 1.0f - std::exp(-2.0f * PI * 5600.0f / sr);
+        eckBbd = 1.0f - std::exp(-2.0f * PI * 5900.0f / sr);
         dlN = 1;
         while (dlN < (int)(sr * 1.55f) + 8)
             dlN <<= 1;
@@ -96,8 +103,6 @@ public:
 
     void process(float *L, float *R, int n)
     {
-        const float kp = 1.0f - std::exp(-1.0f / (0.02f * sr));     /* the parameters' glide: 20 ms */
-        const float kx = 1.0f / (0.012f * sr);                      /* a crossfade: 12 ms */
         for (int i = 0; i < n; i++) {
             /* a new type or off fades out, then the new type fades in; a silent effect changes type at once */
             bool wantRun = wantOn;
@@ -131,6 +136,7 @@ public:
         }
         for (int c = 0; c < 2; c++) {
             bbdLp[c] = flushDn(bbdLp[c]);
+            dsLp[c] = flushDn(dsLp[c]);
             hpS1[c] = flushDn(hpS1[c]);
             hpS2[c] = flushDn(hpS2[c]);
             rvHp[c] = flushDn(rvHp[c]);
@@ -149,6 +155,9 @@ private:
     static constexpr float DLY_BEATS[11] = {0.25f, 0.375f, 1.0f / 3.0f, 0.5f, 0.75f, 2.0f / 3.0f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
 
     float sr = 44100.0f;
+    float kp = 1.0f - 0.9988668f, kx = 1.0f / 529.2f;
+    float ktBbd = 0.00012f, ktDly = 0.00035f;
+    float eckMono = 0.6565f, eckDdl = 0.5497f, eckBbd = 0.5686f;
     bool init = false, wantOn = false, on = false, synced = false, flushing = false;
     int wantType = FX_DDL_STEREO, type = FX_DDL_STEREO, syncTime = 3;
     float tMix = 0, tP1 = 0, tP2 = 0, sMix = 0, sP1 = 0, sP2 = 0, xf = 0, bpm = 120, trackHz = 0, tail = 0;
@@ -203,8 +212,7 @@ private:
         case FX_DDL_STEREO:
         case FX_BBD: {
             float t = delaySeconds();
-            float kt = type == FX_BBD ? 0.00012f : 0.00035f;       /* estimate: the glide (a tape's bend, no click) */
-            kt = 1.0f - std::pow(1.0f - kt, 44100.0f * isr);
+            const float kt = type == FX_BBD ? ktBbd : ktDly;       /* estimate: the glide (a tape's bend, no click) */
             dlTime[0] += (t - dlTime[0]) * kt;
             float fb = minf(sP2 / 127.0f * 1.02f, 0.98f);          /* estimate: the feedback curve */
             if (type == FX_BBD)                                    /* estimate: P2 127 loops forever (SOS, guyaguy) */
@@ -220,7 +228,7 @@ private:
             /* estimate: the echoes' tone, from Dafonk's recordings: a low-pass at about 7.5 kHz (mono), 5.6 kHz
              * (DDL), 5.9 kHz (BBD) */
             /* estimate: in the loop, so each repeat is darker */
-            const float eck = 1.0f - std::exp(-2.0f * PI * (type == FX_DELAY_MONO ? 7500.0f : type == FX_DDL_STEREO ? 5600.0f : 5900.0f) * isr);
+            const float eck = type == FX_DELAY_MONO ? eckMono : type == FX_DDL_STEREO ? eckDdl : eckBbd;
             if (type != FX_DDL_STEREO) {                           /* estimate: both centred (guyaguy, LPF83) */
                 float in = 0.5f * (x0 + x1), y = rd(dl[0], dlN, dlW, d);   /* estimate: a mono input */
                 bbdLp[0] += (y - bbdLp[0]) * eck;
@@ -260,8 +268,6 @@ private:
             lfoPh += rate * isr;
             if (lfoPh >= 1.0f)
                 lfoPh -= 1.0f;
-            /* estimate: the flangers' sine, the right side 90 degrees ahead */
-            float ml = 0.5f + 0.5f * std::sin(2.0f * PI * lfoPh), mr = 0.5f + 0.5f * std::sin(2.0f * PI * (lfoPh + 0.25f));
             md[0][(size_t)mdW] = x0 + (type != FX_CHORUS ? fbS[0] : 0.0f);   /* estimate: no chorus feedback */
             md[1][(size_t)mdW] = x1 + (type != FX_CHORUS ? fbS[1] : 0.0f);
             if (type == FX_CHORUS) {
@@ -272,6 +278,9 @@ private:
                 yl = rd(md[0], mdN, mdW, base + sw * (tri - 0.5f));
                 yr = rd(md[1], mdN, mdW, base + sw * (0.5f - tri));
             } else {
+                /* estimate: the flangers' sine, the right side 90 degrees ahead */
+                const float phRad = 2.0f * PI * lfoPh;
+                float ml = 0.5f + 0.5f * std::sin(phRad), mr = 0.5f + 0.5f * std::cos(phRad);
                 bool f1 = type == FX_FLANGER1;
                 /* estimate: flanger 1's feedback and both delays (flanger 2: no feedback, as both guides say) */
                 float fb = f1 ? 0.86f : 0.0f;
@@ -327,26 +336,33 @@ private:
                 int N = (int)b.size(), w = rvApW[i];
                 float z = b[(size_t)w], y = -0.6f * in + z;
                 b[(size_t)w] = in + 0.6f * y;
-                rvApW[i] = (w + 1) % N;
+                rvApW[i] = (w + 1 < N) ? (w + 1) : 0;
                 in = y;
             }
+            const float srScale = sr * (1.0f / 44100.0f);
+            const float lenScale = srScale * (1.0f + 0.4f * minf(sP1 * (1.5f / 255.0f), 1.0f));
+            const float modDepth = 6.0f * srScale;
+            const float gScale = -9.96578428f * isr / t60;
             float o[8], sum = 0.0f;
             for (int i = 0; i < 8; i++) {
                 auto &b = rvLine[i];
                 int N = (int)b.size();
-                rvMph[i] += (0.3f + 0.07f * (float)i) * isr;   /* estimate: the motion (6 samples at 0.3 to 0.79 Hz) */
+                rvMph[i] += (0.3f + 0.07f * (float)i) * isr;   /* estimate: the motion (6 samples@44.1k at 0.3..0.79 Hz) */
                 if (rvMph[i] >= 1.0f)
                     rvMph[i] -= 1.0f;
                 /* estimate: TIME lengthens the lines, up to 40 % */
-                float len = RV_LEN[i] * sr / 44100.0f * (1.0f + 0.4f * minf(sP1 / 255.0f * 1.5f, 1.0f));
-                float d = minf(len + 6.0f * std::sin(2.0f * PI * rvMph[i]), (float)N - 3.0f);
+                float d = minf(RV_LEN[i] * lenScale + modDepth * std::sin(2.0f * PI * rvMph[i]), (float)N - 3.0f);
                 float p = (float)rvW[i] - d;
                 while (p < 0.0f)
                     p += (float)N;
                 int i0 = (int)p;
-                float f = p - (float)i0, a = b[(size_t)(i0 % N)], c = b[(size_t)((i0 + 1) % N)];
+                float f = p - (float)i0;
+                if (i0 >= N)
+                    i0 -= N;
+                int i1 = (i0 + 1 < N) ? (i0 + 1) : 0;
+                float a = b[(size_t)i0], c = b[(size_t)i1];
                 float y = a + (c - a) * f;
-                float g = fexp2(-9.96578428f * (d * isr) / t60);
+                float g = fexp2(gScale * d);
                 rvLp[i] += (y - rvLp[i]) * kd;
                 o[i] = rvLp[i] * g;
                 sum += o[i];
@@ -354,10 +370,10 @@ private:
             sum *= 0.25f;
             for (int i = 0; i < 8; i++) {
                 auto &b = rvLine[i];
-                int N = (int)b.size();
+                int N = (int)b.size(), w = rvW[i];
                 float v = o[i] - sum + ((i & 1) ? in : in * 0.9f);
-                b[(size_t)rvW[i]] = v > 3.0f ? 3.0f : v < -3.0f ? -3.0f : v;
-                rvW[i] = (rvW[i] + 1) % N;
+                b[(size_t)w] = v > 3.0f ? 3.0f : v < -3.0f ? -3.0f : v;
+                rvW[i] = (w + 1 < N) ? (w + 1) : 0;
             }
             yl = 0.6f * (o[0] + o[2] + o[4] + o[6]);   /* estimate: the even lines left, the odd right */
             yr = 0.6f * (o[1] + o[3] + o[5] + o[7]);
@@ -378,7 +394,7 @@ private:
                 f = 4.0f * std::exp2(sP1 / 255.0f * 10.32f);
             ringPh += f * isr;
             if (ringPh >= 1.0f)
-                ringPh -= ringPh >= 2.0f ? 2.0f : 1.0f;
+                ringPh -= static_cast<float>(static_cast<int>(ringPh));
             float c = std::sin(2.0f * PI * ringPh);   /* estimate: a sine */
             yl = x0 * c;
             /* estimate: some width with tracking off (Razmo): the right carrier 90 degrees ahead */
