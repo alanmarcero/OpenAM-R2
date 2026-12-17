@@ -49,17 +49,21 @@ inline float ota(float x)
 /* effective OTA transconductance scale ota(d)/d for ZDF TPT stages, with slight even-harmonic pair asymmetry */
 inline float otaGain(float d, float L = 1.55f)
 {
-    float t = clampf(d * (1.0f / L), -3.0f, 3.0f);
+    float raw = d * (1.0f / L);
+    float a = std::fabs(raw);
+    float t = clampf(raw, -3.0f, 3.0f);
     float asym = 1.0f + 0.025f * t * (1.0f / (1.0f + 0.35f * t * t));
+    if (a >= 3.0f)
+        return asym / a;
     float t2 = t * t;
     return asym * (27.0f + t2) / (27.0f + 9.0f * t2);
 }
 inline float hzOf(float midi) { return 440.0f * std::exp2((midi - 69.0f) * (1.0f / 12.0f)); }
 inline float flushDn(float x) { return std::fabs(x) < 1e-15f ? 0.0f : x; }
-inline float tanW(float w)                          /* tan(w) for the prewarp, w < ~1.2 */
+inline float tanW(float w)                          /* tan(w) Pade [5/4]: < 5e-5 err up to w = 1.35 */
 {
-    float w2 = w * w;
-    return w * (1.0f + w2 * (0.33333f + w2 * (0.13333f + w2 * 0.05397f)));
+    float w2 = w * w, w4 = w2 * w2;
+    return w * (945.0f - 105.0f * w2 + w4) / (945.0f - 420.0f * w2 + 15.0f * w4);
 }
 inline uint32_t rndU(uint32_t &s)
 {
@@ -129,6 +133,8 @@ struct BlRing {
     /* a step of height J (ramp 0) or a change of slope J per sample (ramp 1), d samples before this one */
     inline void add(const float *tab, float J, float d, int ramp)
     {
+        if (J == 0.0f)
+            return;
         const float *tb = tab + (ramp ? BL_N : 0);
         float di = d * (float)BL_OS;
         int i0 = (int)di;
@@ -243,9 +249,11 @@ struct Osc {
     /* the corners in (a, b] of phase, b reached 'ago' samples before this sample's end */
     inline void corners(const float *tab, const Wave &w, float a, float b, float inc, float ago)
     {
+        if (inc <= 1e-12f)
+            return;
         auto cross = [&](float c, float J, float S) {
             if (a < c && b >= c) {
-                float d = minf((b - c) / inc + ago, 0.999f);
+                float d = clampf((b - c) / inc + ago, 0.0f, 0.999f);
                 if (J != 0.0f)
                     r.add(tab, J, d, 0);
                 if (S != 0.0f)
@@ -274,19 +282,28 @@ struct Osc {
         wrapped = 0;
         if (reset >= 0.0f) {                  /* synced: from where it got to straight back to the start */
             float pr = old + inc * (1.0f - reset);
-            if (pr >= 1.0f)
+            if (pr >= 1.0f) {
                 pr -= 1.0f;
-            else if (on)
+                if (on) {
+                    float wAgo = inc > 1e-12f ? clampf(pr / inc + reset, 0.0f, 0.999f) : reset;
+                    corners(tab, w, old, 1.0f, inc, wAgo);
+                    edge(tab, w, 0.999999f, inc, wAgo);
+                    corners(tab, w, -1.0f, pr, inc, reset);
+                }
+            } else if (on) {
                 corners(tab, w, old, pr, inc, reset);
+            }
             if (on)
-                edge(tab, w, pr, inc, minf(reset, 0.999f));
+                edge(tab, w, pr, inc, clampf(reset, 0.0f, 0.999f));
             p = inc * reset;
+            if (on)
+                corners(tab, w, -1.0f, p, inc, 0.0f);
             wrapped = 1;
             wd = reset;
         } else if (p >= 1.0f) {
             p -= 1.0f;
             wrapped = 1;
-            wd = minf(p / inc, 0.999f);
+            wd = inc > 1e-12f ? clampf(p / inc, 0.0f, 0.999f) : 0.0f;
             if (on) {
                 corners(tab, w, old, 1.0f, inc, wd);
                 edge(tab, w, 0.999999f, inc, wd);

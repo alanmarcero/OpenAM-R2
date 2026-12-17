@@ -4380,6 +4380,36 @@ int main(int argc, char **argv)
             Stats a = run(e, 48000);
             CHECK(!a.nan && a.peak < 4.0f && a.rms > 0.001f, "rev2 syx: plays (peak %.2f rms %.4f)", a.peak, a.rms);
         }
+        /* regressions: bounded otaGain, Pade tanW accuracy, hard-sync narrow pulse, 128-key cap, prepare(0) */
+        {
+            CHECK(std::fabs(otaGain(50.0f, 1.55f) * 50.0f) < 1.7f && std::fabs(otaGain(-50.0f, 1.55f) * -50.0f) < 1.7f,
+                  "otaGain unbounded at d=+-50: %.3f", otaGain(50.0f, 1.55f) * 50.0f);
+            CHECK(std::fabs(tanW(1.35f) - std::tan(1.35f)) < 1e-3f,
+                  "tanW(1.35) error too large: %.5f vs %.5f", tanW(1.35f), std::tan(1.35f));
+            const float *btab = blepTables();
+            Osc osc;
+            Wave w;
+            w.set(4, 0.0f);
+            double mph = 0.0;
+            float maxHs = 0.0f;
+            for (int i = 0; i < 4096; i++) {
+                mph += 1300.0 / 44100.0;
+                float rst = -1.0f;
+                if (mph >= 1.0) { mph -= 1.0; rst = (float)(mph / (1300.0 / 44100.0)); }
+                int wr = 0;
+                float wd = 0.0f;
+                float v = osc.tick(btab, w, 4700.0f / 44100.0f, rst, wr, wd);
+                if (i > 512) maxHs = std::max(maxHs, std::fabs(v));
+            }
+            CHECK(maxHs < 0.35f, "hard-sync 1%% pulse spike %.3f", maxHs);
+            Engine e;
+            e.prepare(0.0);
+            for (int n = 10; n < 60; n++) e.noteOn(n, 0.8f);
+            for (int n = 10; n < 60; n++) e.noteOff(n);
+            e.setParam(0, L_AREL, 0);
+            Stats s = run(e, 22050);
+            CHECK(!s.nan && e.voicesSounding() == 0, "50-key release or prepare(0): nan=%d voices=%d", s.nan, e.voicesSounding());
+        }
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

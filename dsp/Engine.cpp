@@ -175,7 +175,7 @@ Engine::Engine()
 
 void Engine::prepare(double sampleRate)
 {
-    sr = (float)sampleRate;
+    sr = sampleRate > 1.0 ? (float)sampleRate : 44100.0f;
     for (auto &v : V) {
         uint32_t s = v.seed;
         float ps = v.panSlot, cc = v.calCut, cr = v.calRes, ce = v.calEnv, cg = v.calGain;
@@ -198,7 +198,7 @@ void Engine::prepare(double sampleRate)
         ly.dcL = ly.dcR = ly.dcxL = ly.dcxR = 0.0f;
         ly.lpL = ly.lpR = 0.0f;
     }
-    dcR = 1.0f - 2.0f * PI * 8.0f / sr;
+    dcR = std::exp(-2.0f * PI * 8.0f / sr);
     lpK = 1.0f - std::exp(-2.0f * PI * 15000.0f / sr);
     noiseLpK = 1.0f - std::exp(-2.0f * PI * 14000.0f / sr);
     volNow = vol;
@@ -1748,14 +1748,14 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         if (!pole4) {
             float b = k;
             float q0 = g1 * v.f[0], q1 = g1 * v.f[1];
-            float u0 = (xi + b * (g1 * q0 - q1)) / (1.0f - b * G * g1);
+            float u0 = (xi + b * (g1 * q0 - q1)) / maxf(1.0f - b * G * g1, 1e-4f);
             float d0 = g1 * (u0 - v.f[0]), y0p = G * u0 + q0;
             float d1 = g1 * (y0p - v.f[1]);
             float g0 = g * otaGain(d0), g1s = g * otaGain(d1);
             float G0 = g0 / (1.0f + g0), G1 = g1s / (1.0f + g1s);
             q0 = (1.0f - G0) * v.f[0];
             q1 = (1.0f - G1) * v.f[1];
-            float u = (xi + b * ((1.0f - G1) * q0 - q1)) / (1.0f - b * G0 * (1.0f - G1));
+            float u = (xi + b * ((1.0f - G1) * q0 - q1)) / maxf(1.0f - b * G0 * (1.0f - G1), 1e-4f);
             float v0 = G0 * (u - v.f[0]), y0 = v0 + v.f[0];
             v.f[0] = y0 + v0;
             float v1 = G1 * (y0 - v.f[1]), y1 = v1 + v.f[1];
@@ -1870,12 +1870,12 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         float am = cur[SM_AM];
         bool hasAm = am > 1e-6f;
         float res = cur[SM_RES];
-        float gBase = tanW(minf(PI * hz0 / fos, 1.2f));
+        float gBase = tanW(minf(PI * hz0 / fos, 1.35f));
         auto stepSub = [&](float xs, float sVal) {
             float gs = gBase;
             if (hasAm) {
                 float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
-                gs = tanW(minf(PI * minf(hz0 * fm, hzTop) / fos, 1.2f));
+                gs = tanW(minf(PI * minf(hz0 * fm, hzTop) / fos, 1.35f));
             }
             return fCurtis(xs * 1.35f, gs, res) * (1.0f / 1.35f);
         };
