@@ -17,14 +17,26 @@ inline float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ?
 inline float minf(float a, float b) { return a < b ? a : b; }
 inline float maxf(float a, float b) { return a > b ? a : b; }
 inline float ex2(float x) { return std::exp2(x); }
+/* Exact SSE2-friendly float floor without CRT call (floats with |x| >= 2^23 are already integers) */
+inline float fastFloorF(float x)
+{
+    if (std::fabs(x) < 8388608.0f) {
+        int i = static_cast<int>(x);
+        return static_cast<float>(static_cast<float>(i) > x ? i - 1 : i);
+    }
+    return x;
+}
 /* 2^x, fast (a polynomial, as PROPHET 67's: 2e-7 off), for what runs per sample */
 inline float fexp2(float x)
 {
-    if (x < -126.0f)
+    if (!(x >= -126.0f))
         return 0.0f;
     if (x > 127.0f)
         x = 127.0f;
-    float fl = std::floor(x), f = x - fl;
+    int fi = static_cast<int>(x);
+    if (static_cast<float>(fi) > x)
+        --fi;
+    float f = x - static_cast<float>(fi);
     float p = 1.534580891e-04f;
     p = p * f + 1.339993158e-03f;
     p = p * f + 9.618488972e-03f;
@@ -32,7 +44,7 @@ inline float fexp2(float x)
     p = p * f + 2.402264689e-01f;
     p = p * f + 6.931472057e-01f;
     p = p * f + 1.0f;
-    const uint32_t bits = static_cast<uint32_t>(static_cast<int>(fl) + 127) << 23;
+    const uint32_t bits = static_cast<uint32_t>(fi + 127) << 23;
     float scale = 0.0f;
     std::memcpy(&scale, &bits, sizeof(scale));
     return p * scale;

@@ -1508,7 +1508,8 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
     /* all three envelopes: the attack aims past full to reach it on time */
     switch (e.st) {
     case ES_ATT: {
-        const float c = 2.5f, over = std::exp(-c) / (1.0f - std::exp(-c));
+        constexpr float c = 2.5f;
+        constexpr float over = 0.08942549f; /* exp(-2.5) / (1 - exp(-2.5)) */
         float T = attSec((float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT]) * v.calEnv;
         *tgt = 1.0f + over;
         *k = 1.0f - std::exp(-c / (T * sr));
@@ -1605,7 +1606,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             continue;
         float ph = v.lph[k] + lfoInc[k] * (float)CH;
         if (ph >= 1.0f) {
-            ph -= std::floor(ph);
+            ph = ph < 2.0f ? ph - 1.0f : ph - fastFloorF(ph);
             v.lsh[k] = rndF(v.seed);
         }
         v.lph[k] = ph;
@@ -1758,7 +1759,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         os /= 2;
     if (sr > 160000.0f)
         os = 1;
-    const float fos = sr * (float)os, wmax = 0.42f * fos;
+    const float fos = sr * (float)os, piInvFos = PI / fos, wmax = 0.42f * fos;
     const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);
 
     /* unified ZDF PA397 Curtis OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
@@ -1811,6 +1812,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     };
 
     float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f;
+    float cachedOct = -1e9f, cachedHz0 = 20.0f, cachedGBase = 0.0f;
     float sd[NMODDST];
     if (nFast > 0)
         std::memcpy(sd, slowDst, sizeof sd);
@@ -1828,7 +1830,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                     continue;
                 v.lph[lfk] += lfoInc[lfk];
                 if (v.lph[lfk] >= 1.0f) {
-                    v.lph[lfk] -= std::floor(v.lph[lfk]);
+                    v.lph[lfk] = v.lph[lfk] < 2.0f ? v.lph[lfk] - 1.0f : v.lph[lfk] - fastFloorF(v.lph[lfk]);
                     v.lsh[lfk] = rndF(v.seed);
                 }
                 src[MS_LFO1 + lfk] = lfoShape(lfoShp[lfk], v.lph[lfk], v.lsh[lfk]);
@@ -1889,16 +1891,21 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
 
         /* the low-pass, 2x/4x oversampled with exponential AUDIO MOD interpolated per substep */
         float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v;
-        float hz0 = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)), hzTop);
+        if (oct != cachedOct) {
+            cachedOct = oct;
+            cachedHz0 = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)), hzTop);
+            cachedGBase = tanW(minf(cachedHz0 * piInvFos, 1.35f));
+        }
+        float hz0 = cachedHz0;
         float am = cur[SM_AM];
         bool hasAm = am > 1e-6f;
         float res = cur[SM_RES];
-        float gBase = tanW(minf(PI * hz0 / fos, 1.35f));
+        float gBase = cachedGBase;
         auto stepSub = [&](float xs, float sVal) {
             float gs = gBase;
             if (hasAm) {
                 float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
-                gs = tanW(minf(PI * minf(hz0 * fm, hzTop) / fos, 1.35f));
+                gs = tanW(minf(minf(hz0 * fm, hzTop) * piInvFos, 1.35f));
             }
             return fCurtis(xs * 1.35f, gs, res) * (1.0f / 1.35f);
         };
