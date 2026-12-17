@@ -32,7 +32,10 @@ inline float fexp2(float x)
     p = p * f + 2.402264689e-01f;
     p = p * f + 6.931472057e-01f;
     p = p * f + 1.0f;
-    return std::ldexp(p, (int)fl);
+    const uint32_t bits = static_cast<uint32_t>(static_cast<int>(fl) + 127) << 23;
+    float scale = 0.0f;
+    std::memcpy(&scale, &bits, sizeof(scale));
+    return p * scale;
 }
 /* a transconductor's curve: L tanh(x / L), L the level it saturates at (Pade, flat at +-3) */
 inline float ota(float x)
@@ -52,11 +55,12 @@ inline float otaGain(float d, float L = 1.55f)
     float raw = d * (1.0f / L);
     float a = std::fabs(raw);
     float t = clampf(raw, -3.0f, 3.0f);
-    float asym = 1.0f + 0.025f * t * (1.0f / (1.0f + 0.35f * t * t));
-    if (a >= 3.0f)
-        return asym / a;
     float t2 = t * t;
-    return asym * (27.0f + t2) / (27.0f + 9.0f * t2);
+    float asymDen = 1.0f + 0.35f * t2;
+    float asymNum = asymDen + 0.025f * t;
+    if (a >= 3.0f)
+        return asymNum / (asymDen * a);
+    return (asymNum * (27.0f + t2)) / (asymDen * (27.0f + 9.0f * t2));
 }
 inline float hzOf(float midi) { return 440.0f * std::exp2((midi - 69.0f) * (1.0f / 12.0f)); }
 inline float flushDn(float x) { return std::fabs(x) < 1e-15f ? 0.0f : x; }
