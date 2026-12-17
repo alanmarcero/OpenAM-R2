@@ -121,20 +121,27 @@ inline float velAmt(float amt, int velocity, float vel)
  * 116). (Q is a 2-pole section's after a neutral one; f4 sings from about k 1.04.) */
 inline float reso4(float r)
 {
-    static const float R[5] = {0.0f, 0.2f, 0.4f, 0.5f, 1.0f}, Q[5] = {0.5f, 0.6f, 1.4f, 2.75f, 25.0f};
+    static const float R[5] = {0.0f, 0.2f, 0.4f, 0.5f, 1.0f};
+    static const float Q[5] = {0.5f, 0.6f, 1.4f, 2.75f, 25.0f};
+    static const float S[4] = {
+        std::log2(0.6f / 0.5f) / 0.2f,
+        std::log2(1.4f / 0.6f) / 0.2f,
+        std::log2(2.75f / 1.4f) / 0.1f,
+        std::log2(25.0f / 2.75f) / 0.5f
+    };
     auto kOf = [](float x) {
         int i = 0;
         while (i < 3 && x > R[i + 1])
             i++;
-        float q = Q[i] * std::pow(Q[i + 1] / Q[i], (x - R[i]) / (R[i + 1] - R[i]));
+        float q = Q[i] * fexp2(S[i] * (x - R[i]));
         float a = 0.7071f * q;
         return 1.04f * (a - 0.25f) / (1.0f + a);
     };
+    static const float k0 = kOf(0.78f);
     r = clampf(r, 0.0f, 1.0f);
     if (r <= 0.78f)
         return kOf(r);
-    float k0 = kOf(0.78f);
-    return k0 + (1.2f - k0) * (r - 0.78f) / 0.22f;
+    return k0 + (1.2f - k0) * (r - 0.78f) * (1.0f / 0.22f);
 }
 /* estimate: the 2-pole's Curtis resonance via bandpass feedback in the first two OTA stages (Q 0.707 to 1.50, never oscillates) */
 inline float reso2(float r)
@@ -1671,6 +1678,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         /* estimate: a modulated width is off below 0.5 and from 98.5 */
         return sh == SH_PULSE && (modW < 0.5f || modW >= 98.5f) ? (int)SH_OFF : sh;
     };
+    const float noiseSrScale = std::sqrt(sr / 44100.0f) * (prog.fromP08 ? 2.0f : 1.0f);
+    float cacheN1 = -1e9f, cacheN2 = -1e9f, cacheRes = -1e9f;
+    float cacheInc1 = 0.0f, cacheInc2 = 0.0f, cacheResOut = 0.0f;
     auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2) {
         float srRaw = clampf(slopRawBase + dm[MD_SLOP], 0.0f, 127.0f);
         float srCents = (prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f)) * vintageDriftScale;
@@ -1681,34 +1691,44 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.n1 = n1Val;
         float n2Val = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (sl2 + uniDet) * 0.01f
                       + bendS + dm[MD_OSC2_FREQ] + dm[MD_OSC_FREQ];
-        outTgt[SM_INC1] = minf(hzOf(clampf(n1Val, 0.0f, 120.0f)) * isr, 0.45f);
-        outTgt[SM_INC2] = minf(hzOf(clampf(n2Val, 0.0f, 120.0f)) * isr, 0.45f);
+        if (n1Val != cacheN1) {
+            cacheN1 = n1Val;
+            cacheInc1 = minf(440.0f * fexp2((clampf(n1Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+        }
+        if (n2Val != cacheN2) {
+            cacheN2 = n2Val;
+            cacheInc2 = minf(440.0f * fexp2((clampf(n2Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+        }
+        outTgt[SM_INC1] = cacheInc1;
+        outTgt[SM_INC2] = cacheInc2;
         float mw1 = (float)P[L_O1_SHMOD] + 0.25f * (dm[MD_OSC1_SHAPE] + dm[MD_OSC_SHAPE]);
         float mw2 = (float)P[L_O2_SHMOD] + 0.25f * (dm[MD_OSC2_SHAPE] + dm[MD_OSC_SHAPE]);
         int sh1 = shapeOf(P[L_O1_SHAPE], mw1);
         int sh2 = shapeOf(P[L_O2_SHAPE], mw2);
-        ow1.set(sh1, mw1 / 99.0f);
-        ow2.set(sh2, mw2 / 99.0f);
+        ow1.set(sh1, mw1 * (1.0f / 99.0f));
+        ow2.set(sh2, mw2 * (1.0f / 99.0f));
         float famt = velAmt((float)(P[L_FENV_AMT] - 127) + dm[MD_FENV_AMT] + dm[MD_ENV_AMT], P[L_FVEL], v.vel);
         float cutU = v.kCut + (dm[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
-        float resNorm = clampf(v.kRes + dm[MD_RESO], 0.0f, 127.0f) / 127.0f;
-        float mix = clampf((float)P[L_OSC_MIX] + dm[MD_OSC_MIX], 0.0f, 127.0f) / 127.0f;
+        float resNorm = clampf(v.kRes + dm[MD_RESO], 0.0f, 127.0f) * (1.0f / 127.0f);
+        float mix = clampf((float)P[L_OSC_MIX] + dm[MD_OSC_MIX], 0.0f, 127.0f) * (1.0f / 127.0f);
         float pan;
         if (P[L_PAN_MODE] == 0)
-            pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + dm[MD_PAN], 0.0f, 127.0f) / 127.0f;
+            pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + dm[MD_PAN], 0.0f, 127.0f) * (1.0f / 127.0f);
         else
-            pan = v.panSlot * (float)P[L_PAN_SPREAD] / 127.0f + dm[MD_PAN] / 127.0f;
+            pan = v.panSlot * (float)P[L_PAN_SPREAD] * (1.0f / 127.0f) + dm[MD_PAN] * (1.0f / 127.0f);
         pan += uniPanOff + v.panSlot * stereoVoiceSpread;
         outTgt[SM_G1] = 0.5f * (1.0f - mix);
         outTgt[SM_G2] = 0.5f * mix;
-        outTgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + dm[MD_SUB], 0.0f, 127.0f) / 127.0f;
-        outTgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + dm[MD_NOISE], 0.0f, 127.0f) / 127.0f * std::sqrt(sr / 44100.0f);
-        if (prog.fromP08)
-            outTgt[SM_GN] *= 2.0f;
+        outTgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + dm[MD_SUB], 0.0f, 127.0f) * (1.0f / 127.0f);
+        outTgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + dm[MD_NOISE], 0.0f, 127.0f) * (1.0f / 127.0f) * noiseSrScale;
         outTgt[SM_CUT] = cutU * (10.0f / 164.0f) + keyTrack;
         outTgt[SM_ENV] = famt * (0.96f / 12.0f);
-        outTgt[SM_RES] = pole4 ? clampf(reso4(resNorm) * calResScaled, 0.0f, 1.22f)
-                               : reso2(clampf(resNorm * calResScaled, 0.0f, 1.0f));
+        if (resNorm != cacheRes) {
+            cacheRes = resNorm;
+            cacheResOut = pole4 ? clampf(reso4(resNorm) * calResScaled, 0.0f, 1.22f)
+                                : reso2(clampf(resNorm * calResScaled, 0.0f, 1.0f));
+        }
+        outTgt[SM_RES] = cacheResOut;
         outTgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + dm[MD_AUDIOMOD], 0.0f, 127.0f) / 127.0f;
         outTgt[SM_AMT] =
             clampf((float)P[L_AENV_AMT] + dm[MD_AENV_AMT] + dm[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) / 127.0f;
@@ -1744,7 +1764,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     /* unified ZDF PA397 Curtis OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
     auto fCurtis = [&v, pole4](float xIn, float g, float k) {
         float xi = satCurtis(xIn);
-        float G = g / (1.0f + g), g1 = 1.0f - G;
+        float g1 = 1.0f / (1.0f + g), G = g * g1;
         if (!pole4) {
             float b = k;
             float q0 = g1 * v.f[0], q1 = g1 * v.f[1];
@@ -1792,6 +1812,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
 
     float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f;
     float sd[NMODDST];
+    if (nFast > 0)
+        std::memcpy(sd, slowDst, sizeof sd);
     for (int s = 0; s < CH; s++) {
         /* Gaussian-shaped noise smoothed mildly above 14 kHz so it serves both signal and MS_NOISE cleanly */
         float nSample = gaussNoise(v.seed);
@@ -1813,11 +1835,12 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             }
             src[MS_NOISE] = v.noiseLp;
             src[MS_AUDIO] = v.lastOut;
-            std::memcpy(sd, slowDst, sizeof sd);
             for (int fi = 0; fi < nFast; fi++)
                 sd[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
             sd[MD_OFF] = 0.0f;
             evalTargets(sd, cur, w1, w2);
+            for (int fi = 0; fi < nFast; fi++)
+                sd[fast[fi].dst] = slowDst[fast[fi].dst];
         }
 
         for (int i = 0; i < 3; i++)
