@@ -13,6 +13,13 @@ using namespace rv;
 
 namespace
 {
+suite::SafetyLimiter::Mode effectiveLimiterMode(const suite::RtSettings &rt) noexcept
+{
+    if (rt.zeroLatencyMode && rt.limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Lookahead))
+        return suite::SafetyLimiter::Mode::Brickwall;
+    return static_cast<suite::SafetyLimiter::Mode>(std::clamp(rt.limiterMode, 0, 3));
+}
+
 std::vector<P08Dump> factoryDumps()
 {
     return p08ReadSyx((const uint8_t *)BinaryData::AlanM_Prophet_08_Patches_rev4_syx,
@@ -525,6 +532,7 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     uiMidi.reset(currentSampleRate);
     engine.prepare(currentSampleRate);
     safetyLimiter.prepare(currentSampleRate);
+    safetyLimiter.setMode(effectiveLimiterMode(extendedSettings.rt));
     postFxRack.prepare(currentSampleRate);
     captureRing.setSize(2, (int)(currentSampleRate * 8.0), false, true, true);
     captureWritePos.store(0, std::memory_order_relaxed);
@@ -654,6 +662,9 @@ void ReevesProcessor::programChange(int pc)
 /* the host's parameters and display take a program change */
 void ReevesProcessor::timerCallback()
 {
+    const int wantedLat = safetyLimiter.latencySamples();
+    if (getLatencySamples() != wantedLat)
+        setLatencySamples(wantedLat);
     const uint32_t seq = pcSeq.load();
     const int index = pcProgram.exchange(-1);
     if (index >= 0 && index < programCount())
@@ -1134,7 +1145,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
 
     if (clearClipPending.exchange(false, std::memory_order_relaxed))
         safetyLimiter.clearClip();
-    safetyLimiter.setMode(static_cast<suite::SafetyLimiter::Mode>(rt.limiterMode));
+    safetyLimiter.setMode(effectiveLimiterMode(rt));
     safetyLimiter.setMasterVolumeDb(rt.masterVolumeDb);
     safetyLimiter.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter.process(L, isStereoMain ? R : nullptr, n);
@@ -1346,6 +1357,15 @@ void ReevesProcessor::swapLayers()
 void ReevesProcessor::publishRtSettings()
 {
     rtSettingsBuf.publish(extendedSettings.rt);
+    const auto mode = effectiveLimiterMode(extendedSettings.rt);
+    safetyLimiter.setMode(mode);
+    const int lat = (mode == suite::SafetyLimiter::Mode::Lookahead)
+                        ? suite::SafetyLimiter::kLookaheadSamples
+                        : 0;
+    if (auto *mm = juce::MessageManager::getInstanceWithoutCreating(); mm == nullptr || mm->isThisTheMessageThread()) {
+        if (getLatencySamples() != lat)
+            setLatencySamples(lat);
+    }
 }
 
 void ReevesProcessor::updateTuningSnapshot()
