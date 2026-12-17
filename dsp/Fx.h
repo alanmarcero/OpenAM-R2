@@ -318,8 +318,8 @@ private:
             float t60 = 0.3f + std::pow(sP1 / 255.0f, 1.6f) * 14.0f;   /* estimate: 0.3 to 14.3 s */
             /* estimate: COLOUR tilts (Razmo, jurfin): the lines' low-pass opens up to P2 42, a high-pass rises above */
             float tilt = sP2 / 127.0f * 3.0f;
-            float damp = 1500.0f * std::exp2(minf(tilt, 1.0f) * 3.6f);   /* estimate: 1.5 to 18 kHz */
-            float hp = 5.0f * std::exp2(maxf(tilt - 1.0f, 0.0f) * 4.3f);  /* estimate: on the output, 5 Hz to 1.9 kHz */
+            float damp = 1500.0f * fexp2(minf(tilt, 1.0f) * 3.6f);   /* estimate: 1.5 to 18 kHz */
+            float hp = 5.0f * fexp2(maxf(tilt - 1.0f, 0.0f) * 4.3f);  /* estimate: on the output, 5 Hz to 1.9 kHz */
             float kd = 1.0f - std::exp(-2.0f * PI * damp * isr), kh = 1.0f - std::exp(-2.0f * PI * hp * isr);
             float in = 0.35f * (x0 + x1);   /* estimate: a mono input */
             for (int i = 0; i < 4; i++) {                        /* estimate: input diffusion */
@@ -346,7 +346,7 @@ private:
                 int i0 = (int)p;
                 float f = p - (float)i0, a = b[(size_t)(i0 % N)], c = b[(size_t)((i0 + 1) % N)];
                 float y = a + (c - a) * f;
-                float g = std::pow(10.0f, -3.0f * (d / sr) / t60);
+                float g = fexp2(-9.96578428f * (d * isr) / t60);
                 rvLp[i] += (y - rvLp[i]) * kd;
                 o[i] = rvLp[i] * g;
                 sum += o[i];

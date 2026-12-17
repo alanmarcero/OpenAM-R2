@@ -28,7 +28,7 @@
 
 namespace rv
 {
-constexpr int MAXV = 24, VOICE_POOL = MAXV * MAXV, CH = 16, NKEYS = 32;
+constexpr int MAXV = 24, VOICE_POOL = MAXV * MAXV, CH = 16, NKEYS = 128;
 /* MASTER VOLUME (0..1): about 0 dB at 0.7, +6 dB at 1 */
 constexpr float VOLUME_DEFAULT = 0.7f;
 constexpr float volumeGain(float v) { return 2.0f * v * v; }
