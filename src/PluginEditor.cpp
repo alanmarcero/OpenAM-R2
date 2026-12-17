@@ -1598,7 +1598,7 @@ Panel::~ReevesPanel()
 }
 
 /* the short forms fit() takes */
-const std::pair<const char *, const char *> SHORT[] = {{"Destination", "Dest"}, {"Amount", "Amt"}, {"Track", "Trk"},
+const std::pair<const char *, const char *> SHORT_WORDS[] = {{"Destination", "Dest"}, {"Amount", "Amt"}, {"Track", "Trk"},
                                                        {"Reset", "Rst"}};
 constexpr float FIT_FLOOR = 2.2f;
 
@@ -1614,7 +1614,7 @@ Panel::Fit Panel::fit(const juce::String &t, Face f, float cap, float w)
     if (inkWidth(t, f, cap) <= w)
         return {t, f, cap, false};
     juce::String brief = t;
-    for (const auto &[word, shortWord] : SHORT)
+    for (const auto &[word, shortWord] : SHORT_WORDS)
         brief = brief.replace(word, shortWord);
     const Face cut = f == Face::bold ? Face::condensed : f;
     for (const auto &s : {t, brief})
