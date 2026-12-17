@@ -40,7 +40,9 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void reset() override
     {
-        engine.allOff();
+        engine.panic();
+        safetyLimiter.reset();
+        postFxRack.reset();
         keysUp();
         keyboardState.reset();
     }
