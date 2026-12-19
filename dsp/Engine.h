@@ -200,6 +200,7 @@ private:
         uint8_t sounding[PSEQ_NOTES] = {};       /* each slot's stored value (note + 2) while it sounds, 0 none */
         /* the gated sequencer */
         int gStep = 0;
+        double gateEnd = 0.0;
         float gVal[4] = {}, gTarget[4] = {}, gSlew[4] = {};
         bool gRunning = false;
         float outLvl = 0.0f;

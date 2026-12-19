@@ -83,6 +83,23 @@ const float LFO_SYNC_STEPS[16] = {32, 16, 8, 6, 4, 3, 2, 1.5f, 1, 2.0f / 3.0f, 0
 const float DIV_SPB[NDIVIDE] = {0.5f, 1, 2, 2, 2, 3, 4, 4, 4, 6, 8, 12, 24};   /* steps a beat */
 /* estimate: swing; the first step of a pair takes 58.3 % of it at half swing, 66.7 % at full */
 const float DIV_SWING[NDIVIDE] = {0, 0, 0, 0.1667f, 0.3333f, 0, 0, 0.1667f, 0.3333f, 0, 0, 0, 0};
+
+inline bool gatesEnvelopes(int mode) { return mode == GS_NORMAL || mode == GS_NORESET; }
+
+/* Each integer is a step boundary, including the delayed odd steps under swing. */
+inline double stepPosition(double ppq, int division)
+{
+    const double x = ppq * DIV_SPB[division];
+    const double swing = DIV_SWING[division];
+    if (swing == 0.0)
+        return x;
+    const double pair = 2.0 * std::floor(x * 0.5);
+    const double within = x - pair;
+    if (within < 1.0 + swing)
+        return pair + within / (1.0 + swing);
+    return pair + 1.0 + (within - 1.0 - swing) / (1.0 - swing);
+}
+
 /* the gated sequencer's count wraps here: every track length (1..16) divides it, so each track loops on its own */
 constexpr int GSEQ_LOOP = 720720;
 
@@ -386,14 +403,26 @@ void Engine::layerKey(int l, int note, float vel, bool down)
             }
             return;   /* estimate: the '08's gated sequencer gets no keys either */
         }
-        bool gated = P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED;
-        if (gated) {
-            int mode = P[L_SEQ_MODE];
+        if (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED) {
+            const int mode = P[L_SEQ_MODE];
+            const bool restart = mode == GS_NORMAL || mode == GS_NOGATE;
             if (mode == GS_KEYSTEP)
                 gatedStep(l, true);
-            else if (mode == GS_NORMAL || mode == GS_NOGATE) {
-                        ly.gStep = -1;
-                ly.gRunning = false;
+            else if (restart || !ly.gRunning) {
+                if (restart)
+                    ly.gStep = -1;
+                ly.gRunning = true;
+                const bool followHost = hostSync && hostPlaying;
+                if (!followHost)
+                    ly.pos = 0.0;
+                if (!followHost || gatesEnvelopes(mode)) {
+                    const double start = stepPosition(followHost ? hostPpq : 0.0, P[L_DIVIDE]);
+                    ly.stepIdx = (long)std::floor(start);
+                    ly.stepHigh = true;
+                    ly.gateEnd = start + 0.5;
+                }
+                /* Strike held voices before playNote starts the new voice's envelopes. */
+                gatedStep(l, false);
             }
         }
         ly.anyHeld = wasHeld;                   /* (glide's A modes: legato or not) */
@@ -403,15 +432,6 @@ void Engine::layerKey(int l, int note, float vel, bool down)
             unisonUpdate(l, !wasHeld || P[L_KEY_MODE] >= KM_LOW_R);
         } else {
             playNote(l, note, note, vel);
-        }
-        if (gated && P[L_SEQ_MODE] != GS_KEYSTEP && !ly.gRunning) {
-            ly.gRunning = true;
-            if (!(hostSync && hostPlaying)) {   /* estimate: the clock restarts, in No Reset too */
-                ly.pos = 0.0;
-                ly.stepIdx = 0;
-                ly.stepHigh = true;
-            }
-            gatedStep(l, false);
         }
     } else {
         if (at < 0)
@@ -1138,35 +1158,28 @@ void Engine::clockChunk(int l)
     const int16_t *P = ly.P;
     float dt = (float)CH / sr;
     ly.bpmNow = hostSync ? (float)hostBpm : (float)P[L_BPM];   /* estimate: the host's tempo replaces MIDI clock */
-    if (!(hostSync && hostPlaying))
-        ly.pos += (double)(dt * ly.bpmNow / 60.0f);
-    else
-        ly.pos += (double)(dt * ly.bpmNow / 60.0f);   /* (from the block's start, set by host()) */
-    int dv = P[L_DIVIDE];
-    float spb = DIV_SPB[dv], sw = DIV_SWING[dv];
-    double x = ly.pos * spb;
-    long s = (long)std::floor(x);
-    double f = x - (double)s;
-    long eff = s;
-    if ((s & 1) && f < sw)
-        eff = s - 1;
-    /* the step's start and length (with the swing) */
-    double start = (double)eff + ((eff & 1) ? sw : 0.0), len = (eff & 1) ? 1.0 - sw : 1.0 + sw;
-    if (eff < ly.stepIdx - 1 || eff > ly.stepIdx + 64)   /* (the host jumped: from here) */
-        ly.stepIdx = eff - 1;
+    ly.pos += (double)(dt * ly.bpmNow / 60.0f);
+    const double x = stepPosition(ly.pos, P[L_DIVIDE]);
+    const double stepStart = std::floor(x);
+    const long eff = (long)stepStart;
     bool arp = P[L_ARP_ON] && !ly.playing && ly.arpN > 0;   /* estimate: PLAY silences the arp */
     bool poly = ly.playing;
     bool gated = P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED && ly.gRunning && P[L_SEQ_MODE] != GS_KEYSTEP;
+    const bool envelopeGate = gated && gatesEnvelopes(P[L_SEQ_MODE]);
     if (eff != ly.stepIdx) {
+        /* Key-down started the gate immediately. Its first half-step can span the next beat. */
+        const bool alreadyPlayed = envelopeGate && eff == ly.stepIdx + 1 && stepStart <= ly.gateEnd;
         ly.stepIdx = eff;
         ly.stepHigh = true;
         if (arp)
             arpStep(l);
         if (poly)
             polyStep(l);
-        if (gated)
+        if (gated && !alreadyPlayed) {
+            ly.gateEnd = stepStart + 0.5;
             gatedStep(l, false);
-    } else if (ly.stepHigh && x - start >= len * 0.5) {
+        }
+    } else if (ly.stepHigh && x >= (envelopeGate ? ly.gateEnd : stepStart + 0.5)) {
         ly.stepHigh = false;
         /* the gate's second half: the arp's note let go, the poly step's (unless the next is a tie), the
          * gated sequencer's envelopes */
@@ -1181,7 +1194,7 @@ void Engine::clockChunk(int l)
             if (sd.note[nx][0] != PN_TIE)
                 polyNotesOff(l);
         }
-        if (gated && (P[L_SEQ_MODE] == GS_NORMAL || P[L_SEQ_MODE] == GS_NORESET))
+        if (envelopeGate)
             for (auto &v : V)
                 if (v.layer == l && v.gate) {
                     v.stepGate = false;
@@ -1190,7 +1203,7 @@ void Engine::clockChunk(int l)
                             e.st = ES_REL;
                 }
     }
-    ly.stepPhase = (float)((x - start) / len);
+    ly.stepPhase = (float)(x - stepStart);
 }
 
 void Engine::arpRebuild(int l)
@@ -1388,7 +1401,7 @@ void Engine::gatedStep(int l, bool fromKey)
     /* NORMAL and NO RESET: each step strikes the envelopes of the keys held, except on a rest */
     /* estimate: Key Step strikes them too */
     int mode = P[L_SEQ_MODE];
-    if (!rest && (mode == GS_NORMAL || mode == GS_NORESET || mode == GS_KEYSTEP))
+    if (!rest && (gatesEnvelopes(mode) || mode == GS_KEYSTEP))
         for (auto &v : V)
             if (v.layer == l && v.gate) {
                 v.stepGate = true;
@@ -2180,6 +2193,9 @@ void Engine::render(float *L, float *R, int n)
 
 void Engine::renderMulti(float *L, float *R, float *lAL, float *lAR, float *lBL, float *lBR, int n)
 {
+    /* Keep the next MIDI event's position exact across partial 16-sample chunks. */
+    if (hostSync && hostPlaying)
+        hostPpq += n * hostBpm / (60.0 * sr);
     renderSampleCursor = 0;
     while (n > 0) {
         if (gpos >= CH) {
