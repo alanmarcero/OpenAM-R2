@@ -148,6 +148,28 @@ int main(int argc, char **argv)
         check(peak > 0.01f && peak < 2.0f, "a note sounds through processBlock");
     }
     {
+        /* a host bypass drops MIDI: the note-off and the pedal-up sent then are lost */
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+        m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), 0);
+        block(m);
+        for (int b = 0; b < 20; b++)
+            block({});
+        juce::MidiBuffer off;
+        off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        off.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+        buf.clear();
+        proc.processBlockBypassed(buf, off);
+        juce::MidiBuffer next;   /* a note after the bypass, with no pedal */
+        next.addEvent(juce::MidiMessage::noteOn(1, 64, (juce::uint8)100), 0);
+        next.addEvent(juce::MidiMessage::noteOff(1, 64), 256);
+        block(next);
+        float tail = 0.0f;
+        for (int b = 0; b < 940; b++)   /* 10 s */
+            tail = block({});
+        check(tail < 1e-4f, "a note-off and a pedal-up sent during a host bypass still end the notes");
+    }
+    {
         juce::MemoryBlock st;
         proc.getStateInformation(st);
         const rv::Program before = proc.currentProgram();
