@@ -4410,6 +4410,220 @@ int main(int argc, char **argv)
             Stats s = run(e, 22050);
             CHECK(!s.nan && e.voicesSounding() == 0, "50-key release or prepare(0): nan=%d voices=%d", s.nan, e.voicesSounding());
         }
+        /* regression R2-1: slow-target ramping stays active when nFast > 0 and v.sm is not polluted by fast LFOs */
+        {
+            auto makeRampProg = [](bool withSilentFastLfo) {
+                Program p;
+                programInit(p);
+                p.layer[0][L_O1_SHAPE] = SH_SAW;
+                p.layer[0][L_O2_SHAPE] = SH_OFF;
+                p.layer[0][L_SUB] = 0;
+                p.layer[0][L_OSC_MIX] = 0;
+                p.layer[0][L_CUTOFF] = 0;
+                p.layer[0][L_RESO] = 0;
+                p.layer[0][L_FENV_AMT] = 127;
+                p.layer[0][L_AATT] = 0;
+                p.layer[0][L_ASUS] = 127;
+                p.layer[0][L_SLOP] = 0;
+                p.layer[0][L_O1_RESET] = 1;
+                p.layer[0][L_PB_RANGE] = 7;
+                if (withSilentFastLfo) {
+                    p.layer[0][L_LFO1 + LFO_AMT] = 1;
+                    p.layer[0][L_LFO1 + LFO_DEST] = MD_OSC2_SHAPE;
+                }
+                return p;
+            };
+            Engine eSlow, eFast;
+            eSlow.prepare(44100.0);
+            eFast.prepare(44100.0);
+            eSlow.setProgram(makeRampProg(false));
+            eFast.setProgram(makeRampProg(true));
+            eSlow.noteOn(60, 1.0f);
+            eFast.noteOn(60, 1.0f);
+            std::vector<float> sL(1024), sR(1024), fL(1024), fR(1024);
+            eSlow.render(sL.data(), sR.data(), 1024);
+            eFast.render(fL.data(), fR.data(), 1024);
+            eSlow.setParam(0, L_CUTOFF, 120);
+            eFast.setParam(0, L_CUTOFF, 120);
+            eSlow.bend(1.0f);
+            eFast.bend(1.0f);
+            eSlow.render(sL.data(), sR.data(), 1024);
+            eFast.render(fL.data(), fR.data(), 1024);
+            float maxDiff = 0.0f;
+            for (int i = 0; i < 1024; i++)
+                maxDiff = std::max(maxDiff, std::fabs(fL[i] - sL[i]));
+            CHECK(maxDiff < 1e-4f, "R2-1 slow ramp bypassed when nFast>0: maxDiff=%.6f", maxDiff);
+
+            auto makeLfoOffProg = [](int lfoAmt) {
+                Program p;
+                programInit(p);
+                p.layer[0][L_O1_SHAPE] = SH_TRI;
+                p.layer[0][L_O2_SHAPE] = SH_OFF;
+                p.layer[0][L_OSC_MIX] = 0;
+                p.layer[0][L_CUTOFF] = 127;
+                p.layer[0][L_RESO] = 0;
+                p.layer[0][L_FENV_AMT] = 127;
+                p.layer[0][L_AATT] = 0;
+                p.layer[0][L_ASUS] = 127;
+                p.layer[0][L_SLOP] = 0;
+                p.layer[0][L_O1_RESET] = 1;
+                p.layer[0][L_LFO1 + LFO_SHAPE] = LS_SQUARE;
+                p.layer[0][L_LFO1 + LFO_FREQ] = 0;
+                p.layer[0][L_LFO1 + LFO_KEY] = 1;
+                p.layer[0][L_LFO1 + LFO_AMT] = (int16_t)lfoAmt;
+                p.layer[0][L_LFO1 + LFO_DEST] = MD_OSC_MIX;
+                return p;
+            };
+            Engine eCtrl, ePollute;
+            eCtrl.prepare(44100.0);
+            ePollute.prepare(44100.0);
+            eCtrl.setProgram(makeLfoOffProg(0));
+            ePollute.setProgram(makeLfoOffProg(127));
+            eCtrl.noteOn(60, 1.0f);
+            ePollute.noteOn(60, 1.0f);
+            std::vector<float> cL(64), cR(64), pL(64), pR(64);
+            eCtrl.render(cL.data(), cR.data(), 64);
+            ePollute.render(pL.data(), pR.data(), 64);
+            ePollute.setParam(0, L_LFO1 + LFO_AMT, 0);
+            eCtrl.render(cL.data(), cR.data(), 16);
+            ePollute.render(pL.data(), pR.data(), 16);
+            float postDiff = 0.0f;
+            for (int i = 0; i < 16; i++)
+                postDiff = std::max(postDiff, std::fabs(pL[i] - cL[i]));
+            CHECK(postDiff < 0.05f, "R2-1 v.sm polluted by fast LFO after route off: postDiff=%.4f", postDiff);
+        }
+        /* regression R2-2: OSC SLOP thermal offset scales linearly with vintageDriftScale */
+        {
+            auto measureHz = [](float scale, int voiceIdx) {
+                Program p;
+                programInit(p);
+                p.fromP08 = false;
+                p.layer[0][L_O1_SHAPE] = SH_TRI;
+                p.layer[0][L_O2_SHAPE] = SH_OFF;
+                p.layer[0][L_OSC_MIX] = 0;
+                p.layer[0][L_CUTOFF] = 127;
+                p.layer[0][L_RESO] = 0;
+                p.layer[0][L_FENV_AMT] = 127;
+                p.layer[0][L_AATT] = 0;
+                p.layer[0][L_ASUS] = 127;
+                p.layer[0][L_AENV_AMT] = 0;
+                p.layer[0][L_AVEL] = 127;
+                p.layer[0][L_O1_RESET] = 1;
+                p.layer[0][L_SLOP] = 127;
+                Engine e;
+                e.prepare(48000.0);
+                e.setVintageDriftScale(scale);
+                e.setProgram(p);
+                for (int k = 0; k < voiceIdx; k++)
+                    e.noteOn(30 + k, 0.0f);
+                e.noteOn(81, 1.0f);
+                std::vector<float> L(2400), R(2400);
+                e.render(L.data(), R.data(), 2400);
+                double first = -1.0, last = -1.0;
+                int crossings = 0;
+                for (int i = 160; i < 2400; i++) {
+                    if (L[i - 1] < 0.0f && L[i] >= 0.0f) {
+                        double frac = (double)(-L[i - 1]) / (double)(L[i] - L[i - 1]);
+                        double pos = (double)(i - 1) + frac;
+                        if (first < 0.0)
+                            first = pos;
+                        else
+                            last = pos;
+                        crossings++;
+                    }
+                }
+                return crossings > 1 ? 48000.0 * (double)(crossings - 1) / (last - first) : 0.0;
+            };
+            double bestAbs = 0.0, d03 = 0.0, d10 = 0.0, d20 = 0.0;
+            for (int v = 0; v < 4; v++) {
+                double h00 = measureHz(0.0f, v);
+                double h03 = measureHz(0.3f, v);
+                double h10 = measureHz(1.0f, v);
+                double h20 = measureHz(2.0f, v);
+                if (std::fabs(h10 - h00) > bestAbs) {
+                    bestAbs = std::fabs(h10 - h00);
+                    d03 = h03 - h00;
+                    d10 = h10 - h00;
+                    d20 = h20 - h00;
+                }
+            }
+            const double r03 = bestAbs > 0.0 ? d03 / d10 : 0.0;
+            const double r20 = bestAbs > 0.0 ? d20 / d10 : 0.0;
+            CHECK(bestAbs > 0.2 && std::fabs(r03 - 0.3) < 0.05 && std::fabs(r20 - 2.0) < 0.1,
+                  "R2-2 slop drift scaling not linear: d10=%.3f Hz r03=%.3f r20=%.3f", d10, r03, r20);
+        }
+        /* regression R2-4: cross-layer voice steal keeps fade on old layer and avoids stale chunk handoff */
+        {
+            Program p;
+            programInit(p);
+            p.prog[G_LAYER_MODE] = LM_SINGLE;
+            p.prog[G_EDIT_B] = 0;
+            for (int l = 0; l < 2; l++) {
+                p.layer[l][L_O1_SHAPE] = SH_SAW;
+                p.layer[l][L_O2_SHAPE] = SH_OFF;
+                p.layer[l][L_OSC_MIX] = 0;
+                p.layer[l][L_CUTOFF] = 127;
+                p.layer[l][L_RESO] = 0;
+                p.layer[l][L_FENV_AMT] = 127;
+                p.layer[l][L_AATT] = 0;
+                p.layer[l][L_ADEC] = 0;
+                p.layer[l][L_ASUS] = 127;
+                p.layer[l][L_AREL] = l == 0 ? 100 : 0;
+                p.layer[l][L_SLOP] = 0;
+                p.layer[l][L_PAN_MODE] = 1;
+                p.layer[l][L_PAN_SPREAD] = 0;
+                p.layer[l][L_MOD1 + MOD_SRC] = MS_DC;
+                p.layer[l][L_MOD1 + MOD_DST] = MD_PAN;
+                p.layer[l][L_MOD1 + MOD_AMT] = l == 0 ? 0 : 254;   /* A hard left, B hard right */
+            }
+            Engine e;
+            e.prepare(48000.0);
+            e.setVoices(8);
+            e.setPolyLimitOverride(1);
+            e.setProgram(p);
+            std::vector<float> mL(512), mR(512), aL(512), aR(512), bL(512), bR(512);
+            e.noteOn(48, 1.0f);
+            e.renderMulti(mL.data(), mR.data(), aL.data(), aR.data(), bL.data(), bR.data(), 512);
+            e.setProgramParam(G_EDIT_B, 1);
+            e.noteOn(84, 1.0f);
+            e.renderMulti(mL.data(), mR.data(), aL.data(), aR.data(), bL.data(), bR.data(), 512);
+            float aFadeRms = 0.0f, bEarlyPeak = 0.0f;
+            for (int i = 0; i < 144; i++) {
+                aFadeRms += aL[i] * aL[i] + aR[i] * aR[i];
+                bEarlyPeak = std::max(bEarlyPeak, std::max(std::fabs(bL[i]), std::fabs(bR[i])));
+            }
+            aFadeRms = std::sqrt(aFadeRms / 288.0f);
+            int firstB = -1;
+            for (int i = 0; i < 512; i++) {
+                if (std::max(std::fabs(bL[i]), std::fabs(bR[i])) > 1e-4f) {
+                    firstB = i;
+                    break;
+                }
+            }
+            CHECK(aFadeRms > 0.01f && bEarlyPeak == 0.0f,
+                  "R2-4 cross-layer fade jumped early: aFadeRms=%.4f bEarlyPeak=%.6f", aFadeRms, bEarlyPeak);
+            CHECK(firstB >= 144 && std::fabs(bR[firstB]) > std::fabs(bL[firstB]) * 5.0f,
+                  "R2-4 handoff chunk state stale: firstB=%d bL=%.6f bR=%.6f",
+                  firstB, firstB >= 0 ? bL[firstB] : 0.0f, firstB >= 0 ? bR[firstB] : 0.0f);
+
+            /* cancelling the pending Layer B key during Layer A fade-out keeps Layer B silent */
+            Engine eCancel;
+            eCancel.prepare(48000.0);
+            eCancel.setVoices(8);
+            eCancel.setPolyLimitOverride(1);
+            eCancel.setProgram(p);
+            eCancel.noteOn(48, 1.0f);
+            eCancel.renderMulti(mL.data(), mR.data(), aL.data(), aR.data(), bL.data(), bR.data(), 512);
+            eCancel.setProgramParam(G_EDIT_B, 1);
+            eCancel.noteOn(84, 1.0f);
+            eCancel.renderMulti(mL.data(), mR.data(), aL.data(), aR.data(), bL.data(), bR.data(), 64);
+            eCancel.noteOff(84);
+            eCancel.renderMulti(mL.data(), mR.data(), aL.data(), aR.data(), bL.data(), bR.data(), 512);
+            float bCancelPeak = 0.0f;
+            for (int i = 0; i < 512; i++)
+                bCancelPeak = std::max(bCancelPeak, std::max(std::fabs(bL[i]), std::fabs(bR[i])));
+            CHECK(bCancelPeak == 0.0f, "R2-4 cancelled pending Layer B still played: peak=%.6f", bCancelPeak);
+        }
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

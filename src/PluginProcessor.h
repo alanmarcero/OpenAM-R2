@@ -42,6 +42,7 @@ public:
     {
         engine.panic();
         safetyLimiter.reset();
+        resetAuxDelay();
         postFxRack.reset();
         keysUp();
         keyboardState.reset();
@@ -249,6 +250,16 @@ private:
     suite::TuningTable tuningTable;
     suite::MtsEspClient mtsClient;
     suite::SafetyLimiter safetyLimiter;
+    std::array<std::array<float, suite::SafetyLimiter::kRingSize>, 4> auxDelayRing{};
+    int auxDelayPos = 0;
+    bool auxDelayActive = false;
+    void resetAuxDelay() noexcept
+    {
+        for (auto &ch : auxDelayRing)
+            ch.fill(0.0f);
+        auxDelayPos = 0;
+        auxDelayActive = false;
+    }
     suite::PostFxRack postFxRack;
     std::atomic<bool> clearClipPending{false};
     std::atomic<bool> auditionPending{false};

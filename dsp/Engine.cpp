@@ -550,6 +550,7 @@ void Engine::polyUnisonOn(int l, int key, int note, float vel)
             }
             v.pend = false;
             v.pendGroupId = 0;
+            v.player = -1;
             v.groupId = 0;
             v.key = -1;
             v.gate = v.sus = false;
@@ -602,13 +603,14 @@ void Engine::stopNote(int l, int key)
 {
     for (int i = 0; i < VOICE_POOL; i++) {
         Voice &v = V[i];
-        if (v.layer != l)
-            continue;
-        if (v.pend && v.pkey == key) {
+        if (v.pend && v.player == l && v.pkey == key) {
             v.pend = false;                      /* (the note it was taken for, let go before it began) */
             v.pendGroupId = 0;
+            v.player = -1;
             continue;
         }
+        if (v.layer != l)
+            continue;
         if (v.key == key && v.gate) {
             /* estimate: HOLD and the pedal sustain the poly sequencer's notes */
             if ((susOn || holdOn) && key != K_ARP)   /* (HOLD and the pedal latch the arp; its notes still end) */
@@ -693,13 +695,13 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
         v.pend = true;
         v.pnote = note;
         v.pkey = key;
+        v.player = l;
         v.pvel = vel;
         v.pUniIdx = uniIdx;
         v.pUniCount = uniCount;
         v.pendGroupId = groupId;
         if (v.fade >= 1.0f)
             v.fade = 0.9999f;
-        v.layer = l;
         v.gate = false;
         v.sus = false;
         v.age = ++ageN;
@@ -715,6 +717,7 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
     v.uniCount = uniCount;
     v.groupId = groupId;
     v.pendGroupId = 0;
+    v.player = -1;
     v.gate = true;
     v.sus = false;
     v.stepGate = true;
@@ -801,6 +804,7 @@ void Engine::voiceKill(Voice &v)
 {
     v.pend = false;
     v.pendGroupId = 0;
+    v.player = -1;
     v.groupId = 0;
     v.uniIdx = 0;
     v.uniCount = 1;
@@ -961,6 +965,7 @@ void Engine::allOff()
         v.gate = v.sus = false;
         v.pend = false;
         v.pendGroupId = 0;
+        v.player = -1;
         v.groupId = 0;
         releaseVoice(v);
     }
@@ -1682,14 +1687,15 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     const float noiseSrScale = std::sqrt(sr / 44100.0f) * (prog.fromP08 ? 2.0f : 1.0f);
     float cacheN1 = -1e9f, cacheN2 = -1e9f, cacheRes = -1e9f;
     float cacheInc1 = 0.0f, cacheInc2 = 0.0f, cacheResOut = 0.0f;
-    auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2) {
+    auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2, float *outN1 = nullptr) {
         float srRaw = clampf(slopRawBase + dm[MD_SLOP], 0.0f, 127.0f);
-        float srCents = (prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f)) * vintageDriftScale;
+        float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
         float sl1 = srCents > 0.0f ? (v.dr1 + 0.45f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
         float sl2 = srCents > 0.0f ? (v.dr2 + 0.45f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
         float n1Val = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (sl1 + uniDet) * 0.01f
                       + bendS + dm[MD_OSC1_FREQ] + dm[MD_OSC_FREQ];
-        v.n1 = n1Val;
+        if (outN1 != nullptr)
+            *outN1 = n1Val;
         float n2Val = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (sl2 + uniDet) * 0.01f
                       + bendS + dm[MD_OSC2_FREQ] + dm[MD_OSC_FREQ];
         if (n1Val != cacheN1) {
@@ -1739,8 +1745,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     };
 
     Wave w1, w2;
-    float tgt[NSM], cur[NSM], stp[NSM] = {};
-    evalTargets(slowDst, tgt, w1, w2);
+    float tgt[NSM], cur[NSM], slowCur[NSM], stp[NSM] = {};
+    evalTargets(slowDst, tgt, w1, w2, &v.n1);
     if (!v.smOk) {
         for (int i = 0; i < NSM; i++)
             v.sm[i] = tgt[i];
@@ -1748,10 +1754,41 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     }
     const float inv = 1.0f / (float)CH;
     for (int i = 0; i < NSM; i++) {
-        cur[i] = v.sm[i];
+        cur[i] = slowCur[i] = v.sm[i];
         stp[i] = (tgt[i] - v.sm[i]) * inv;
         v.sm[i] = tgt[i];
     }
+    uint32_t fastSmMask = 0;
+    bool fastW1 = false, fastW2 = false, fastPitch1 = false;
+    for (int fi = 0; fi < nFast; fi++) {
+        switch (fast[fi].dst) {
+        case MD_OSC1_FREQ: fastSmMask |= 1u << SM_INC1; fastPitch1 = true; break;
+        case MD_OSC2_FREQ: fastSmMask |= 1u << SM_INC2; break;
+        case MD_OSC_FREQ:
+        case MD_SLOP:
+            fastSmMask |= (1u << SM_INC1) | (1u << SM_INC2);
+            fastPitch1 = true;
+            break;
+        case MD_OSC1_SHAPE: fastW1 = true; break;
+        case MD_OSC2_SHAPE: fastW2 = true; break;
+        case MD_OSC_SHAPE: fastW1 = fastW2 = true; break;
+        case MD_OSC_MIX: fastSmMask |= (1u << SM_G1) | (1u << SM_G2); break;
+        case MD_SUB: fastSmMask |= 1u << SM_GS; break;
+        case MD_NOISE: fastSmMask |= 1u << SM_GN; break;
+        case MD_CUTOFF: fastSmMask |= 1u << SM_CUT; break;
+        case MD_FENV_AMT: fastSmMask |= 1u << SM_ENV; break;
+        case MD_AENV_AMT: fastSmMask |= 1u << SM_AMT; break;
+        case MD_ENV_AMT: fastSmMask |= (1u << SM_ENV) | (1u << SM_AMT); break;
+        case MD_RESO: fastSmMask |= 1u << SM_RES; break;
+        case MD_AUDIOMOD: fastSmMask |= 1u << SM_AM; break;
+        case MD_VCA: fastSmMask |= 1u << SM_BASE; break;
+        case MD_PAN: fastSmMask |= 1u << SM_PAN; break;
+        default: break;
+        }
+    }
+    const float maxGn = 0.6f * noiseSrScale;
+    const float minRes = pole4 ? 0.0f : reso2(0.0f);
+    const float maxRes = pole4 ? 1.22f : reso2(1.0f);
     const float steal = 1.0f / (0.0045f * sr);
     /* the filter's rate: HIGH 4x, ECO 2x, or qualityOverride 0=1x / 1=2x / 2=4x */
     int os = qualityOverride == 0 ? 1 : (qualityOverride == 1 ? 2 : (qualityOverride == 2 ? 4 : (quality ? 4 : 2)));
@@ -1814,6 +1851,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f;
     float cachedOct = -1e9f, cachedHz0 = 20.0f, cachedGBase = 0.0f;
     float sd[NMODDST];
+    bool handedOff = false;
     if (nFast > 0)
         std::memcpy(sd, slowDst, sizeof sd);
     for (int s = 0; s < CH; s++) {
@@ -1825,6 +1863,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             for (int i = 0; i < NSM; i++)
                 cur[i] += stp[i];
         } else {
+            for (int i = 0; i < NSM; i++) {
+                slowCur[i] += stp[i];
+                cur[i] = slowCur[i];
+            }
             for (int lfk = 0; lfk < 4; lfk++) {
                 if (!lfoFast[lfk])
                     continue;
@@ -1840,7 +1882,43 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             for (int fi = 0; fi < nFast; fi++)
                 sd[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
             sd[MD_OFF] = 0.0f;
-            evalTargets(sd, cur, w1, w2);
+            if (fastSmMask != 0 || fastW1 || fastW2) {
+                float fastTgt[NSM];
+                Wave fw1, fw2;
+                evalTargets(sd, fastTgt, fw1, fw2, fastPitch1 ? &v.n1 : nullptr);
+                if (fastW1)
+                    w1 = fw1;
+                if (fastW2)
+                    w2 = fw2;
+                if (fastSmMask & (1u << SM_INC1))
+                    cur[SM_INC1] = tgt[SM_INC1] > 0.0f ? minf(slowCur[SM_INC1] * (fastTgt[SM_INC1] / tgt[SM_INC1]), 0.45f)
+                                                       : fastTgt[SM_INC1];
+                if (fastSmMask & (1u << SM_INC2))
+                    cur[SM_INC2] = tgt[SM_INC2] > 0.0f ? minf(slowCur[SM_INC2] * (fastTgt[SM_INC2] / tgt[SM_INC2]), 0.45f)
+                                                       : fastTgt[SM_INC2];
+                if (fastSmMask & (1u << SM_G1))
+                    cur[SM_G1] = clampf(slowCur[SM_G1] + (fastTgt[SM_G1] - tgt[SM_G1]), 0.0f, 0.5f);
+                if (fastSmMask & (1u << SM_G2))
+                    cur[SM_G2] = clampf(slowCur[SM_G2] + (fastTgt[SM_G2] - tgt[SM_G2]), 0.0f, 0.5f);
+                if (fastSmMask & (1u << SM_GS))
+                    cur[SM_GS] = clampf(slowCur[SM_GS] + (fastTgt[SM_GS] - tgt[SM_GS]), 0.0f, 0.168f);
+                if (fastSmMask & (1u << SM_GN))
+                    cur[SM_GN] = clampf(slowCur[SM_GN] + (fastTgt[SM_GN] - tgt[SM_GN]), 0.0f, maxGn);
+                if (fastSmMask & (1u << SM_CUT))
+                    cur[SM_CUT] = slowCur[SM_CUT] + (fastTgt[SM_CUT] - tgt[SM_CUT]);
+                if (fastSmMask & (1u << SM_ENV))
+                    cur[SM_ENV] = slowCur[SM_ENV] + (fastTgt[SM_ENV] - tgt[SM_ENV]);
+                if (fastSmMask & (1u << SM_RES))
+                    cur[SM_RES] = clampf(slowCur[SM_RES] + (fastTgt[SM_RES] - tgt[SM_RES]), minRes, maxRes);
+                if (fastSmMask & (1u << SM_AM))
+                    cur[SM_AM] = clampf(slowCur[SM_AM] + (fastTgt[SM_AM] - tgt[SM_AM]), 0.0f, 1.0f);
+                if (fastSmMask & (1u << SM_AMT))
+                    cur[SM_AMT] = clampf(slowCur[SM_AMT] + (fastTgt[SM_AMT] - tgt[SM_AMT]), 0.0f, 1.0f);
+                if (fastSmMask & (1u << SM_BASE))
+                    cur[SM_BASE] = clampf(slowCur[SM_BASE] + (fastTgt[SM_BASE] - tgt[SM_BASE]), 0.0f, 1.0f);
+                if (fastSmMask & (1u << SM_PAN))
+                    cur[SM_PAN] = clampf(slowCur[SM_PAN] + (fastTgt[SM_PAN] - tgt[SM_PAN]), -1.0f, 1.0f);
+            }
             for (int fi = 0; fi < nFast; fi++)
                 sd[fast[fi].dst] = slowDst[fast[fi].dst];
         }
@@ -1859,10 +1937,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 ae = 0.0f;
                 if (v.pend) {
                     v.pend = false;
-                    int l = v.layer;
-                    startVoice(v, l, v.pkey, v.pnote, v.pvel, true, v.pUniIdx, v.pUniCount, v.pendGroupId);
-                    for (int i = 0; i < 3; i++)
-                        envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
+                    int nextLayer = v.player >= 0 ? v.player : v.layer;
+                    v.player = -1;
+                    startVoice(v, nextLayer, v.pkey, v.pnote, v.pvel, true, v.pUniIdx, v.pUniCount, v.pendGroupId);
+                    handedOff = true;
                 } else {
                     v.layer = -1;
                     v.key = -1;
@@ -1870,7 +1948,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                     v.uniIdx = 0;
                     v.uniCount = 1;
                 }
-                continue;
+                break;
             }
             float f = v.fade;
             ae *= f * f * (3.0f - 2.0f * f);
@@ -1952,12 +2030,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         Lo[s] += out * gl;
         Ro[s] += out * gr;
     }
-    if (nFast > 0) {
-        for (int i = 0; i < NSM; i++)
-            v.sm[i] = cur[i];
-        for (int i = 0; i < NMODDST; i++)
-            v.dst[i] = sd[i];
-    }
+    if (nFast > 0 && !handedOff)
+        std::memcpy(v.dst, slowDst, sizeof v.dst);
     /* finished: its amp envelope at its end, its key let go; with VCA LEVEL above 0 it drones on (Rev2 guide p.66) */
     if (v.e[1].st == ES_REL && v.e[1].v < 3.2e-4f && !v.pend && P[L_VCA_LEVEL] == 0) {
         for (auto &e : v.e) {
@@ -2039,12 +2113,12 @@ void Engine::chunk()
         }
         int l = v.layer;
         voiceChunk(v, bufL[l], bufR[l]);
-        if (v.layer >= 0 && v.age >= na[l]) {
+        if (v.layer == l && v.age >= na[l]) {
             na[l] = v.age;
             newest[l] = i;
         }
         /* RING MOD tracks the lowest key held (the guide); estimate: that voice's OSC 1 pitch (maxter) */
-        if (v.layer >= 0 && v.gate && (lowest[l] < 0 || v.note < V[lowest[l]].note))
+        if (v.layer == l && v.gate && (lowest[l] < 0 || v.note < V[lowest[l]].note))
             lowest[l] = i;
     }
     /* the effects, each layer */
