@@ -531,6 +531,7 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     engine.prepare(currentSampleRate);
     safetyLimiter.prepare(currentSampleRate);
     safetyLimiter.setMode(effectiveLimiterMode(extendedSettings.rt));
+    resetAuxDelay();
     postFxRack.prepare(currentSampleRate);
     captureRing.setSize(2, (int)(currentSampleRate * 8.0), false, true, true);
     captureWritePos.store(0, std::memory_order_relaxed);
@@ -867,6 +868,7 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         if (cc == 120) {
             engine.panic();
             safetyLimiter.reset();
+            resetAuxDelay();
             postFxRack.reset();
             keysUp();
             return;
@@ -1009,6 +1011,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
             case C_PANIC:
                 engine.panic();
                 safetyLimiter.reset();
+                resetAuxDelay();
                 postFxRack.reset();
                 keysUp();
                 keyboardState.reset();
@@ -1143,10 +1146,41 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
 
     if (clearClipPending.exchange(false, std::memory_order_relaxed))
         safetyLimiter.clearClip();
-    safetyLimiter.setMode(effectiveLimiterMode(rt));
+    const auto limiterMode = effectiveLimiterMode(rt);
+    safetyLimiter.setMode(limiterMode);
     safetyLimiter.setMasterVolumeDb(rt.masterVolumeDb);
     safetyLimiter.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter.process(L, isStereoMain ? R : nullptr, n);
+
+    if (limiterMode == suite::SafetyLimiter::Mode::Lookahead) {
+        float *const auxPtrs[4] = {lAL, lAR, lBL, lBR};
+        const bool anyAux = (lAL || lAR || lBL || lBR);
+        if (!anyAux) {
+            if (auxDelayActive)
+                resetAuxDelay();
+        } else {
+            if (!auxDelayActive) {
+                resetAuxDelay();
+                auxDelayActive = true;
+            }
+            for (int i = 0; i < n; ++i) {
+                const int readPos = (auxDelayPos - suite::SafetyLimiter::kLookaheadSamples) & suite::SafetyLimiter::kRingMask;
+                for (int c = 0; c < 4; ++c) {
+                    auto &ring = auxDelayRing[(size_t)c];
+                    if (auxPtrs[c] != nullptr) {
+                        const float in = auxPtrs[c][i];
+                        auxPtrs[c][i] = ring[(size_t)readPos];
+                        ring[(size_t)auxDelayPos] = in;
+                    } else {
+                        ring[(size_t)auxDelayPos] = 0.0f;
+                    }
+                }
+                auxDelayPos = (auxDelayPos + 1) & suite::SafetyLimiter::kRingMask;
+            }
+        }
+    } else if (auxDelayActive) {
+        resetAuxDelay();
+    }
 
     outPeakL.store(safetyLimiter.peakL(), std::memory_order_relaxed);
     outPeakR.store(safetyLimiter.peakR(), std::memory_order_relaxed);

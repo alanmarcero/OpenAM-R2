@@ -158,7 +158,7 @@ private:
         uint32_t seed = 1, age = 0;
         float dst[NMODDST] = {};
         float fade = 1.0f;
-        int pnote = -1, pkey = -1;
+        int pnote = -1, pkey = -1, player = -1;
         float pvel = 0.0f;
         bool pend = false;
         float panSlot = 0.0f;                    /* its place in PAN SPREAD (-1..1) */
