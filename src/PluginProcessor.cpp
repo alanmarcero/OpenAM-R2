@@ -927,9 +927,22 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
     }
 }
 
+/* a host bypass drops MIDI, so a note-off or a pedal-up sent then is lost: the first bypassed block lets every note go */
+void ReevesProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &)
+{
+    if (!bypassed) {
+        engine.allOff();
+        engine.sustain(false);
+        keysUp();
+    }
+    bypassed = true;
+    buffer.clear();
+}
+
 void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    bypassed = false;
     const double tStartMs = juce::Time::getMillisecondCounterHiRes();
     const int n = buffer.getNumSamples();
     const int totalBufCh = buffer.getNumChannels();
