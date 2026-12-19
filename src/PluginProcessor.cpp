@@ -549,6 +549,14 @@ void ReevesProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void ReevesProcessor::keysUp() { keyNote.fill(-1); }
 
+/* every note let go and the pedal up, for when their note-offs could be lost */
+void ReevesProcessor::releaseAll()
+{
+    engine.allOff();
+    engine.sustain(false);
+    keysUp();
+}
+
 /* the parameters, when they change: none while the host still has the old program's, and none whose MIDI value
  * the host does not have yet */
 void ReevesProcessor::sendParams()
@@ -930,11 +938,8 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
 /* a host bypass drops MIDI, so a note-off or a pedal-up sent then is lost: the first bypassed block lets every note go */
 void ReevesProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &)
 {
-    if (!bypassed) {
-        engine.allOff();
-        engine.sustain(false);
-        keysUp();
-    }
+    if (!bypassed)
+        releaseAll();
     bypassed = true;
     buffer.clear();
 }
@@ -974,6 +979,10 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     }
 
     const auto rt = rtSettingsBuf.read();
+    if (rt.midiChannelFilter != midiChannel) {   /* (the old channel's note-offs and pedal-up are dropped now) */
+        midiChannel = rt.midiChannelFilter;
+        releaseAll();
+    }
     const auto ts = rtTuningBuf.read();
     engine.setMicrotuning(ts.cents, ts.masterCents, ts.custom);
     engine.setVintageDriftScale(rt.vintageDrift * 2.0f);
