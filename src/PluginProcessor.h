@@ -267,6 +267,7 @@ private:
     int auditionSamplesLeft = 0;
     bool auditionActive = false;
     bool bypassed = false;                      /* the host bypasses: its first bypassed block let the notes go */
+    int midiChannel = 0;                        /* the MIDI channel setting the notes held came in on */
     double currentSampleRate = 48000.0;
     std::vector<float> monoScratchR;
     juce::AudioBuffer<float> captureRing;
@@ -302,6 +303,7 @@ private:
     void queueSysex(const juce::MidiMessage &m);
     bool saveSysex(const uint8_t *d, size_t n, juce::File &play);
     void keysUp();
+    void releaseAll();
     void applyProgram(const rv::Program &p, bool toHost);
     void setEngineProgram(const rv::Program &p);
     void programChange(int pc);

@@ -170,6 +170,28 @@ int main(int argc, char **argv)
         check(tail < 1e-4f, "a note-off and a pedal-up sent during a host bypass still end the notes");
     }
     {
+        /* the MIDI channel changes while a note and the pedal are down: their note-off and pedal-up come on the old one */
+        juce::MidiBuffer m;
+        m.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+        m.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), 0);
+        block(m);
+        auto es = proc.extendedSettings;
+        es.rt.midiChannelFilter = 2;
+        proc.applyExtendedSettings(es);
+        juce::MidiBuffer off;
+        off.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        off.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+        off.addEvent(juce::MidiMessage::noteOn(2, 64, (juce::uint8)100), 10);
+        off.addEvent(juce::MidiMessage::noteOff(2, 64), 256);
+        block(off);
+        float tail = 0.0f;
+        for (int b = 0; b < 940; b++)   /* 10 s */
+            tail = block({});
+        es.rt.midiChannelFilter = 0;
+        proc.applyExtendedSettings(es);
+        check(tail < 1e-4f, "a note and the pedal held when the MIDI channel changes still end");
+    }
+    {
         juce::MemoryBlock st;
         proc.getStateInformation(st);
         const rv::Program before = proc.currentProgram();
