@@ -2765,6 +2765,33 @@ static void voiceFacts()
         e.noteOn(60, 1.0f);
         CHECK(run(e, 16).peak > 0.0f, "arp phase: silence in the 16 samples after the key");
     }
+    /* Start 30 ms before a sixteenth or one sample past the midpoint, inside a partial DSP chunk. */
+    for (int lead : {1440, 2999}) {
+        Engine e;
+        stepSetUp(e, {{L_DIVIDE, DV_16}, {L_SEQ_TYPE, ST_GATED}, {L_SEQ_MODE, GS_NORMAL}, {L_SEQ_ON, 1}});
+        run(e, 3);
+        e.host(true, 0.25 - (lead + 6) / 24000.0, 120.0, true);
+        run(e, 6);
+        e.noteOn(60, 1.0f);
+        run(e, 3840);
+        CHECK(e.seqStep(0) == 0, "gated sequence retriggered at the nearby host edge, step %d", e.seqStep(0));
+        run(e, 5760);
+        CHECK(e.seqStep(0) == 1, "gated sequence lost the following host sixteenth, step %d", e.seqStep(0));
+    }
+    /* Swing delays the odd step. No Reset still gates envelopes, No Gate only updates modulation. */
+    for (int mode : {GS_NORESET, GS_NOGATE}) {
+        Engine e;
+        stepSetUp(e, {{L_DIVIDE, DV_16SWING}, {L_SEQ_TYPE, ST_GATED}, {L_SEQ_MODE, mode}, {L_SEQ_ON, 1}});
+        e.host(true, 0.30, 120.0, true);
+        run(e, 16);
+        e.noteOn(60, 1.0f);
+        const int first = e.seqStep(0);
+        run(e, 1440);
+        const int afterSwing = first + (mode == GS_NOGATE ? 1 : 0);
+        CHECK(e.seqStep(0) == afterSwing, "unexpected swung step in mode %d at the nearby edge", mode);
+        run(e, 3840);
+        CHECK(e.seqStep(0) == afterSwing + 1, "lost the next swung step in mode %d", mode);
+    }
     /* the arp and the gated sequencer (Rev2 UG 1.2.4 p.40, p.45): with the arp on, a Normal sequence does not run */
     {
         Engine e;
