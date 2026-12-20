@@ -155,6 +155,8 @@ ReevesProcessor::ReevesProcessor()
     for (auto &f : follow)
         f.store(-1);
     keyNote.fill(-1);
+    if (wrapperType != wrapperType_Undefined)
+        patchBank.loadDatabase();
     loadUserPrograms();
     live = factory()[0];
     cleanProgram = live;
@@ -453,22 +455,44 @@ void ReevesProcessor::loadUserPrograms()
 {
     constexpr juce::int64 MAXBYTES = 4 << 20;   /* IMPORT's limit */
     const auto folder = programFolder();
-    auto files = folder.findChildFiles(juce::File::findFiles, true, "*" + juce::String(IMPORT_EXT).replace(";", ";*"));
-    std::sort(files.begin(), files.end(), [](const juce::File &a, const juce::File &b) {
-        return a.getFullPathName().compareNatural(b.getFullPathName()) < 0;
-    });
+    const auto zipCache = patchBank.zipCacheDirectory();
     std::vector<UserProgram> list;
-    for (const auto &f : files) {
-        if (f.getFileName().startsWith("._") || f.getSize() > MAXBYTES)
-            continue;
-        const auto programs = programsIn(f);
-        const auto dir = f.getParentDirectory();
-        auto group = dir == folder ? juce::String() : dir.getRelativePathFrom(folder);
-        if (group.isEmpty() && programs.size() > 1)
-            group = f.getFileNameWithoutExtension();
-        for (const auto &p : programs)
-            list.push_back({p, group, f});
+    auto addFromFiles = [&](const std::vector<juce::File> &files, const juce::String &fallbackGroup) {
+        for (const auto &f : files) {
+            if (f.getFileName().startsWith("._") || f.getSize() > MAXBYTES)
+                continue;
+            const auto programs = programsIn(f);
+            juce::String group;
+            if (f.isAChildOf(folder)) {
+                const auto dir = f.getParentDirectory();
+                group = (dir == folder) ? juce::String() : dir.getRelativePathFrom(folder);
+            } else {
+                group = fallbackGroup;
+            }
+            if (group.isEmpty() && programs.size() > 1)
+                group = f.getFileNameWithoutExtension();
+            for (const auto &p : programs)
+                list.push_back({p, group, f});
+        }
+    };
+    if (folder.isDirectory()) {
+        const bool skipCache = (zipCache != juce::File() && zipCache.isAChildOf(folder));
+        addFromFiles(suite::PatchBankManager::collectPatchFiles(folder, IMPORT_EXT, juce::File(), false), {});
+        for (const auto &f : folder.findChildFiles(juce::File::findFiles, false)) {
+            if (!f.isSymbolicLink() && f.hasFileExtension(".zip"))
+                addFromFiles(suite::PatchBankManager::collectPatchFiles(f, IMPORT_EXT, zipCache, false),
+                             f.getFileNameWithoutExtension());
+        }
+        for (const auto &sub : folder.findChildFiles(juce::File::findDirectories, false)) {
+            if (sub.isSymbolicLink() || (skipCache && (sub == zipCache || sub.isAChildOf(zipCache))))
+                continue;
+            addFromFiles(suite::PatchBankManager::collectPatchFiles(sub, IMPORT_EXT, zipCache, true),
+                         sub.getFileName());
+        }
     }
+    std::stable_sort(list.begin(), list.end(), [](const UserProgram &a, const UserProgram &b) {
+        return a.file.getFullPathName().compareNatural(b.file.getFullPathName()) < 0;
+    });
     /* banks last */
     std::stable_partition(list.begin(), list.end(), [](const UserProgram &u) { return u.group.isEmpty(); });
     userPrograms.swap(list);
@@ -1575,12 +1599,49 @@ void ReevesProcessor::refreshPatchBankIndex()
         r.sourceFile = u.file;
         ub.patches.push_back(std::move(r));
     }
+    for (const auto &src : patchBank.externalSources()) {
+        if (!src.enabled)
+            continue;
+        const juce::File target(src.path);
+        if (!target.exists())
+            continue;
+        const auto files = suite::PatchBankManager::collectPatchFiles(
+            target, IMPORT_EXT, patchBank.zipCacheDirectory(), true);
+        suite::BankRecord eb;
+        eb.id = "ext_" + src.id;
+        eb.name = target.getFileNameWithoutExtension();
+        eb.kind = suite::BankKind::User;
+        eb.readOnly = true;
+        eb.originalIndex = (int)banks.size();
+        eb.folderPath = target;
+        int bankSlot = 0;
+        for (size_t fi = 0; fi < files.size(); ++fi) {
+            const auto &f = files[fi];
+            if (f.getFileName().startsWith("._") || f.getSize() > (4 << 20))
+                continue;
+            const auto progs = programsIn(f);
+            for (size_t pi = 0; pi < progs.size(); ++pi) {
+                suite::PatchRecord r;
+                r.uri = eb.id + "::" + juce::String((int)fi) + "::" + juce::String((int)pi);
+                r.bankId = eb.id;
+                r.bankIndex = eb.originalIndex;
+                r.slotIndex = bankSlot++;
+                r.name = juce::String(progs[pi].name).trim();
+                r.stdCategory = suite::mapNativeCategoryToStandard({}, r.name);
+                r.contentHash = computeProgramHash(progs[pi]);
+                r.readOnly = true;
+                r.sourceFile = f;
+                eb.patches.push_back(std::move(r));
+            }
+        }
+        banks.push_back(std::move(eb));
+    }
     patchBank.setBanks(std::move(banks));
 }
 
 bool ReevesProcessor::loadPatchRecord(const suite::PatchRecord &r)
 {
-    if (r.slotIndex >= 0 && r.slotIndex < programCount()) {
+    if (!r.bankId.startsWith("ext_") && r.slotIndex >= 0 && r.slotIndex < programCount()) {
         setCurrentProgram(r.slotIndex);
         patchBank.recordRecent(r.uri);
         return true;
@@ -1588,11 +1649,15 @@ bool ReevesProcessor::loadPatchRecord(const suite::PatchRecord &r)
     if (r.sourceFile.existsAsFile()) {
         auto progs = programsIn(r.sourceFile);
         if (!progs.empty()) {
+            const size_t idx = r.bankId.startsWith("ext_")
+                                   ? (size_t)juce::jlimit(0, (int)progs.size() - 1,
+                                                          r.uri.fromLastOccurrenceOf("::", false, false).getIntValue())
+                                   : 0u;
             compare = false;
             editLayer = 0;
             restorePlay.store(false);
             midiCc.clearPerformance();
-            applyProgram(progs[0], true);
+            applyProgram(progs[idx], true);
             markPatchClean();
             patchBank.recordRecent(r.uri);
             captureUndoSnapshot();
