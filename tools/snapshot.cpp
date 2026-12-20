@@ -192,6 +192,20 @@ int main(int argc, char **argv)
         check(tail < 1e-4f, "a note and the pedal held when the MIDI channel changes still end");
     }
     {
+        /* a VST3 host can flush with no samples; a note-off in that call still counts */
+        block(juce::MidiBuffer(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100)));
+        for (int b = 0; b < 20; b++)
+            block({});
+        juce::AudioBuffer<float> none(2, 0);
+        juce::MidiBuffer off(juce::MidiMessage::noteOff(1, 60));
+        proc.processBlock(none, off);
+        float tail = 0.0f;
+        for (int b = 0; b < 940; b++)   /* 10 s */
+            tail = block({});
+        std::printf("    empty: last block peak %.6f\n", tail);
+        check(tail < 1e-4f, "a note-off in a block of no samples still ends the note");
+    }
+    {
         juce::MemoryBlock st;
         proc.getStateInformation(st);
         const rv::Program before = proc.currentProgram();

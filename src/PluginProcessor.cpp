@@ -951,8 +951,11 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     const double tStartMs = juce::Time::getMillisecondCounterHiRes();
     const int n = buffer.getNumSamples();
     const int totalBufCh = buffer.getNumChannels();
-    if (n <= 0 || totalBufCh <= 0)
+    if (n <= 0 || totalBufCh <= 0) {
+        for (const auto meta : midi)             /* (no audio to render, but a note-off still counts) */
+            handleMidi(meta.getMessage());
         return;
+    }
 
     // Bounds-check bus pointers directly against buffer.getNumChannels() so 1-ch buffers never read OOB.
     const int bus0Ch = getChannelCountOfBus(false, 0);
