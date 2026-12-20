@@ -3768,11 +3768,10 @@ int main(int argc, char **argv)
         const auto dumps = p08ReadSyx(file.data(), file.size());
         CHECK(dumps.size() == 128, "Alan's bank: %zu programs", dumps.size());
         float hot = 0.0f, quiet = 1.0f;
-        for (double sr : {44100.0, 96000.0})
+        for (double sr : {44100.0, 48000.0, 96000.0})
             for (const auto &d : dumps) {
                 Program p;
                 p08ToProgram(d.raw.data(), p);
-                float loud = 0.0f;
                 for (float wheel : {0.0f, 1.0f}) {
                     Engine e;
                     e.prepare(sr);
@@ -3784,11 +3783,14 @@ int main(int argc, char **argv)
                     Stats b = run(e, (int)sr);
                     CHECK(!a.nan && !b.nan && a.peak < 1.0f && b.peak < 1.0f, "%s @%g, wheel %g: peak %.3f / %.3f",
                           p.name, sr, wheel, a.peak, b.peak);
+                    // PD Orbital and PD Saw That Spr route MW (-70 / -67) to MD_FENV_AMT with cutoff <= 13.
+                    const bool mwClosed = wheel == 1.0f &&
+                        (std::string(p.name) == "PD Orbital" || std::string(p.name) == "PD Saw That Spr");
+                    const float floor = mwClosed ? 1e-5f : 0.001f;
+                    CHECK(a.rms > floor, "%s @%g, wheel %g: too quiet (rms %.5f)", p.name, sr, wheel, a.rms);
                     hot = std::max(hot, a.peak);
-                    loud = std::max(loud, a.rms);
+                    quiet = std::min(quiet, a.rms);
                 }
-                CHECK(loud > 0.001f, "%s @%g: too quiet (rms %.5f)", p.name, sr, loud);
-                quiet = std::min(quiet, loud);
             }
         std::printf("  Alan's bank: hottest peak %.3f, quietest rms %.4f\n", hot, quiet);
     }
