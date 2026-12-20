@@ -3160,6 +3160,7 @@ void ReevesEditor::toggleBrowser()
             proc.deleteUserBankFolder(id);
             if (browserOverlay) browserOverlay->reload();
         };
+        cb.onRescan = [this] { proc.rescanUser(); };
         browserOverlay = std::make_unique<suite::PatchBrowserComponent>(proc.patchBank, std::move(cb));
         addChildComponent(*browserOverlay);
     }
