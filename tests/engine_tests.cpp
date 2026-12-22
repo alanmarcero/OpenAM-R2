@@ -4,6 +4,7 @@
  * where there should be, silence after), every effect type, both filters, unison, the arp, both sequencers, any
  * buffer size the same, 8, 16 and 24 voices, the CPU. A failure exits non-zero. */
 #include "Engine.h"
+#include "UnisonAudio.h"
 #include "P08Program.h"
 #include "P08Syx.h"
 #include "Rev2Syx.h"
@@ -3524,6 +3525,32 @@ static void voiceFacts()
 }
 
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
+static void analogUnisonFacts()
+{
+    auto render = [](int mode, int model, bool reset, int sub, int poly) {
+        Engine e;
+        stepSetUp(e, {{L_UNISON, 1}, {L_UNI_POLY, poly}, {L_UNI_MODE, mode}, {L_UNI_DETUNE, 4}, {L_UNI_WIDTH, 0},
+                      {L_O1_SHAPE, SH_SAW}, {L_O2_SHAPE, SH_OFF}, {L_OSC_MIX, 0}, {L_SUB, sub},
+                      {L_O1_RESET, reset}, {L_O2_RESET, reset}, {L_PAN_SPREAD, 0}});
+        e.setVintageDriftScale(0.3f);
+        e.setAnalogUnison(model, 1.0f, 1.0f);
+        e.noteOn(60, 0.9f);
+        std::vector<float> left(96000), right(96000);
+        e.render(left.data(), right.data(), 96000);
+        return left;
+    };
+    for (int mode : {3, 7}) {
+        const int poly = (mode == 7);
+        const double classic = unison_test::dipDb(render(mode, 0, false, 0, poly));
+        const double analog = unison_test::dipDb(render(mode, 1, false, 0, poly));
+        CHECK(analog > -7.0 && analog > classic, "Analog %d-voice dip %.2f, Classic %.2f", mode + 1, analog, classic);
+    }
+    const double sub = unison_test::dipDb(render(7, 1, false, 127, 0), 130.812783);
+    CHECK(sub > -7.0, "Analog sub dip %.2f", sub);
+    CHECK(render(3, 1, true, 127, 0) == render(3, 0, true, 127, 0), "Both note resets must restart the oscillators");
+    CHECK(render(UNI_CHORD, 1, false, 0, 0) == render(UNI_CHORD, 0, false, 0, 0), "Preserve chord memory");
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1)
@@ -3536,6 +3563,7 @@ int main(int argc, char **argv)
     modulationFacts();
     effectFacts();
     voiceFacts();
+    analogUnisonFacts();
     Program basic;
     programInit(basic);
     /* the basic program, three rates */

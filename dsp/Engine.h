@@ -20,6 +20,7 @@
  * Out, Noise), filters, and AUDIO MOD update per sample (or 2x/4x oversampled for filters and AUDIO MOD). All
  * calls from the audio thread. */
 #pragma once
+#include "AnalogUnison.h"
 #include "Dsp.h"
 #include "Fx.h"
 #include "Params.h"
@@ -49,6 +50,10 @@ public:
     void setQuality(int q) { quality = q ? 1 : 0; }   /* 1 HIGH: the filters at 4x; 0 ECO: at 2x */
     void setQualityOverride(int q) { qualityOverride = q; } /* -1 = APVTS, 0 = 1x, 1 = 2x, 2 = 4x */
     void setVolume(float v) { vol = volumeGain(v); }
+    void setAnalogUnison(int model, float vintage, float body)
+    {
+        unison = {model, clampf(vintage, 0.0f, 1.0f), clampf(body, 0.0f, 1.0f)};
+    }
     void setVintageDriftScale(float s) { vintageDriftScale = clampf(s, 0.0f, 2.0f); }
     void setStereoVoiceSpread(float s) { stereoVoiceSpread = clampf(s, 0.0f, 1.0f); }
     void setBendRangeOverride(int semis) { bendRangeOverride = semis < 0 ? 0 : (semis > 48 ? 48 : semis); }
@@ -139,6 +144,9 @@ private:
         float n1 = 60.0f;                        /* OSC 1's pitch with its modulation (RING MOD tracks it) */
         float gr1 = 0.0f, gr2 = 0.0f;            /* glide speed (semitones a second), 0: none */
         Osc o1, o2;
+        uint64_t lastActive = 0;
+        openam_unison::Body body;
+        openam_unison::Transition transition;
         BlRing subR;
         float flip = 1.0f;
         Env e[3];
@@ -234,6 +242,8 @@ private:
     int gpos = CH;
     int renderSampleCursor = 0;
 
+    openam_unison::Settings unison;
+    uint64_t renderedSamples = 0;
     float vintageDriftScale = 1.0f;
     float stereoVoiceSpread = 0.0f;
     int bendRangeOverride = 0;
@@ -275,6 +285,7 @@ private:
                     uint32_t groupId = 0);
     int findVoice(int l);
     void unisonUpdate(int l, bool strike);
+    void assignRoles(int l, int note, int base, const int *indices, int count, int (&roles)[MAXV]);
     void releaseVoice(Voice &v);
     void voiceKill(Voice &v);
     void chunk();
