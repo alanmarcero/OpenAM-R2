@@ -199,6 +199,7 @@ Engine::Engine()
 
 void Engine::prepare(double sampleRate)
 {
+    renderedSamples = 0;
     sr = sampleRate > 1.0 ? (float)sampleRate : 44100.0f;
     for (auto &v : V) {
         uint32_t s = v.seed;
@@ -615,8 +616,10 @@ void Engine::polyUnisonOn(int l, int key, int note, float vel)
     if (++groupSeq == 0)
         ++groupSeq;
     const uint32_t gid = groupSeq;
+    int roles[MAXV];
+    assignRoles(l, note, 0, chosen, nChosen, roles);
     for (int j = 0; j < nChosen; j++)
-        startVoice(V[chosen[j]], l, key, note, vel, true, j, nChosen, gid);
+        startVoice(V[chosen[j]], l, key, note, vel, true, roles[j], nChosen, gid);
 }
 
 void Engine::stopNote(int l, int key)
@@ -770,9 +773,11 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
     ly.lastPitch = (float)note;
     ly.lastNote = note;
     if (fresh) {
-        /* estimate: a silent voice starts its free-running oscillators at a random phase */
-        v.o1.ph = 0.5f * (rndF(v.seed) + 1.0f);
-        v.o2.ph = 0.5f * (rndF(v.seed) + 1.0f);
+        v.body = {};
+        if (!unison.model || uniCount == 1 || (P[L_O1_RESET] && P[L_O2_RESET])) {
+            v.o1.ph = 0.5f * (rndF(v.seed) + 1.0f);
+            v.o2.ph = 0.5f * (rndF(v.seed) + 1.0f);
+        }
         v.ds1 = rndF(v.seed);
         v.ds2 = rndF(v.seed);
     }
@@ -831,6 +836,43 @@ void Engine::voiceKill(Voice &v)
     v.gate = v.sus = false;
     if (v.fade >= 1.0f)
         v.fade = 0.9999f;
+}
+
+void Engine::assignRoles(int l, int note, int base, const int *indices, int count, int (&roles)[MAXV])
+{
+    const int16_t *P = L_[l].P;
+    const bool freeRun = unison.model && count > 1 && !(P[L_O1_RESET] && P[L_O2_RESET]);
+    bool select = freeRun && count >= 4 && !P[L_GLIDE] && !P[L_SYNC] && !P[L_O1_RESET]
+                  && P[L_O1_KEY] && P[L_O1_SHAPE] != SH_OFF && P[L_OSC_MIX] < 40 && !P[L_AUDIOMOD];
+    float phases[MAXV];
+    for (int j = 0; j < count; ++j) {
+        roles[j] = j;
+        const int i = indices ? indices[j] : base + j;
+        Voice &v = V[i];
+        if (!freeRun || v.e[1].st != ES_IDLE || v.gate || v.pend) {
+            select = false;
+            continue;
+        }
+        if (v.lastActive == 0) {
+            v.o1.ph = 0.5f + 0.5f * openam_unison::trim(static_cast<uint32_t>(i), 13);
+            v.o2.ph = 0.5f + 0.5f * openam_unison::trim(static_cast<uint32_t>(i), 14);
+            v.flip = openam_unison::trim(static_cast<uint32_t>(i), 15) < 0.0f ? -1.0f : 1.0f;
+        } else {
+            const double idle = static_cast<double>(renderedSamples - v.lastActive);
+            const double a = v.o1.ph + idle * v.sm[SM_INC1];
+            const double b = v.o2.ph + idle * v.sm[SM_INC2];
+            v.o1.ph = static_cast<float>(a - std::floor(a));
+            v.o2.ph = static_cast<float>(b - std::floor(b));
+            if (static_cast<uint64_t>(a) & 1)
+                v.flip = -v.flip;
+        }
+        phases[j] = v.o1.ph;
+    }
+    if (select) {
+        const float pitch = static_cast<float>(note + P[L_O1_FREQ] - 24);
+        const float hz = 440.0f * fexp2((pitch - 69.0f) / 12.0f);
+        openam_unison::chooseSlots(roles, phases, count, hz, P[L_UNI_DETUNE] * 2.5f, unison, ageN + 1);
+    }
 }
 
 void Engine::unisonUpdate(int l, bool strike)
@@ -912,11 +954,14 @@ void Engine::unisonUpdate(int l, bool strike)
                     releaseVoice(V[i]);
                 V[i].gate = V[i].sus = false;
             }
+        int roles[MAXV];
+        if (!chord)
+            assignRoles(l, note, base, nullptr, n, roles);
         for (int j = 0; j < n; j++) {
             int i = base + j;
             if (i >= VOICE_POOL)
                 break;
-            startVoice(V[i], l, K_UNI, note + offs[j], vel, true, chord ? 0 : j, chord ? 1 : n, 0);
+            startVoice(V[i], l, K_UNI, note + offs[j], vel, true, chord ? 0 : roles[j], chord ? 1 : n, 0);
         }
     }
 }
@@ -1680,14 +1725,18 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
     bool pole4 = P[L_POLE4] != 0;
+    const bool analog = unison.model && v.uniCount >= 4 && !(P[L_O1_RESET] && P[L_O2_RESET]);
+    const float dispersion = analog ? vintageDriftScale * unison.vintage : vintageDriftScale;
     const float uniGain = v.uniCount > 1 ? 1.0f / std::sqrt((float)v.uniCount) : 1.0f;
-    const float calGainScaled = 1.0f + (v.calGain - 1.0f) * vintageDriftScale;
-    const float calResScaled = 1.0f + (v.calRes - 1.0f) * vintageDriftScale;
+    const float calGainScaled = 1.0f + (v.calGain - 1.0f) * dispersion;
+    const float calResScaled = 1.0f + (v.calRes - 1.0f) * dispersion;
     float pgmConst = (float)P[L_PGM_VOL] / 100.0f * VOICE_GAIN * calGainScaled * uniGain;
-    const float uniDet = v.uniCount > 1 ? uniNorm(v.uniIdx, v.uniCount) * (float)P[L_UNI_DETUNE] * 2.5f : 0.0f;
-    const float uniPanOff = v.uniCount > 1 ? uniPan(v.uniIdx, v.uniCount) * ((float)P[L_UNI_WIDTH] * 0.01f) : 0.0f;
+    const float pos = analog ? unison.detune(v.uniIdx, v.uniCount) : uniNorm(v.uniIdx, v.uniCount);
+    const float uniDet = pos * (float)P[L_UNI_DETUNE] * 2.5f;
+    const float panSlot = analog ? openam_unison::pan(v.uniIdx, v.uniCount) : v.panSlot;
+    const float uniPanOff = v.uniCount > 1 ? (analog ? panSlot : uniPan(v.uniIdx, v.uniCount)) * ((float)P[L_UNI_WIDTH] * 0.01f) : 0.0f;
     bool sync = P[L_SYNC] != 0;
-    float keyTrack = ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f + v.calCut * vintageDriftScale;
+    float keyTrack = ((float)P[L_KEYAMT] / 64.0f) * v.p1 / 12.0f + v.calCut * dispersion;
 
     auto shapeOf = [this](int sh, float &modW) {
         if (!prog.fromP08)
@@ -1733,10 +1782,10 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         float mix = clampf((float)P[L_OSC_MIX] + dm[MD_OSC_MIX], 0.0f, 127.0f) * (1.0f / 127.0f);
         float pan;
         if (P[L_PAN_MODE] == 0)
-            pan = v.panSlot * clampf((float)P[L_PAN_SPREAD] + dm[MD_PAN], 0.0f, 127.0f) * (1.0f / 127.0f);
+            pan = panSlot * clampf((float)P[L_PAN_SPREAD] + dm[MD_PAN], 0.0f, 127.0f) * (1.0f / 127.0f);
         else
-            pan = v.panSlot * (float)P[L_PAN_SPREAD] * (1.0f / 127.0f) + dm[MD_PAN] * (1.0f / 127.0f);
-        pan += uniPanOff + v.panSlot * stereoVoiceSpread;
+            pan = panSlot * (float)P[L_PAN_SPREAD] * (1.0f / 127.0f) + dm[MD_PAN] * (1.0f / 127.0f);
+        pan += uniPanOff + panSlot * stereoVoiceSpread;
         outTgt[SM_G1] = 0.5f * (1.0f - mix);
         outTgt[SM_G2] = 0.5f * mix;
         outTgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + dm[MD_SUB], 0.0f, 127.0f) * (1.0f / 127.0f);
@@ -1760,6 +1809,11 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     Wave w1, w2;
     float tgt[NSM], cur[NSM], slowCur[NSM], stp[NSM] = {};
     evalTargets(slowDst, tgt, w1, w2, &v.n1);
+    const float ramp = v.transition.advance(analog ? v.uniCount : 0, dt, !v.smOk);
+    if (ramp < 1.0f) {
+        for (int i : {SM_PAN, SM_PGM})
+            tgt[i] = v.sm[i] + ramp * (tgt[i] - v.sm[i]);
+    }
     if (!v.smOk) {
         for (int i = 0; i < NSM; i++)
             v.sm[i] = tgt[i];
@@ -1798,6 +1852,20 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         case MD_PAN: fastSmMask |= 1u << SM_PAN; break;
         default: break;
         }
+    }
+    const bool mayFocus = analog && !sync && !P[L_O1_RESET] && !P[L_O2_RESET] && tgt[SM_AM] == 0.0f
+                          && !(fastSmMask & ((1u << SM_INC1) | (1u << SM_INC2) | (1u << SM_AM)));
+    const bool filterBody = (mayFocus && unison.body > 0.0f) || std::fabs(v.body.gain) > 1e-5f;
+    if (filterBody) {
+        const float a1 = w1.shape == SH_OFF ? 0.0f : tgt[SM_G1];
+        const float a2 = w2.shape == SH_OFF ? 0.0f : tgt[SM_G2];
+        const float amount = mayFocus ? unison.body : 0.0f;
+        const auto focus = openam_unison::Focus::forPair(cacheN1, cacheN2, a1, a2, amount);
+        const bool sub = tgt[SM_GS] > 1e-4f;
+        const bool anchorSub = sub && (a1 + a2 < 1e-5f || focus.amount == 0.0f || focus.useSecond);
+        const float root = anchorSub ? 0.5f * tgt[SM_INC1] : (focus.useSecond ? tgt[SM_INC2] : tgt[SM_INC1]);
+        v.body.tune(root, sub && !anchorSub ? 2 : 0, v.uniIdx, v.uniCount, anchorSub ? amount : focus.amount,
+                    v.body.step == 0.0f ? 1.0f : 125.0f * isr);
     }
     const float maxGn = 0.6f * noiseSrScale;
     const float minRes = pole4 ? 0.0f : reso2(0.0f);
@@ -2028,6 +2096,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         /* PA397 on-chip DCO-to-VCA oscillator bleed (~-90 dB, preserving 24 dB/oct filter stopband) */
         y += 3e-5f * rawOsc;
 
+        if (filterBody)
+            y = v.body.process(y);
         float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);
         if (cur[SM_BASE] > 0.0f && v.fade < 1.0f)
             amp *= v.fade;
@@ -2108,6 +2178,7 @@ void Engine::chunk()
         }
     }
     /* the voices */
+    renderedSamples += CH;
     int newest[2] = {-1, -1}, lowest[2] = {-1, -1};
     uint32_t na[2] = {0, 0};
     for (int i = 0; i < VOICE_POOL; i++) {
@@ -2126,6 +2197,7 @@ void Engine::chunk()
         }
         int l = v.layer;
         voiceChunk(v, bufL[l], bufR[l]);
+        v.lastActive = renderedSamples;
         if (v.layer == l && v.age >= na[l]) {
             na[l] = v.age;
             newest[l] = i;
