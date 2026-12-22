@@ -157,7 +157,12 @@ public:
         if (!scale)
             return;
         auto *p = target();
-        float pos = p ? p->getValue() : 0.0f;
+        float pos = 0.0f;
+        if (p != nullptr) {
+            pos = p->getValue();
+            if (auto *pnl = findParentComponentOfClass<Panel>())
+                pos = p->convertTo0to1(pnl->proc.midiCc.valueFor(p->paramID));
+        }
         if (std::abs(pos - shownPos) > 1.0e-6f) {
             shownPos = pos;
             repaint();
@@ -170,25 +175,28 @@ public:
             ccMenu(*this, e, target);
             return;
         }
+        endActiveDragGesture();
         dragging = true;
+        dragChanged = false;
         repaint();
         startY = e.position.y;
         acc = 0.0f;
         if (endless)
             return;
         if (auto *p = target()) {
+            dragParam = p;
             if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p))
                 startV = ip->get();
             else
                 startV = (int)std::lround(p->getValue() * 1000.0f);
-            p->beginChangeGesture();
+            dragParam->beginChangeGesture();
             if (onTouch)
-                onTouch(p);
+                onTouch(dragParam);
         }
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (menuClick || isMenuTrigger(e))
+        if (!dragging || menuClick || isMenuTrigger(e))
             return;                      /* (a right-drag changes nothing) */
         float dy = startY - e.position.y;
         bool fine = e.mods.isShiftDown();
@@ -203,21 +211,26 @@ public:
             }
             return;
         }
-        auto *p = target();
+        auto *p = dragParam;
         if (!p)
             return;
         if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p)) {
             int lo = ip->getRange().getStart(), hi = ip->getRange().getEnd(), range = hi - lo;
             float px = juce::jlimit(1.5f, 18.0f, 240.0f / (float)juce::jmax(1, range)) * (fine ? 4.0f : 1.0f);
             const int nextVal = juce::jlimit(lo, hi, startV + (int)std::lround(dy / px));
-            if (!scale && nextVal != ip->get()) {
-                encAngle += (float)(nextVal - ip->get()) * 0.35f;
-                repaint();
+            if (nextVal != ip->get()) {
+                dragChanged = true;
+                if (!scale) {
+                    encAngle += (float)(nextVal - ip->get()) * 0.35f;
+                    repaint();
+                }
             }
             set(p, nextVal);
             return;
         }
         float v = juce::jlimit(0.0f, 1.0f, (float)startV / 1000.0f + dy / (fine ? 900.0f : 220.0f));
+        if (std::abs(v - p->getValue()) > 1.0e-5f)
+            dragChanged = true;
         p->setValueNotifyingHost(v);
     }
     void mouseUp(const juce::MouseEvent &) override
@@ -230,15 +243,21 @@ public:
             dragging = false;
             repaint();
         }
-        if (!endless)
-            if (auto *p = target())
-                p->endChangeGesture();
+        const bool didChange = dragChanged;
+        dragChanged = false;
+        endActiveDragGesture();
+        if (didChange) {
+            if (auto *pnl = findParentComponentOfClass<Panel>())
+                pnl->proc.commitUiParameterEdit();
+        }
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
-        if (auto *pnl = findParentComponentOfClass<Panel>())
-            if (!pnl->proc.extendedSettings.scrollWheelEnabled)
-                return;
+        if (dragging)
+            return;
+        auto *pnl = findParentComponentOfClass<Panel>();
+        if (pnl != nullptr && !pnl->proc.extendedSettings.scrollWheelEnabled)
+            return;
         int d = w.deltaY > 0 ? 1 : w.deltaY < 0 ? -1 : 0;
         if (d == 0)
             return;
@@ -264,25 +283,48 @@ public:
                 p->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, p->getValue() + 0.01f * (float)d));
                 p->endChangeGesture();
             }
+            if (pnl != nullptr)
+                pnl->proc.commitUiParameterEdit();
         }
     }
     void mouseDoubleClick(const juce::MouseEvent &e) override
     {
         if (endless || isMenuTrigger(e))
             return;
+        dragging = false;
+        dragChanged = false;
         if (auto *p = target()) {
-            p->beginChangeGesture();
-            p->setValueNotifyingHost(p->getDefaultValue());
-            p->endChangeGesture();
+            if (dragParam == p) {
+                p->setValueNotifyingHost(p->getDefaultValue());
+                endActiveDragGesture();
+            } else {
+                endActiveDragGesture();
+                p->beginChangeGesture();
+                p->setValueNotifyingHost(p->getDefaultValue());
+                p->endChangeGesture();
+            }
             if (afterSet)
                 if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p))
                     afterSet(ip->get());
             if (onTouch)
                 onTouch(p);
+            if (auto *pnl = findParentComponentOfClass<Panel>())
+                pnl->proc.commitUiParameterEdit();
+        } else {
+            endActiveDragGesture();
         }
+        repaint();
     }
 
 private:
+    void endActiveDragGesture()
+    {
+        if (dragParam != nullptr) {
+            auto *p = dragParam;
+            dragParam = nullptr;
+            p->endChangeGesture();
+        }
+    }
     void set(juce::RangedAudioParameter *p, int v)
     {
         p->setValueNotifyingHost(p->convertTo0to1((float)v));
@@ -290,9 +332,10 @@ private:
             afterSet(v);
     }
     Target target;
+    juce::RangedAudioParameter *dragParam = nullptr;
     std::function<void(juce::RangedAudioParameter *)> onTouch;
     std::function<void(int)> onTurn;
-    bool endless = false, menuClick = false, dragging = false;
+    bool endless = false, menuClick = false, dragging = false, dragChanged = false;
     float shownPos = -1.0f, startY = 0.0f, acc = 0.0f, encAngle = 0.0f;
     int startV = 0;
 public:
@@ -586,6 +629,8 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
+        if (!panel.proc.extendedSettings.scrollWheelEnabled)
+            return;
         const int d = (w.deltaY > 0.0f) - (w.deltaY < 0.0f);
         if (d == 0)
             return;
@@ -1043,6 +1088,8 @@ public:
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
+        if (!panel.proc.extendedSettings.scrollWheelEnabled)
+            return;
         if (isPitch || std::abs(w.deltaY) < 1e-6f)
             return;
         const float step = e.mods.isShiftDown() ? 0.01f : 0.05f;
@@ -1662,10 +1709,12 @@ Panel::Entry Panel::globalEntry(const char *id, const char *label) const
     e.label = label;
     e.hi = n - 1;
     e.get = [q, n] { return (int)std::lround(q->getValue() * (float)(n - 1)); };
-    e.set = [q, n](int v) {
+    auto *self = const_cast<Panel *>(this);
+    e.set = [self, q, n](int v) {
         q->beginChangeGesture();
         q->setValueNotifyingHost((float)v / (float)(n - 1));
         q->endChangeGesture();
+        self->proc.commitUiParameterEdit();
     };
     e.text = [q, n](int v) { return q->getText((float)v / (float)(n - 1), 20); };
     return e;
@@ -1747,7 +1796,7 @@ std::vector<Panel::Entry> Panel::entries() const
             e.get = [self] { return (int)std::lround(self->proc.uiScale.load() * 10.0f); };
             e.set = [self](int v) {
                 if (auto *ed = self->findParentComponentOfClass<ReevesEditor>())
-                    ed->setSize((int)std::lround(W * v / 10.0), (int)std::lround(H * v / 10.0));
+                    ed->applyZoomScale((float)v * 0.1f);
             };
             e.text = [](int v) { return juce::String(v * 10) + " %"; };
             es.push_back(e);
@@ -2192,7 +2241,8 @@ void Panel::build()
         auto *rt = knob(123.5f, 22.2f, L_O1_GLIDE, Scale::plain, "RATE/TIME");
         rt->labelDrop = 9.3f;
         rt->afterSet = [this](int v) {
-            proc.setValue(layer(), L_O2_GLIDE, v);
+            if (auto *q = proc.lp(layer(), L_O2_GLIDE))
+                q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(LAYER[L_O2_GLIDE].lo, LAYER[L_O2_GLIDE].hi, v)));
         };
         button(152.0f, 22.5f, true, "GLIDE", toggle(L_GLIDE), isOn(L_GLIDE))->param = P(L_GLIDE);
         button(123.5f, 50.2f, true, "UNISON",
@@ -2276,6 +2326,8 @@ void Panel::build()
             btn->labelAt.y = 6.2f;
             if (std::string(b.label) == "Split A | B" || std::string(b.label) == "Stack A+B")
                 btn->param = [this] { return proc.pp(G_LAYER_MODE); };
+            else if (std::string(b.label) == "Edit Layer B")
+                btn->param = [this] { return proc.pp(G_EDIT_B); };
         }
     }
     add<Rev2Wheel>(*this, PITCH_SLOT, true)->setComponentID("wheel:pitch");
@@ -2928,6 +2980,7 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
               [this](int slot) { proc.selectAbSlot(slot); },
               [this] { proc.copyAbToOther(); },
               [this] {
+                  releaseAllQwertyNotes();
                   proc.command(ReevesProcessor::C_PANIC);
                   proc.clearClipIndicator();
               },
@@ -3040,6 +3093,8 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
 ReevesEditor::~ReevesEditor()
 {
     stopTimer();
+    releaseAllQwertyNotes();
+    fileChooser.reset();
     browserOverlay.reset();
     settingsOverlay.reset();
     setLookAndFeel(nullptr);
@@ -3110,15 +3165,17 @@ void ReevesEditor::toggleBrowser()
                                                               ReevesProcessor::programFolder(), "*.oamr2;*.syx;*.mid;*.zip");
             fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                                          | juce::FileBrowserComponent::canSelectMultipleItems,
-                                     [this](const juce::FileChooser &fc) {
+                                     [safe = juce::Component::SafePointer<ReevesEditor>(this)](const juce::FileChooser &fc) {
+                                         if (safe == nullptr)
+                                             return;
                                          const auto res = fc.getResults();
                                          if (res.isEmpty())
                                              return;
                                          pfio::importFiles(res, ReevesProcessor::programFolder(),
                                                            ReevesProcessor::IMPORT_EXT, true);
-                                         proc.rescanUser();
-                                         if (browserOverlay)
-                                             browserOverlay->reload();
+                                         safe->proc.rescanUser();
+                                         if (safe->browserOverlay)
+                                             safe->browserOverlay->reload();
                                      });
         };
         cb.onExportSyx = [this] {
@@ -3127,10 +3184,12 @@ void ReevesEditor::toggleBrowser()
                                                                   juce::File::createLegalFileName(proc.programName()) + ".syx"),
                                                               "*.syx");
             fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
-                                     [this](const juce::FileChooser &fc) {
+                                     [safe = juce::Component::SafePointer<ReevesEditor>(this)](const juce::FileChooser &fc) {
+                                         if (safe == nullptr)
+                                             return;
                                          const auto f = fc.getResult();
                                          if (f != juce::File())
-                                             proc.exportCurrentProgramSyx(f);
+                                             safe->proc.exportCurrentProgramSyx(f);
                                      });
         };
         cb.onExportZip = [this] {
@@ -3138,10 +3197,12 @@ void ReevesEditor::toggleBrowser()
                                                               ReevesProcessor::programFolder().getSiblingFile("OpenAM-R2-Pack.zip"),
                                                               "*.zip");
             fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
-                                     [this](const juce::FileChooser &fc) {
+                                     [safe = juce::Component::SafePointer<ReevesEditor>(this)](const juce::FileChooser &fc) {
+                                         if (safe == nullptr)
+                                             return;
                                          const auto f = fc.getResult();
                                          if (f != juce::File())
-                                             proc.exportAllUserProgramsZip(f);
+                                             safe->proc.exportAllUserProgramsZip(f);
                                      });
         };
         cb.onCreateUserBank = [this](const juce::String &name) {
@@ -3218,18 +3279,92 @@ void ReevesEditor::toggleSettings()
     }
 }
 
+namespace {
+int mapRev2QwertyNote(int keyCode)
+{
+    switch (std::toupper(keyCode)) {
+        case 'Z': return 48; case 'S': return 49; case 'X': return 50; case 'D': return 51;
+        case 'C': return 52; case 'V': return 53; case 'G': return 54; case 'B': return 55;
+        case 'H': return 56; case 'N': return 57; case 'J': return 58; case 'M': return 59;
+        case ',': return 60;
+        case 'Q': return 60; case '2': return 61; case 'W': return 62; case '3': return 63;
+        case 'E': return 64; case 'R': return 65; case '5': return 66; case 'T': return 67;
+        case '6': return 68; case 'Y': return 69; case '7': return 70; case 'U': return 71;
+        case 'I': return 72;
+        default: return -1;
+    }
+}
+} // namespace
+
+void ReevesEditor::releaseAllQwertyNotes()
+{
+    const double ts = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    for (size_t note = 0; note < qwertyDown.size(); ++note) {
+        if (!qwertyDown[note])
+            continue;
+        qwertyDown[note] = false;
+        proc.uiMidi.addMessageToQueue(juce::MidiMessage::noteOff(1, (int)note).withTimeStamp(ts));
+    }
+}
+
+void ReevesEditor::focusLost(FocusChangeType)
+{
+    releaseAllQwertyNotes();
+}
+
 bool ReevesEditor::keyPressed(const juce::KeyPress &key)
 {
-    if (key.getModifiers().isCommandDown()) {
+    if ((browserOverlay != nullptr && browserOverlay->isVisible())
+        || (settingsOverlay != nullptr && settingsOverlay->isVisible()))
+        return false;
+    if (dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
+    const auto mods = key.getModifiers();
+    if (mods.isCommandDown() && !mods.isAltDown()) {
         if (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z') {
-            if (key.getModifiers().isShiftDown())
+            if (mods.isShiftDown())
                 return proc.performRedo();
             return proc.performUndo();
         }
         if (key.getKeyCode() == 'y' || key.getKeyCode() == 'Y')
             return proc.performRedo();
     }
+    if (!proc.extendedSettings.qwertyCaptureEnabled || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+        return false;
+    const int note = mapRev2QwertyNote(key.getKeyCode());
+    if (note >= 0 && !qwertyDown[(size_t)note]) {
+        qwertyDown[(size_t)note] = true;
+        const double ts = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        proc.uiMidi.addMessageToQueue(juce::MidiMessage::noteOn(1, note, (juce::uint8)104).withTimeStamp(ts));
+        return true;
+    }
     return false;
+}
+
+bool ReevesEditor::keyStateChanged(bool)
+{
+    if (!proc.extendedSettings.qwertyCaptureEnabled)
+        return false;
+    static constexpr int kKeys[] = {
+        'Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', ',',
+        'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', 'I'
+    };
+    std::array<bool, 128> anyDown{};
+    for (int k : kKeys) {
+        const int note = mapRev2QwertyNote(k);
+        if (note >= 0 && juce::KeyPress::isKeyCurrentlyDown(k))
+            anyDown[(size_t)note] = true;
+    }
+    const double ts = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    bool handled = false;
+    for (size_t note = 0; note < qwertyDown.size(); ++note) {
+        if (qwertyDown[note] && !anyDown[note]) {
+            qwertyDown[note] = false;
+            proc.uiMidi.addMessageToQueue(juce::MidiMessage::noteOff(1, (int)note).withTimeStamp(ts));
+            handled = true;
+        }
+    }
+    return handled;
 }
 
 bool ReevesEditor::isInterestedInFileDrag(const juce::StringArray &files)
@@ -3287,6 +3422,26 @@ void ReevesEditor::updateHoverBarFromMouse()
                                  proc.midiCc.learningParamId() == pid, b->label);
                 return;
             }
+        }
+        if (auto *ro = dynamic_cast<Readout *>(under)) {
+            const auto f = ro->tip();
+            if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(f.param)) {
+                const auto pid = rp->paramID;
+                hoverBar.setInfo(rp->getName(40), rp->getCurrentValueAsText(),
+                                 proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
+                                 proc.midiCc.learningParamId() == pid, f.label);
+                return;
+            }
+        }
+        if (auto *wh = dynamic_cast<Rev2Wheel *>(under)) {
+            const auto f = wh->tip();
+            hoverBar.setInfo(f.label, "", -1, false, false, "Drag or scroll performance wheel");
+            return;
+        }
+        if (dynamic_cast<Oled *>(under) != nullptr) {
+            hoverBar.setInfo("OLED Display", proc.programName(), -1, false, false,
+                             "Click for value menu; scroll to adjust active line");
+            return;
         }
     }
     if (panel.shownGlobal != nullptr) {

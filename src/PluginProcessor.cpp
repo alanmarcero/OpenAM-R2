@@ -146,12 +146,19 @@ ReevesProcessor::ReevesProcessor()
         for (int p = 0; p < NLAYER; p++) {
             lparam[l][p] = apvts.getParameter(layerId(l, p));
             lraw[l][p] = apvts.getRawParameterValue(layerId(l, p));
+            lcc_[l][p] = midiCc.findEntry(lraw[l][p]);
         }
     for (int p = 0; p < NPROGRAM; p++) {
         pparam[p] = apvts.getParameter(PROGRAM[p].id);
         praw[p] = apvts.getRawParameterValue(PROGRAM[p].id);
+        pcc_[p] = midiCc.findEntry(praw[p]);
     }
     volumeRaw = apvts.getRawParameterValue("volume");
+    volumeCc_ = midiCc.findEntry(volumeRaw);
+    voicesRaw_ = apvts.getRawParameterValue("voices");
+    transposeRaw_ = apvts.getRawParameterValue("transpose");
+    qualityRaw_ = apvts.getRawParameterValue("quality");
+    hostSyncRaw_ = apvts.getRawParameterValue("host_sync");
     for (auto &f : follow)
         f.store(-1);
     keyNote.fill(-1);
@@ -172,8 +179,8 @@ ReevesProcessor::ReevesProcessor()
 }
 
 
-int ReevesProcessor::value(int l, int p) const { return (int)std::lround(midiCc.valueFor(lraw[l][p])); }
-int ReevesProcessor::progValue(int p) const { return (int)std::lround(midiCc.valueFor(praw[p])); }
+int ReevesProcessor::value(int l, int p) const { return (int)std::lround(MidiCcMapping::valueForEntry(lcc_[l][p])); }
+int ReevesProcessor::progValue(int p) const { return (int)std::lround(MidiCcMapping::valueForEntry(pcc_[p])); }
 void ReevesProcessor::setValue(int l, int p, int v)
 {
     auto *q = lparam[l][p];
@@ -190,8 +197,14 @@ void ReevesProcessor::setProgValue(int p, int v)
     q->beginChangeGesture();
     q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(PROGRAM[p].lo, PROGRAM[p].hi, v)));
     q->endChangeGesture();
+    commitUiParameterEdit();
+}
+
+void ReevesProcessor::commitUiParameterEdit()
+{
     patchDirty.store(true, std::memory_order_relaxed);
     captureUndoSnapshot();
+    lastSession.markDirty();
 }
 
 void ReevesProcessor::command(Cmd c, int layer, int a, int b, int v)
@@ -1030,15 +1043,15 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         setEngineProgram(latestProg);
 
     sendParams();
-    int voices = 8 * (1 + (int)std::lround(apvts.getRawParameterValue("voices")->load()));
+    int voices = 8 * (1 + (int)std::lround(voicesRaw_->load(std::memory_order_relaxed)));
     if (voices != sentVoices) {
         engine.setVoices(voices);
         sentVoices = voices;
     }
-    transpose = (int)std::lround(apvts.getRawParameterValue("transpose")->load());
-    engine.setQuality(apvts.getRawParameterValue("quality")->load() > 0.5f ? 1 : 0);
+    transpose = (int)std::lround(transposeRaw_->load(std::memory_order_relaxed));
+    engine.setQuality(qualityRaw_->load(std::memory_order_relaxed) > 0.5f ? 1 : 0);
     /* CC 7 scales MASTER VOLUME (the guide); estimate: its gain is its square (volumeGain squares the product) */
-    engine.setVolume(midiCc.valueFor(volumeRaw) * midiVolume.load(std::memory_order_relaxed));
+    engine.setVolume(MidiCcMapping::valueForEntry(volumeCc_) * midiVolume.load(std::memory_order_relaxed));
 
     /* the panel's commands */
     {
@@ -1097,7 +1110,7 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         if (auto pos = ph->getPosition()) {
             if (auto b = pos->getBpm()) {
                 bpm = *b;
-                sync = apvts.getRawParameterValue("host_sync")->load() > 0.5f;
+                sync = hostSyncRaw_->load(std::memory_order_relaxed) > 0.5f;
             }
             playing = pos->getIsPlaying();
             if (auto q = pos->getPpqPosition())

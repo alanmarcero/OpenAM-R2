@@ -119,13 +119,16 @@ public:
     ~ReevesEditor() override;
     void resized() override;
     bool keyPressed(const juce::KeyPress &key) override;
+    bool keyStateChanged(bool isKeyDown) override;
+    void focusLost(FocusChangeType cause) override;
     bool isInterestedInFileDrag(const juce::StringArray &files) override;
     void filesDropped(const juce::StringArray &files, int x, int y) override;
+    void applyZoomScale(float scale);
     bool sized = false;                      /* (resizes during the constructor keep nothing) */
 
 private:
     void timerCallback() override;
-    void applyZoomScale(float scale);
+    void releaseAllQwertyNotes();
     void applyKeyboardVisible(bool visible);
     void updateHoverBarFromMouse();
     void toggleBrowser();
@@ -145,5 +148,6 @@ private:
     /* tooltips (the control under the mouse: its name and a line on what it does; SwtdHelp.h) */
     swtd::Tips tips { this, "openamr2", kTips };
     int currentPanelH = ReevesPanel::H;
+    std::array<bool, 128> qwertyDown{};
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ReevesEditor)
 };
