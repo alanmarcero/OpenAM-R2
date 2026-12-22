@@ -19,6 +19,7 @@ string(STRIP "${PLUGIN_VERSION}" PLUGIN_VERSION)
 project(OpenAMR2 VERSION ${PLUGIN_VERSION} LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_compile_options($<$<AND:$<CXX_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:CXX>>:/Zc:lambda>)
 
 set(OPENAMR2_JUCE_DIR "" CACHE PATH "a JUCE checkout (empty: from GitHub)")
 if(OPENAMR2_JUCE_DIR)
@@ -94,6 +95,7 @@ target_compile_definitions(OpenAMR2 PUBLIC
 target_link_libraries(OpenAMR2 PRIVATE
     OpenAMR2Data
     juce::juce_audio_utils
+    $<$<PLATFORM_ID:Linux>:atomic>
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
@@ -114,7 +116,7 @@ if(OPENAMR2_SNAPSHOT)
     target_include_directories(OpenAMR2Shot PRIVATE dsp src)
     target_compile_definitions(OpenAMR2Shot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
         JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-    target_link_libraries(OpenAMR2Shot PRIVATE OpenAMR2Data juce::juce_audio_utils juce::juce_recommended_config_flags)
+    target_link_libraries(OpenAMR2Shot PRIVATE OpenAMR2Data juce::juce_audio_utils $<$<PLATFORM_ID:Linux>:atomic> juce::juce_recommended_config_flags)
 endif()
 
 include(CTest)
