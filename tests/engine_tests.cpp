@@ -3549,6 +3549,27 @@ static void analogUnisonFacts()
     CHECK(sub > -7.0, "Analog sub dip %.2f", sub);
     CHECK(render(3, 1, true, 127, 0) == render(3, 0, true, 127, 0), "Both note resets must restart the oscillators");
     CHECK(render(UNI_CHORD, 1, false, 0, 0) == render(UNI_CHORD, 0, false, 0, 0), "Preserve chord memory");
+
+    // Preceding silence before the first note must advance free-running oscillator phases in Analog mode.
+    auto renderAfterSilence = [](int mode, int model, int leadSilence) {
+        Engine e;
+        stepSetUp(e, {{L_UNISON, 1}, {L_UNI_POLY, 0}, {L_UNI_MODE, mode}, {L_UNI_DETUNE, 4}, {L_UNI_WIDTH, 0},
+                      {L_O1_SHAPE, SH_SAW}, {L_O2_SHAPE, SH_OFF}, {L_OSC_MIX, 0}, {L_SUB, 0},
+                      {L_O1_RESET, 0}, {L_O2_RESET, 0}, {L_PAN_SPREAD, 0}});
+        e.setVintageDriftScale(0.3f);
+        e.setAnalogUnison(model, 1.0f, 1.0f);
+        if (leadSilence > 0)
+            run(e, leadSilence);
+        e.noteOn(60, 0.9f);
+        std::vector<float> left(96000), right(96000);
+        e.render(left.data(), right.data(), 96000);
+        return left;
+    };
+    const auto atZero = renderAfterSilence(7, 1, 0);
+    const auto afterSilence = renderAfterSilence(7, 1, 9607);
+    const double afterSilenceDip = unison_test::dipDb(afterSilence);
+    CHECK(afterSilence != atZero, "Analog initial oscillator phases must advance across preceding silence");
+    CHECK(afterSilenceDip > -7.0, "Analog 8-voice dip after preceding silence %.2f", afterSilenceDip);
 }
 
 int main(int argc, char **argv)

@@ -179,6 +179,7 @@ public:
     bool pastePatchFromClipboard();
     void triggerAuditionChord();
     void captureUndoSnapshot(const juce::String &tag = {});
+    void commitUiParameterEdit();
     bool performUndo();
     bool performRedo();
     void selectAbSlot(int slot);
@@ -242,6 +243,13 @@ private:
     std::atomic<uint32_t> pcSeq{0}, pcDone{0};
     int bankMsb = 0, bankLsb = 0;
     std::atomic<float> *lraw[2][rv::NLAYER] = {}, *praw[rv::NPROGRAM] = {}, *volumeRaw = nullptr;
+    const MidiCcMapping::Entry *lcc_[2][rv::NLAYER] = {};
+    const MidiCcMapping::Entry *pcc_[rv::NPROGRAM] = {};
+    const MidiCcMapping::Entry *volumeCc_ = nullptr;
+    std::atomic<float> *voicesRaw_ = nullptr;
+    std::atomic<float> *transposeRaw_ = nullptr;
+    std::atomic<float> *qualityRaw_ = nullptr;
+    std::atomic<float> *hostSyncRaw_ = nullptr;
     /* a value from MIDI until the host's parameter has it (-1: none): the layers', then the program's */
     std::array<std::atomic<int>, 2 * rv::NLAYER + rv::NPROGRAM> follow;
     std::atomic<float> midiVolume{1.0f};        /* CC 7, 0..1: scales MASTER VOLUME */

@@ -844,6 +844,10 @@ void Engine::assignRoles(int l, int note, int base, const int *indices, int coun
     const bool freeRun = unison.model && count > 1 && !(P[L_O1_RESET] && P[L_O2_RESET]);
     bool select = freeRun && count >= 4 && !P[L_GLIDE] && !P[L_SYNC] && !P[L_O1_RESET]
                   && P[L_O1_KEY] && P[L_O1_SHAPE] != SH_OFF && P[L_OSC_MIX] < 40 && !P[L_AUDIOMOD];
+    const double p1 = static_cast<double>(note + P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01;
+    const double p2 = static_cast<double>(note + P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01;
+    const double baseInc1 = 440.0 * std::exp2((p1 - 69.0) / 12.0) / static_cast<double>(sr);
+    const double baseInc2 = 440.0 * std::exp2((p2 - 69.0) / 12.0) / static_cast<double>(sr);
     float phases[MAXV];
     for (int j = 0; j < count; ++j) {
         roles[j] = j;
@@ -853,14 +857,28 @@ void Engine::assignRoles(int l, int note, int base, const int *indices, int coun
             select = false;
             continue;
         }
+        double inc1 = v.sm[SM_INC1];
+        double inc2 = v.sm[SM_INC2];
         if (v.lastActive == 0) {
             v.o1.ph = 0.5f + 0.5f * openam_unison::trim(static_cast<uint32_t>(i), 13);
             v.o2.ph = 0.5f + 0.5f * openam_unison::trim(static_cast<uint32_t>(i), 14);
             v.flip = openam_unison::trim(static_cast<uint32_t>(i), 15) < 0.0f ? -1.0f : 1.0f;
+            const double card1 = std::exp2(static_cast<double>(openam_unison::trim(static_cast<uint32_t>(i), 0)) * 1.4
+                                           * static_cast<double>(unison.vintage) / 1200.0);
+            const double card2 = std::exp2(static_cast<double>(openam_unison::trim(static_cast<uint32_t>(i), 1)) * 1.4
+                                           * static_cast<double>(unison.vintage) / 1200.0);
+            inc1 = baseInc1 * card1;
+            inc2 = baseInc2 * card2;
         } else {
-            const double idle = static_cast<double>(renderedSamples - v.lastActive);
-            const double a = v.o1.ph + idle * v.sm[SM_INC1];
-            const double b = v.o2.ph + idle * v.sm[SM_INC2];
+            if (inc1 <= 0.0)
+                inc1 = baseInc1;
+            if (inc2 <= 0.0)
+                inc2 = baseInc2;
+        }
+        const double idle = static_cast<double>(renderedSamples - v.lastActive);
+        if (idle > 0.0) {
+            const double a = v.o1.ph + idle * inc1;
+            const double b = v.o2.ph + idle * inc2;
             v.o1.ph = static_cast<float>(a - std::floor(a));
             v.o2.ph = static_cast<float>(b - std::floor(b));
             if (static_cast<uint64_t>(a) & 1)
