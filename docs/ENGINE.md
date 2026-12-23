@@ -9,8 +9,8 @@ test can check.
 
 | Tier | Meaning |
 |---|---|
-| documented | two or more Sequential sources state it: manuals, staff posts or support replies |
-| documented (one source) | one Sequential source states it |
+| documented | two or more official sources state it: manuals, staff posts or support replies |
+| documented (one source) | one official source states it |
 | measured | read from a factory bank, a firmware image or a user's published measurement |
 | estimate | no source fixes it; the row names what it rests on, such as REEVES's fits to users' unpublished recordings |
 | design | a choice with no hardware to match, such as 24 voices |
@@ -24,10 +24,10 @@ Where a row gives two tiers, the second names the less certain part.
 | UG | Prophet Rev2 User's Guide 1.2.4, cited by page |
 | BH | the Rev2 Benutzerhandbuch, the guide's German edition |
 | P08 | Prophet '08 Operation Manual 1.3 |
-| OS log | Sequential's Rev2 OS change list (forum topic 1531) and ReadMe files |
-| staff | Sequential staff on the Sequential forum (andy_seq, Robot Heart, gus, and Paul Dither where andy_seq endorses him), and support replies users quote |
-| topic N | a Sequential forum topic; the user is named |
-| SOS '08, SOS Rev2 | Sound On Sound's reviews: Prophet '08 (February 2008, quoting Dave Smith) and Rev2 (December 2017) |
+| OS log | Rev2 OS change list (forum topic 1531) and ReadMe files |
+| staff | hardware staff on the user forum (andy_seq, Robot Heart, gus, and Paul Dither where andy_seq endorses him), and support replies users quote |
+| topic N | a user forum topic; the user is named |
+| SOS '08, SOS Rev2 | Sound On Sound's reviews: Prophet '08 (February 2008) and Rev2 (December 2017) |
 | CEM3396, AS3397 | datasheets of the chip the Rev2's voice descends from and of its modern copy |
 | REEVES | the synth this engine is based on, by swtdr34mz |
 | Dafonk | a user whose Rev2 recordings REEVES measured, known only through REEVES |
@@ -164,9 +164,9 @@ The filter, amp and ENV 3 envelopes share one model.
 
 | What | Value | Source | Tier | Code |
 |---|---|---|---|---|
-| Count | four in each voice, none global | P08 p.16; DSI support (topic 2149) | documented | `Engine.h:Voice` |
+| Count | four in each voice, none global | P08 p.16; hardware support (topic 2149) | documented | `Engine.h:Voice` |
 | Shapes | Triangle from 0 rising, -1 to 1; Sawtooth 0 rising to 1; Reverse Sawtooth 1 falling to 0; Square 1, then 0; Random, held for a cycle | UG pp.31-32 | documented (one source) | `Engine.cpp:lfoShape` |
-| Random | uniform over -1 to 1, new at each cycle's start, each voice its own | UG p.31; DSI support (topic 2149) | documented; uniform an estimate | `Engine.cpp:voiceChunk` |
+| Random | uniform over -1 to 1, new at each cycle's start, each voice its own | UG p.31; hardware support (topic 2149) | documented; uniform an estimate | `Engine.cpp:voiceChunk` |
 | FREQ | 0 to 150 on a log scale: 0.022 Hz at 0, 0.40 at 20, 1.50 at 40, 3.40 at 60, 5.79 at 80, 8.176 at 90, 14.51 at 100, 46.05 at 120, 102.1 at 134, 250.6 at 150, short of the guide's 500 Hz | UG p.32; P08 p.17 (90); REEVES (Dafonk); SOS Rev2 | documented at 0; estimate elsewhere | `Engine.cpp:lfoHz` |
 | CLK SYNC | FREQ / 9 picks one of 16 cycle lengths, 32 Steps (0 to 8) to 1/16 Step (135 to 150), in CLOCK DIVIDE steps; the phase follows the clock, and a voice copies it at its start | P08 p.17 (the lengths); Edisyn (FREQ / 9); Fuseball (topic 2712, CLOCK DIVIDE); topic 3812 (the phase) | documented; the map and phase an estimate | `Engine.cpp:lfoCycle`, `chunk` |
 | KEY SYNC | a new voice restarts at phase 0 with a new random value; in UNISON a legato key keeps the phase | P08 p.17; UG p.32 (held keys do not reset) | documented; the phase an estimate | `Engine.cpp:startVoice` |
@@ -338,7 +338,7 @@ copies each field the two synths share; these rows are what differs.
 | Missing parts | the sub, NOTE RESET, effect, poly sequencer, chord, Repeats, Relatch and Pan Mod Mode keep the Basic Program's values | P08 pp.13-15, p.45; the Rev2 bank's A/D Test import | documented | `P08Program.cpp:p08ToProgram` |
 | Shapes | 0 Off, 1 Saw, 2 Triangle, 3 Saw/Tri, 4 to 103 a pulse of width b - 4 | P08 p.14, p.45 | documented | `P08Program.cpp:makeFields` |
 | SHAPE MOD | reaches only the pulse, and modulation moves it a quarter step a unit, as in Rev2 programs; a pulse below width 0.5 or from 98.5 is off, under modulation too, and AUDIO MOD counts it as off | andy_seq (topic 1573); P08 p.14 | documented; the quarter step and the modulated ends an estimate | `Engine.cpp:voiceChunk` |
-| OSC SLOP | 0 to 5, doubled on load | Sequential's own conversion of A/D Test and Filter Test | measured | `P08Program.cpp:makeFields` |
+| OSC SLOP | 0 to 5, doubled on load | factory conversion of A/D Test and Filter Test | measured | `P08Program.cpp:makeFields` |
 | Noise | twice the gain | Fuseball (topic 2712: '08 18 matches Rev2 36) | estimate | `Engine.cpp:voiceChunk` |
 | GLIDE | on when either glide is above 0 | P08 p.14 (no switch) | documented | `P08Program.cpp:decodeLayer` |
 | Glide A modes | outside UNISON, they glide on every note | P08 p.19 (legato in UNISON only) | documented (one source); outside an estimate | `Engine.cpp:startVoice` |

@@ -97,7 +97,7 @@ static float noteHz(const Program &p, int note, float vel = 1.0f)
     return pitchHz(e, 48000.0);
 }
 
-/* the factory banks that main's arguments name (Sequential's files stay out of the repo): none if missing */
+/* the factory banks that main's arguments name (hardware factory files stay out of the repo): none if missing */
 static std::vector<uint8_t> p08Bank, rev2Bank;
 
 static std::vector<uint8_t> fileBytes(const char *path)
@@ -499,7 +499,7 @@ static void oscillatorFacts()
         CHECK(std::fabs(still) < 0.1f && std::fabs(moved) > 1.0f,
               "OSC SLOP 0, 127: the pitch 3 s on %+.2f, %+.2f cents from the first second", still, moved);
     }
-    /* OSC SLOP moves each oscillator on its own (Dave Smith, Sound On Sound's Prophet 08 review): two saws in step
+    /* OSC SLOP moves each oscillator on its own (Sound On Sound's Prophet '08 review): two saws in step
      * beat at 127, so the level of each 50 ms swings */
     {
         auto swing = [](int slop) {
@@ -725,7 +725,7 @@ static void filterFacts()
         CHECK(std::fabs(semis) > 2.0f, "AUDIO MOD 127 at OSC MIX 127: Filter Test moves %+.2f semitones", semis);
     }
 
-    /* with oscillator 1 off, AUDIO MOD 127 lifts Filter Test an octave (creativespiral, Sequential forum topic 3203) */
+    /* with oscillator 1 off, AUDIO MOD 127 lifts Filter Test an octave (creativespiral, forum topic 3203) */
     {
         Program lifted = filterTest();
         lifted.layer[0][L_AUDIOMOD] = 127;
@@ -3527,6 +3527,14 @@ static void voiceFacts()
 /* engine_tests ['08 factory bank] [Rev2 factory bank] */
 static void analogUnisonFacts()
 {
+    CHECK(openam_unison::Settings{}.model == 1, "AnalogUnison default model is %d, not 1", openam_unison::Settings{}.model);
+    const float pan2L = openam_unison::pan(0, 2);
+    const float pan2R = openam_unison::pan(1, 2);
+    const float meanPan2Sq = 0.5f * (pan2L * pan2L + pan2R * pan2R);
+    CHECK(std::fabs(pan2L - (-0.70710678f)) < 1e-5f && std::fabs(pan2R - 0.70710678f) < 1e-5f
+              && std::fabs(meanPan2Sq - 0.5f) < 1e-5f,
+          "2-voice pan (%.6f, %.6f), mean(pan^2)=%.6f", pan2L, pan2R, meanPan2Sq);
+
     auto render = [](int mode, int model, bool reset, int sub, int poly) {
         Engine e;
         stepSetUp(e, {{L_UNISON, 1}, {L_UNI_POLY, poly}, {L_UNI_MODE, mode}, {L_UNI_DETUNE, 4}, {L_UNI_WIDTH, 0},

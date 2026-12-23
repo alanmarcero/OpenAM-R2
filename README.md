@@ -1,8 +1,8 @@
 # OpenAM-R2
 
-Bi-timbral clean-room polysynth plugin modeled on the Sequential Prophet Rev2, pre-loaded with Alan Marcero's 128 Prophet '08 programs. No proprietary firmware or ROM files are required. It plays '08 dumps in a dedicated '08 mode and reads both Prophet '08 and Prophet Rev2 SysEx program dumps.
+Bi-timbral clean-room polysynth plugin modeled on the Prophet Rev2, pre-loaded with Alan Marcero's 128 Prophet '08 programs. No proprietary firmware or ROM files are required. It plays '08 dumps in a dedicated '08 mode and reads both Prophet '08 and Prophet Rev2 SysEx program dumps.
 
-Unofficial project: not made, endorsed, or supported by Sequential.
+Unofficial clean-room project: unaffiliated with and not endorsed or supported by any hardware manufacturer.
 
 ![OpenAM-R2 front panel](docs/screenshots/preview.png)
 
@@ -16,8 +16,8 @@ All plugins in this collection are in beta. The Windows build is the main releas
 
 - Two independent layers (A and B) playable in Single, Stack (`STACK A+B`), or Split (`SPLIT A|B`) mode.
 - Per-layer voice engine: two oscillators with SHAPE MOD and hard SYNC, SUB OCTAVE, Gaussian NOISE, Zero-Delay Feedback (TPT) PA397 Curtis OTA low-pass filter (2-pole or 4-pole with AUDIO MOD and per-voice component tolerances), three envelopes, four LFOs, eight modulation slots with audio-rate modulation, onboard effect, clock, arpeggiator, gated sequencer, and poly sequencer.
-- Selectable global polyphony of 8, 16, or 24 voices (12 per layer in Stack and Split modes), plus mono and polyphonic UNISON (2 to 24 voices) with Rev2 KEY MODE, CHORD memory, and UNISON DETUNE.
-- In **Extended Settings → Tuning & Voice → Unison Model**, choose **Analog (60% detune)** for a tighter stack or **Analog (full detune)** for the full knob range. Free-running unison starts with two voices. From four voices, **Unison Vintage** varies the voice circuits and **Unison Body** steadies the low end. CHORD memory and oscillator resets still work independently. **Classic** is the default for new and existing sessions.
+- Selectable global polyphony of 8, 16, or 24 voices (12 per layer in Stack and Split modes), plus mono and polyphonic UNISON (2 to 24 voices) with direct front-panel `UNISON`, `POLY`, `ANALOG`, `VOICES`, `DETUNE`, and `SPREAD` controls, Rev2 KEY MODE, and CHORD memory.
+- Front-panel `ANALOG` unison mode button (and **Extended Settings → Tuning & Voice → Unison Model**): left-click cycles **Analog 60%** (default for new instances), **Analog Full**, and **Classic** (recalled for legacy sessions without `unisonModel`); right-click configures Model, **Unison Body**, and **Unison Vintage**. Free-running unison starts with two voices (`±0.7071` equal-power stereo spread with centered low end), while CHORD memory and oscillator resets work independently.
 - Dedicated '08 mode: programs loaded from Prophet '08 dumps follow the Prophet '08 manual for oscillator shapes, OSC SLOP scaling, glide, LFO rates, modulation destinations, and unison behavior.
 - Two-page interface: FRONT replicates the Rev2 panel with OLED display, sequencer controls, and rotary encoders; EDIT spreads every parameter of Layer A or B across three tabbed views. Both pages sit above a Prophet Rev2 61-key onscreen keyboard (C2-C7) with full-height walnut end cheeks and matte-black knurled PITCH and MOD wheels.
 - Right-click or Alt-click any control for Lock Param, CC Assignment, and Value submenus.
@@ -83,7 +83,7 @@ cmake --build build-tests
 ./build-tests/midi_tests
 ```
 
-Each test binary optionally accepts the Sequential '08 and Rev2 factory bank `.syx` files as additional arguments (not bundled in this repository) and skips those extra checks when omitted.
+Each test binary optionally accepts the hardware '08 and Rev2 factory bank `.syx` files as additional arguments (not bundled in this repository) and skips those extra checks when omitted.
 
 Headless UI snapshot tool (`-DOPENAMR2_SNAPSHOT=ON`):
 

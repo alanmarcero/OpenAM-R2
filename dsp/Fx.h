@@ -6,7 +6,7 @@
  *   CHORUS, PHASER HIGH / LOW / MST (six stages, in stereo), FLANGER 1 (through zero, high feedback) and
  *     FLANGER 2: rate, depth
  *   REVERB: time, colour
- *   RING MOD (after Oberheim's): tuning; tracking (the lowest note sets the carrier, as a ratio)
+ *   RING MOD: tuning; tracking (the lowest note sets the carrier, as a ratio)
  *   DISTORTION: gain, tone
  *   HP FILTER: cutoff, resonance
  * Everything glides (no zipper, no click), a new type crossfades in. */

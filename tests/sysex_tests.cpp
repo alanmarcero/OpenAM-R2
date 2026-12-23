@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Alan Marcero (OpenAM-R2) */
 // The SysEx codecs' and the '08 converter's tests, without JUCE:
-//   sysex_tests <Alan's '08 bank> [Sequential's '08 factory bank] [Sequential's Rev2 factory bank]
-// Sequential's banks are not in the repo; a test that needs one is skipped when its path is missing.
+//   sysex_tests <Alan's '08 bank> ['08 factory bank] [Rev2 factory bank]
+// Hardware factory banks are not in the repo; a test that needs one is skipped when its path is missing.
 #include "P08Program.h"
 #include "P08Syx.h"
 #include "Rev2Syx.h"
@@ -115,7 +115,7 @@ static void checkBasicProgram()
     CHECK(diff == 0 && std::string(back.name) == basic.name, "basic program: %d fields differ after the '08", diff);
 }
 
-// Sequential converted two '08 factory programs into Rev2 factory programs (docs/SYSEX.md). Filter Test's layer A
+// Two '08 factory programs were converted into Rev2 factory programs (docs/SYSEX.md). Filter Test's layer A
 // also carries hand edits: an effect, and LFO 1 at amount 0.
 static void checkTestVectors(const std::vector<P08Dump> &p08, const std::vector<Rev2Import> &rev2)
 {
@@ -126,7 +126,7 @@ static void checkTestVectors(const std::vector<P08Dump> &p08, const std::vector<
         const char *name;
         std::vector<int> skipA;
     } V[] = {{1 * 128 + 126, 3 * 128 + 127, "A/D Test", {}}, {1 * 128 + 127, 3 * 128 + 125, "Filter Test", handEdits}};
-    // Sequential stacks all 16 Rev2 voices; this converter stacks the '08's 8, or 4 a layer.
+    // Hardware Rev2 import stacks all 16 Rev2 voices; this converter stacks the '08's 8, or 4 a layer.
     auto same = [](const Program &a, const Program &b, int l, int q) {
         if (q == L_UNI_MODE && b.layer[l][q] == 15)
             return a.layer[l][q] == (a.prog[G_LAYER_MODE] == LM_SINGLE ? 7 : 3);
@@ -149,7 +149,7 @@ static void checkTestVectors(const std::vector<P08Dump> &p08, const std::vector<
         diff += std::memcmp(a.seq[1].gated, b.seq[1].gated, sizeof a.seq[1].gated) != 0;
         CHECK(std::string(a.name) == v.name && std::string(b.name) == v.name, "%s: named '%s' and '%s'", v.name, a.name,
               b.name);
-        CHECK(diff == 0, "%s: %d fields differ from Sequential's conversion", v.name, diff);
+        CHECK(diff == 0, "%s: %d fields differ from the Rev2 conversion", v.name, diff);
     }
 }
 
