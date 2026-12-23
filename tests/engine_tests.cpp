@@ -4710,6 +4710,86 @@ int main(int argc, char **argv)
                 bCancelPeak = std::max(bCancelPeak, std::max(std::fabs(bL[i]), std::fabs(bR[i])));
             CHECK(bCancelPeak == 0.0f, "R2-4 cancelled pending Layer B still played: peak=%.6f", bCancelPeak);
         }
+
+        // R2-5: smooth release tail across 10 ms windows in Single, Stack, Split, and Unison modes.
+        {
+            constexpr int kWin = 480;
+            auto checkModeRelease = [](int layerMode, bool unisonOn) {
+                Program p;
+                programInit(p);
+                p.prog[G_LAYER_MODE] = (int16_t)layerMode;
+                p.prog[G_SPLIT_POINT] = 60;
+                int l = 0;
+                while (l < 2) {
+                    p.layer[l][L_O1_SHAPE] = SH_SAW;
+                    p.layer[l][L_O2_SHAPE] = SH_OFF;
+                    p.layer[l][L_OSC_MIX] = 0;
+                    p.layer[l][L_CUTOFF] = 127;
+                    p.layer[l][L_RESO] = 0;
+                    p.layer[l][L_FENV_AMT] = 127;
+                    p.layer[l][L_AATT] = 0;
+                    p.layer[l][L_ADEC] = 0;
+                    p.layer[l][L_ASUS] = 127;
+                    p.layer[l][L_AREL] = 42;
+                    p.layer[l][L_FX_ON] = 0;
+                    p.layer[l][L_UNISON] = unisonOn ? 1 : 0;
+                    p.layer[l][L_UNI_MODE] = 3;
+                    l++;
+                }
+                Engine e;
+                e.prepare(48000.0);
+                e.setProgram(p);
+                e.noteOn(48, 1.0f);
+                if (layerMode == LM_SPLIT)
+                    e.noteOn(72, 1.0f);
+                run(e, 12000);
+                std::vector<float> wL(kWin), wR(kWin);
+                auto nextWinRms = [&]() {
+                    e.render(wL.data(), wR.data(), kWin);
+                    double acc = 0.0;
+                    int idx = 0;
+                    while (idx < kWin) {
+                        const double lVal = (double)wL[(size_t)idx];
+                        const double rVal = (double)wR[(size_t)idx];
+                        acc += 0.5 * (lVal * lVal + rVal * rVal);
+                        idx++;
+                    }
+                    return (float)std::sqrt(acc / (double)kWin);
+                };
+                float prevRms = nextWinRms();
+                CHECK(prevRms > 0.02f, "R2-5 mode=%d uni=%d sustained RMS too low: %.5f",
+                      layerMode, (int)unisonOn, prevRms);
+                e.noteOff(48);
+                if (layerMode == LM_SPLIT)
+                    e.noteOff(72);
+                bool cliff = false;
+                bool steepStep = false;
+                bool sawDeepTail = false;
+                int w = 0;
+                while (w < 180) {
+                    const float curRms = nextWinRms();
+                    if (prevRms > 0.012589f && curRms < 3.1623e-5f)
+                        cliff = true;
+                    if (prevRms > 1e-3f && curRms < prevRms * 0.316f)
+                        steepStep = true;
+                    if (curRms > 0.0f && curRms < 5e-4f)
+                        sawDeepTail = true;
+                    prevRms = curRms;
+                    w++;
+                }
+                CHECK(!cliff && !steepStep, "R2-5 mode=%d uni=%d abrupt release cliff=%d steep=%d",
+                      layerMode, (int)unisonOn, (int)cliff, (int)steepStep);
+                CHECK(sawDeepTail, "R2-5 mode=%d uni=%d missed smooth deep tail (0 < rms < 5e-4)",
+                      layerMode, (int)unisonOn);
+                CHECK(e.voicesSounding() == 0 && prevRms < 1e-6f,
+                      "R2-5 mode=%d uni=%d did not reach idle silence (voices=%d endRms=%.3e)",
+                      layerMode, (int)unisonOn, e.voicesSounding(), prevRms);
+            };
+            checkModeRelease(LM_SINGLE, false);
+            checkModeRelease(LM_STACK, false);
+            checkModeRelease(LM_SPLIT, false);
+            checkModeRelease(LM_SINGLE, true);
+        }
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;

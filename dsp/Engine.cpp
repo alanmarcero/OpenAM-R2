@@ -1626,6 +1626,8 @@ void Engine::envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, flo
     if (e.st == ES_IDLE)
         return;
     e.v = clampf(e.v + (tgt - e.v) * k, 0.0f, 1.0f);
+    if (e.st == ES_REL && e.v < 1.5e-5f)
+        e.v = maxf(0.0f, e.v - 1.5e-5f * k);
     if (e.st == ES_ATT && e.v >= 0.9999f) {
         e.st = ES_DEC;
         envChunk(e, ei, v, P, &tgt, &k);
@@ -2156,7 +2158,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     if (nFast > 0 && !handedOff)
         std::memcpy(v.dst, slowDst, sizeof v.dst);
     /* finished: its amp envelope at its end, its key let go; with VCA LEVEL above 0 it drones on (Rev2 guide p.66) */
-    if (v.e[1].st == ES_REL && v.e[1].v < 3.2e-4f && !v.pend && P[L_VCA_LEVEL] == 0) {
+    if (v.e[1].st == ES_REL && v.e[1].v <= 0.0f && !v.pend && P[L_VCA_LEVEL] == 0) {
         for (auto &e : v.e) {
             e.v = 0.0f;
             e.st = ES_IDLE;
