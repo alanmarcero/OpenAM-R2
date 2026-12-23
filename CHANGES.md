@@ -3,6 +3,10 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.2
+- Default Unison Model to `Analog (60% detune)`, add direct front-panel Unison controls (`UNISON`, `POLY`, `ANALOG`, `VOICES`, `DETUNE`, `SPREAD`), and remove manufacturer brand names across UI and docs.
+- Smooth per-sample envelope release tails below `-96 dB` without chunk cutoff.
+
 ## 0.3.0
 - Commercial suite upgrade: lock-free RT safety, MIDI fixes, multi-out buses, suite UI, and CLAP format.
 - Guard mono multi-bus audio, preserve locked master section on state restore, use keyboardState.reset() on panic/reset, fix WAV overwrite and Linux config path, and add CLAP to macOS .pkg.
