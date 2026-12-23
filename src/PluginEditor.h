@@ -59,6 +59,7 @@ public:
     void valueTurn(int d);
     void touch(int layerIdx, int p);                 /* a layer's parameter in hand */
     void touchGlobal(juce::RangedAudioParameter *);
+    void showStatus(const juce::String &title, const juce::String &val);
     void entryMenu(juce::Rectangle<int> screen);    /* the current line's choices, as a menu */
     void programMenu(juce::Rectangle<int> screen);
     void stepProgram(int d);                         /* the next or the previous program, wrapping at both ends */
@@ -80,6 +81,7 @@ public:
     int lfoSel = 0, modSlot = 0, track = 0, step = 0;
     int shownLayer = 0, shownParam = -1;
     juce::RangedAudioParameter *shownGlobal = nullptr;
+    juce::String statusTitle, statusValue;
     juce::Component *oledView = nullptr;
 
     /* the hand-drawn parts poll what they show, and repaint when it changed */

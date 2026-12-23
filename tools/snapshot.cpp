@@ -15,11 +15,14 @@
 #include "BinaryData.h"
 #include "P08Program.h"
 #include "P08Syx.h"
+#include "PanelDialog.h"
 #include "PatchFolderIO.h"
 #include <filesystem>
 #include <set>
+#if !defined(_WIN32)
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 static int fails = 0;
 static void check(bool ok, const char *what)
@@ -28,6 +31,7 @@ static void check(bool ok, const char *what)
     fails += ok ? 0 : 1;
 }
 
+#if !defined(_WIN32)
 /* JUCE's home is NSHomeDirectory(), which follows CFFIXED_USER_HOME, not HOME: the tool runs itself again in a new
  * home in TMPDIR, then removes it */
 static int inOwnHome(char **argv)
@@ -49,6 +53,7 @@ static int inOwnHome(char **argv)
     std::filesystem::remove_all(dir);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
+#endif
 
 static bool sameParams(const rv::Program &a, const rv::Program &b)
 {
@@ -93,9 +98,24 @@ static std::vector<long> state(ReevesProcessor &proc, const ReevesPanel &panel)
 
 int main(int argc, char **argv)
 {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if !defined(_WIN32)
     if (std::getenv("CFFIXED_USER_HOME") == nullptr)
         return inOwnHome(argv);
+#endif
     juce::ScopedJuceInitialiser_GUI gui;
+#if defined(_WIN32)
+    const juce::File winTmpRoot = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                      .getChildFile("OpenAMR2Shot-" + juce::String::toHexString(
+                                                                          juce::Random::getSystemRandom().nextInt64()));
+    const juce::File winDocs = winTmpRoot.getChildFile("Documents");
+    winDocs.createDirectory();
+    pdlg::setTestRoot(winDocs);
+    struct CleanTmp {
+        juce::File dir;
+        ~CleanTmp() { dir.deleteRecursively(); }
+    } cleanTmp{winTmpRoot};
+#endif
     juce::String out = argc > 1 ? argv[1] : "shot.png";
     juce::StringArray words;
     std::vector<double> num;
@@ -135,6 +155,14 @@ int main(int argc, char **argv)
         block(m);
         pump();
     };
+    auto record = [&](int l, int note) {   /* a one-step poly sequence on layer l, through RECORD */
+        proc.command(ReevesProcessor::C_RECORD, l, 0, 0, 1);
+        send({juce::MidiMessage::noteOn(1, note, (juce::uint8)100), juce::MidiMessage::noteOff(1, note)});
+        proc.command(ReevesProcessor::C_RECORD, l, 0, 0, 0);
+        send({});
+    };
+    const bool shotOnly = words.contains("shot");
+    if (!shotOnly) {
     {
         float peak = 0.0f;
         for (int b = 0; b < 200; b++) {
@@ -289,7 +317,11 @@ int main(int argc, char **argv)
     };
     {
         /* a zipped bank with a text file, and a MIDI file of two dumps */
+#if defined(_WIN32)
+        const auto src = winTmpRoot.getChildFile("import");
+#else
         const auto src = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("import");
+#endif
         src.createDirectory();
         const juce::MemoryBlock text("notes", 5);
         juce::ZipFile::Builder zip;
@@ -509,12 +541,6 @@ int main(int argc, char **argv)
         check(bright > 1.5f * held && std::abs(back / held - 1.0f) < 0.02f,
               "CC 74 at 127 opens the filter, and CC 121 closes it again");
     }
-    auto record = [&](int l, int note) {   /* a one-step poly sequence on layer l, through RECORD */
-        proc.command(ReevesProcessor::C_RECORD, l, 0, 0, 1);
-        send({juce::MidiMessage::noteOn(1, note, (juce::uint8)100), juce::MidiMessage::noteOff(1, note)});
-        proc.command(ReevesProcessor::C_RECORD, l, 0, 0, 0);
-        send({});
-    };
     {
         /* a program change while PLAY runs (Rev2 UG 1.2.4 p.46): PLAY goes on, in both layers of a STACK */
         proc.loadBasicProgram();
@@ -751,6 +777,7 @@ int main(int argc, char **argv)
         check(outNotes > 0, "arpeggiator emits MIDI Note-On events on plugin MIDI output");
     }
     std::printf("host checks: %d failed\n", fails);
+    }
 
     if (num.size() > 2)                          /* (after the host checks, which leave layer A) */
         proc.editLayer = (int)num[2];
@@ -766,6 +793,7 @@ int main(int argc, char **argv)
         kept.push_back(q->getValue());
     const int keptLayer = proc.editLayer;
     const int picks[4] = {panel->lfoSel, panel->modSlot, panel->track, panel->step};
+    if (!shotOnly) {
     {
         /* PREV from the first program goes round to the last, NEXT back to the first; NEXT held repeats */
         auto *prev = panel->findChildWithID("PREV");
@@ -849,6 +877,19 @@ int main(int argc, char **argv)
         std::printf("  %d of %d parameters have a control that moves them\n", (int)(nParams - missing), (int)nParams);
         check(missing == 0 && nParams == 2 * rv::NLAYER + rv::NPROGRAM + 5,
               "every parameter (both layers', the program's three, the plugin's five) has a control");
+        auto *analogBtn = panel->findChildWithID("ANALOG");
+        check(analogBtn != nullptr, "top-strip ANALOG unison button exists");
+        if (analogBtn != nullptr) {
+            const int startModel = proc.extendedSettings.rt.unisonModel;
+            press(*analogBtn, false, {});
+            const int m1 = proc.extendedSettings.rt.unisonModel;
+            press(*analogBtn, false, {});
+            const int m2 = proc.extendedSettings.rt.unisonModel;
+            press(*analogBtn, false, {});
+            const int m3 = proc.extendedSettings.rt.unisonModel;
+            check(startModel == 1 && m1 == 2 && m2 == 0 && m3 == 1,
+                  "ANALOG button cycles Analog 60% -> Analog Full -> Classic -> Analog 60%");
+        }
         auto *pw = panel->findChildWithID("wheel:pitch");
         auto *mw = panel->findChildWithID("wheel:mod");
         auto *kb = panel->findChildWithID("keyboard:rev2");
@@ -994,6 +1035,7 @@ int main(int argc, char **argv)
         check(toggles, "with PLAY off, a click on RECORD turns recording on, and the next click turns it off");
     }
     std::printf("host and editor checks: %d failed\n", fails);
+    }
     /* (the checks undone: the parameters, the program, the layer, the LFO, mod slot, track and step picked, the
      * display's line) */
     for (int i = 0; i < params.size(); i++)
@@ -1006,6 +1048,8 @@ int main(int argc, char **argv)
     panel->step = picks[3];
     panel->shownParam = -1;
     panel->shownGlobal = nullptr;
+    panel->statusTitle.clear();
+    panel->statusValue.clear();
     panel->openPage(ReevesPanel::P_HOME);
     if (num.size() > 3)
         panel->openPage((ReevesPanel::Page)(int)num[3], num.size() > 4 ? (int)num[4] : 0);

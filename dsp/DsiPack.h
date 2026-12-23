@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 Alan Marcero (OpenAM-R2) */
-// DSI's packed SysEx data, as the Prophet '08 and the Rev2 send programs: each 8 bytes on the wire carry 7 bytes,
+// 7-to-8-byte packed SysEx data, as the Prophet '08 and the Rev2 send programs: each 8 bytes on the wire carry 7 bytes,
 // and the first of the 8 holds the top bits of the 7 after it (bit k for the k-th byte).
 #pragma once
 #include <cstddef>

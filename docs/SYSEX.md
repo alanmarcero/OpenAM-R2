@@ -10,25 +10,25 @@ The code is `dsp/DsiPack.h` (packing), `dsp/P08Syx.cpp` (the '08's dumps) and `d
 |---|---|
 | '08 manual | Prophet '08 Operation Manual 1.3: the program table (pp.45-49) and the SysEx pages (pp.51-54) |
 | Rev2 guide | Prophet Rev2 User's Guide 1.2.4: the NRPN table (pp.91-94) and the SysEx pages (pp.95-98) |
-| Tetra manual | DSI Tetra Operation Manual 1.3, the '08's sibling with the same 384-byte program |
+| Tetra manual | Tetra Operation Manual 1.3, the '08's sibling with the same 384-byte program |
 | OS 2.3 | the '08 Keyboard and Module OS 2.3 ReadMe files |
-| Edisyn | Edisyn's editors for both synths: `DSIProphet08.java`, `SequentialProphetRev2.java` |
-| KnobKraft | KnobKraft Orm: `DSI_Prophet_08.py`, `Rev2Patch.cpp`, `Rev2.cpp` and its Rev2 init dump |
+| Edisyn | Edisyn's open-source editors for Prophet '08 and Prophet Rev2 |
+| KnobKraft | KnobKraft Orm's Prophet '08 and Rev2 patch definitions and Rev2 init dump |
 | shimpe | sc-prophet-rev2: `ScProphetRev2.sc`, `NrpnTable.sc` |
 | Patch Base | Patch Base's Rev2 tables: `program.csv`, `fx-sync-times.csv` |
-| forum 2056 | Sequential forum, "Analyzing the REV2 SysEx structure" (2017-2018) |
-| forum 2712 | Sequential forum, "Differences when importing P'08 programs" |
+| forum 2056 | user forum, "Analyzing the REV2 SysEx structure" (2017-2018) |
+| forum 2712 | user forum, "Differences when importing P'08 programs" |
 | Alan's bank | `presets/Alan-M_Prophet_08_Patches_rev4.syx`: 128 '08 program dumps |
-| '08 factory | Sequential's `Prophet_08_Programs_v1.0.syx`: 256 '08 program dumps |
-| Rev2 factory | Sequential's `Rev2_Programs_v1.0.syx`: 512 Rev2 program dumps |
+| '08 factory | `Prophet_08_Programs_v1.0.syx`: 256 '08 program dumps |
+| Rev2 factory | `Rev2_Programs_v1.0.syx`: 512 Rev2 program dumps |
 
-Sequential's two banks are not in the repo. The tests take their paths as arguments and skip what is missing.
+The two hardware factory banks are not in the repo. The tests take their paths as arguments and skip what is missing.
 
 An '08 field counts as known when the '08 manual's table and an editor written against a real '08 (Edisyn,
-KnobKraft) agree on it, or when a test vector shows it. Sequential never published the Rev2's byte layout, so a
+KnobKraft) agree on it, or when a test vector shows it. The Rev2's byte layout was never published officially, so a
 Rev2 field counts as known when two of the three editors agree on it.
 
-The test vectors are two '08 factory programs that Sequential converted into Rev2 factory programs: A/D Test ('08
+The test vectors are two '08 factory programs that were converted into Rev2 factory programs: A/D Test ('08
 bank 1 program 126, Rev2 bank 3 program 127) and Filter Test ('08 1/127, Rev2 3/125). Filter Test's layer A also
 carries hand edits that no rule makes: a mono delay (mix 50, parameters 85 and 0) and LFO 1 at frequency 41, square,
 to Pan, with amount 0.
@@ -125,7 +125,7 @@ B on 5-8. Split plays A below the split point on voices 1-4 and B above it on 5-
 ### Where the '08 manual is wrong or silent
 
 - The table swaps 95 and 96. Byte 96 holds 5 in 306 of the 768 layers of both banks and byte 95 never exceeds 4.
-  Edisyn notes "The Prophet documentation has these two backwards, as verified by Sequential". The test vectors
+  Edisyn notes that the Prophet '08 documentation swaps these two offsets. The test vectors
   agree: 96 = 4 arrives on the Rev2 as key mode last, and 95 = 2 as unison.
 - LFO amount: the text says 0-100; the table, Edisyn and the data say 0-127.
 - Arpeggiator mode: the table gives 0-3, but the text lists 15 modes and OS 2.3 changed the mode list. The Tetra
@@ -138,8 +138,8 @@ B on 5-8. Split plays A below the split point on voices 1-4 and B above it on 5-
 ## The Rev2 program: 2046 bytes
 
 Layer A uses bytes 0-1023 and layer B adds 1024. KnobKraft, Edisyn and shimpe agree on every offset that two or more
-of them name, and every named field holds an in-range value in all 512 factory programs. A Sequential staff member
-wrote that OS updates put new parameters into unused bytes and never move old ones (forum 2056).
+of them name, and every named field holds an in-range value in all 512 factory programs. Hardware firmware notes
+indicate that OS updates put new parameters into unused bytes and never move old ones (forum 2056).
 
 | Bytes | Field | Values |
 |---|---|---|
@@ -242,7 +242,7 @@ How an '08 layer becomes Rev2 bytes, with the evidence. Alan's column counts lay
 | osc shape 4-103 | shape, shape mod | 4 with shape mod = value - 4 | three edited factory programs, Edisyn's converter | 224 oscillators |
 | osc shape 2, 3 | shape | by name: triangle 3, saw/tri 2 | both lists, Edisyn's converter; three edited factory layers keep 2 as 2 | 20 use 2, 6 use 3 |
 | slop 0-5 | slop 0-127 | doubled | test vectors (5 becomes 10), Edisyn's converter, forum 2712 | 210 layers above 0 |
-| unison mode (95) | unison mode (124), detune (208) | 0 becomes (0, 0); m becomes (7, m - 1), or (3, m - 1) in a stack or split: the '08's 8 voices, 4 a layer | test vectors (0, 2), one edited factory program (3); 1 and 4 estimated. Sequential's conversion writes 15, all 16 Rev2 voices | 44 layers have unison on |
+| unison mode (95) | unison mode (124), detune (208) | 0 becomes (0, 0); m becomes (7, m - 1), or (3, m - 1) in a stack or split: the '08's 8 voices, 4 a layer | test vectors (0, 2), one edited factory program (3); 1 and 4 estimated. Hardware Rev2 import writes 15, all 16 Rev2 voices | 44 layers have unison on |
 | key mode (96) | key mode (122) | by name: 0, 1, 2, 3, 4, 5 become 0, 3, 1, 4, 2, 5 | both lists, test vectors (4), edited factory programs (5) | uses 0, 4, 5 |
 | destinations 0-43 | destinations | 0-5 unchanged, 6-43 plus one | test vectors, both lists | highest is 39 |
 | Seq Slew | 53 | by name | estimated | unused |
@@ -308,5 +308,5 @@ the gated sequencer on, synced LFOs, arp modes above 3 and Seq Slew, then dump t
 - '08 unison modes 1 and 4. Best estimate: (15, 0) and (15, 3).
 - The '08's Seq Slew number, its arp modes above 3, and its synced LFO frequencies on the Rev2.
 - The gated sequencer switched on. Best estimate: 137 = 1, 139 = 0. One layer of Alan's bank needs it.
-- Rev2 bytes 125-129, 233, 234 and 255. Sequential's staff say they send the offset list on request.
+- Rev2 bytes 125-129, 233, 234 and 255.
 - The Rev2 global dump's encoding.

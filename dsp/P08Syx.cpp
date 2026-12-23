@@ -8,7 +8,7 @@ namespace rv
 {
 namespace
 {
-constexpr uint8_t DSI = 0x01, PROPHET08 = 0x23, PROGRAM_DUMP = 0x02, EDIT_BUFFER_DUMP = 0x03;
+constexpr uint8_t MFG_ID = 0x01, PROPHET08 = 0x23, PROGRAM_DUMP = 0x02, EDIT_BUFFER_DUMP = 0x03;
 constexpr size_t PACKED = 439;
 } // namespace
 
@@ -23,7 +23,7 @@ std::vector<P08Dump> p08ReadSyx(const uint8_t *data, size_t size)
         const size_t length = (size_t)(stop - at) + 1;
         const bool isProgram = length == PACKED + 7 && at[3] == PROGRAM_DUMP;
         const bool isEditBuffer = length == PACKED + 5 && at[3] == EDIT_BUFFER_DUMP;
-        if (at[1] == DSI && at[2] == PROPHET08 && (isProgram || isEditBuffer)) {
+        if (at[1] == MFG_ID && at[2] == PROPHET08 && (isProgram || isEditBuffer)) {
             const uint8_t *packed = at + (isProgram ? 6 : 4);
             const auto raw = dsiUnpack(packed, PACKED);
             P08Dump dump;
@@ -42,7 +42,7 @@ std::vector<P08Dump> p08ReadSyx(const uint8_t *data, size_t size)
 std::vector<uint8_t> p08WriteSyx(const P08Dump &dump)
 {
     const bool isEditBuffer = dump.number < 0;
-    std::vector<uint8_t> out{0xF0, DSI, PROPHET08, isEditBuffer ? EDIT_BUFFER_DUMP : PROGRAM_DUMP};
+    std::vector<uint8_t> out{0xF0, MFG_ID, PROPHET08, isEditBuffer ? EDIT_BUFFER_DUMP : PROGRAM_DUMP};
     if (!isEditBuffer) {
         out.push_back((uint8_t)(dump.bank & 0x7F));
         out.push_back((uint8_t)(dump.number & 0x7F));

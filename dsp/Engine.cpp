@@ -842,7 +842,7 @@ void Engine::assignRoles(int l, int note, int base, const int *indices, int coun
 {
     const int16_t *P = L_[l].P;
     const bool freeRun = unison.model && count > 1 && !(P[L_O1_RESET] && P[L_O2_RESET]);
-    bool select = freeRun && count >= 4 && !P[L_GLIDE] && !P[L_SYNC] && !P[L_O1_RESET]
+    bool select = freeRun && count >= 2 && !P[L_GLIDE] && !P[L_SYNC] && !P[L_O1_RESET]
                   && P[L_O1_KEY] && P[L_O1_SHAPE] != SH_OFF && P[L_OSC_MIX] < 40 && !P[L_AUDIOMOD];
     const double p1 = static_cast<double>(note + P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01;
     const double p2 = static_cast<double>(note + P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01;
@@ -1743,7 +1743,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
     bool pole4 = P[L_POLE4] != 0;
-    const bool analog = unison.model && v.uniCount >= 4 && !(P[L_O1_RESET] && P[L_O2_RESET]);
+    const bool analog = unison.model && v.uniCount >= 2 && !(P[L_O1_RESET] && P[L_O2_RESET]);
     const float dispersion = analog ? vintageDriftScale * unison.vintage : vintageDriftScale;
     const float uniGain = v.uniCount > 1 ? 1.0f / std::sqrt((float)v.uniCount) : 1.0f;
     const float calGainScaled = 1.0f + (v.calGain - 1.0f) * dispersion;
@@ -2114,12 +2114,34 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         /* PA397 on-chip DCO-to-VCA oscillator bleed (~-90 dB, preserving 24 dB/oct filter stopband) */
         y += 3e-5f * rawOsc;
 
-        if (filterBody)
+        float yLow = 0.0f;
+        const bool splitLow = filterBody && v.uniCount == 2 && std::fabs(uniPanOff) > 1e-6f;
+        if (splitLow)
+            y = v.body.processSplit(y, yLow);
+        else if (filterBody)
             y = v.body.process(y);
         float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);
         if (cur[SM_BASE] > 0.0f && v.fade < 1.0f)
             amp *= v.fade;
-        float out = vcaSat(y * amp * (cur[SM_PGM] * (1.0f / VOICE_GAIN))) * (VOICE_GAIN * 0.9f);
+        const float gainScale = amp * (cur[SM_PGM] * (1.0f / VOICE_GAIN));
+        if (splitLow) {
+            const float outHi = vcaSat(y * gainScale) * (VOICE_GAIN * 0.9f);
+            const float outLo = vcaSat(yLow * gainScale) * (VOICE_GAIN * 0.9f);
+            v.lastOut = outHi + outLo;
+            const float p0 = cur[SM_PAN];
+            if (std::fabs(p0 - cachedPan) > 1e-6f) {
+                const float th = (p0 + 1.0f) * (PI * 0.25f);
+                gl = std::cos(th) * 1.41421356f;
+                gr = std::sin(th) * 1.41421356f;
+                cachedPan = p0;
+            }
+            const float pLo = clampf(p0 - uniPanOff, -1.0f, 1.0f);
+            const float thLo = (pLo + 1.0f) * (PI * 0.25f);
+            Lo[s] += outHi * gl + outLo * (std::cos(thLo) * 1.41421356f);
+            Ro[s] += outHi * gr + outLo * (std::sin(thLo) * 1.41421356f);
+            continue;
+        }
+        float out = vcaSat(y * gainScale) * (VOICE_GAIN * 0.9f);
         v.lastOut = out;
         float p0 = cur[SM_PAN];
         if (std::fabs(p0 - cachedPan) > 1e-6f) {

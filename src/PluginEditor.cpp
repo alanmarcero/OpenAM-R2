@@ -389,8 +389,13 @@ public:
         }
     }
     std::function<juce::RangedAudioParameter *()> param;   /* (its parameter, for the host's menu) */
+    std::function<void(juce::Component &)> onContextMenu;
     void mouseDown(const juce::MouseEvent &e) override
     {
+        if (onContextMenu && isMenuTrigger(e)) {
+            onContextMenu(*this);
+            return;
+        }
         if (ccMenu(*this, e, param))
             return;
         down = true;
@@ -1203,7 +1208,7 @@ public:
             }
         }
 
-        // Classic Sequential crimson keybed felt strip & top overhang shadow
+        // Crimson keybed felt strip & top overhang shadow
         g.setColour(Colour(0xff6b0d14));
         g.fillRect(0.0f, 0.0f, w, 5.0f);
         g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.68f), 0.0f, 3.0f, Colours::transparentBlack, 0.0f, 18.0f, false));
@@ -1563,6 +1568,11 @@ private:
     }
     void what(juce::String &name, juce::String &val) const
     {
+        if (panel.statusTitle.isNotEmpty()) {
+            name = panel.statusTitle;
+            val = panel.statusValue;
+            return;
+        }
         if (panel.shownGlobal) {
             name = panel.shownGlobal->getName(30);
             val = panel.shownGlobal->getCurrentValueAsText();
@@ -1585,7 +1595,8 @@ private:
         juce::String s;
         s << (int)panel.page << "|" << panel.item << "|" << panel.modSlot << "|" << l << "|" << proc.getCurrentProgram()
           << "|" << (int)std::lround(proc.bpmNow.load()) << "|" << (int)proc.compare << "|" << panel.shownParam << "|"
-          << panel.shownLayer << "|" << (int)(panel.shownGlobal != nullptr);
+          << panel.shownLayer << "|" << (int)(panel.shownGlobal != nullptr) << "|" << panel.statusTitle << "|"
+          << panel.statusValue;
         juce::String n, v;
         if (panel.page == Panel::P_HOME) {
             what(n, v);
@@ -1632,7 +1643,7 @@ Panel::ReevesPanel(ReevesProcessor &p) : proc(p)
     /* (the snapshot tool finds a button by its parameter's "key", else by its printed name) */
     for (auto &c : parts)
         if (auto *b = dynamic_cast<Btn *>(c.get()))
-            b->setComponentID(b->param ? "key" : b->label);
+            b->setComponentID(b->param && b->label != "Edit Layer B" ? "key" : b->label);
     showView(0);
     startTimerHz(30);
 }
@@ -1686,6 +1697,8 @@ juce::String Panel::valueText(int l, int p, int v) const
 
 void Panel::touch(int l, int p)
 {
+    statusTitle.clear();
+    statusValue.clear();
     shownLayer = l;
     shownParam = p;
     shownGlobal = nullptr;
@@ -1694,7 +1707,16 @@ void Panel::touch(int l, int p)
 }
 void Panel::touchGlobal(juce::RangedAudioParameter *p)
 {
+    statusTitle.clear();
+    statusValue.clear();
     shownGlobal = p;
+    if (page != P_STEPS && page != P_POLYREC)
+        page = P_HOME;
+}
+void Panel::showStatus(const juce::String &title, const juce::String &val)
+{
+    statusTitle = title;
+    statusValue = val;
     if (page != P_STEPS && page != P_POLYREC)
         page = P_HOME;
 }
@@ -2210,7 +2232,8 @@ void Panel::build()
     auto isOn = [this](int p) { return [this, p] { return proc.value(layer(), p) != 0; }; };
     auto glob = [this](const char *id) { return proc.apvts.getParameter(id); };
 
-    /* the top strip: MASTER VOLUME; MODULATION; DETUNE and VOICES; RATE/TIME, GLIDE, UNISON, HOLD */
+    /* the top strip: MASTER VOLUME; MODULATION; UNISON (VOICES, DETUNE, SPREAD / UNISON, POLY, ANALOG);
+     * RATE/TIME and GLIDE; MISC PARAMS and HOLD */
     {
         auto *k = add<Knob>(Pt(18.7f, 33.5f), [glob] { return glob("volume"); },
                             [this](juce::RangedAudioParameter *q) { touchGlobal(q); });
@@ -2223,29 +2246,24 @@ void Panel::build()
                     entryMenu(oledView->getScreenBounds());
             };
         };
-        button(51.45f, 24.8f, false, "ASSIGN SRC", modPick(MOD_SRC), [this] { return page == P_MOD && item == 1; })
+        button(44.0f, 24.8f, false, "ASSIGN SRC", modPick(MOD_SRC), [this] { return page == P_MOD && item == 1; })
             ->param = [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_SRC); };
-        button(51.45f, 50.2f, false, "ASSIGN DEST", modPick(MOD_DST), [this] { return page == P_MOD && item == 2; })
+        button(44.0f, 50.2f, false, "ASSIGN DEST", modPick(MOD_DST), [this] { return page == P_MOD && item == 2; })
             ->param = [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_DST); };
-        add<Knob>(Pt(82.05f, 24.8f), [this](int d) {
+        add<Knob>(Pt(67.5f, 24.8f), [this](int d) {
             modSlot = juce::jlimit(0, 7, modSlot + d);
             openPage(P_MOD, 0);
         })->label = "SELECT";
         add<Knob>(
-            Pt(82.05f, 50.2f),
+            Pt(67.5f, 50.2f),
             [this]() -> juce::RangedAudioParameter * { return proc.lp(layer(), L_MOD1 + modSlot * MOD_N + MOD_AMT); },
             [this](juce::RangedAudioParameter *) { openPage(P_MOD, 3); })
             ->label = "AMOUNT";
-        knob(101.0f, 22.5f, L_UNI_DETUNE, std::nullopt, "DETUNE");
-        knob(101.0f, 50.2f, L_UNI_MODE, std::nullopt, "VOICES");
-        auto *rt = knob(123.5f, 22.2f, L_O1_GLIDE, Scale::plain, "RATE/TIME");
-        rt->labelDrop = 9.3f;
-        rt->afterSet = [this](int v) {
-            if (auto *q = proc.lp(layer(), L_O2_GLIDE))
-                q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(LAYER[L_O2_GLIDE].lo, LAYER[L_O2_GLIDE].hi, v)));
-        };
-        button(152.0f, 22.5f, true, "GLIDE", toggle(L_GLIDE), isOn(L_GLIDE))->param = P(L_GLIDE);
-        button(123.5f, 50.2f, true, "UNISON",
+
+        knob(89.5f, 24.8f, L_UNI_MODE, std::nullopt, "VOICES");
+        knob(109.5f, 24.8f, L_UNI_DETUNE, std::nullopt, "DETUNE");
+        knob(129.5f, 24.8f, L_UNI_WIDTH, std::nullopt, "SPREAD");
+        button(89.5f, 50.2f, true, "UNISON",
                [this] {
                    int l = layer();
                    bool on = proc.value(l, L_UNISON) != 0;
@@ -2256,16 +2274,81 @@ void Panel::build()
                },
                isOn(L_UNISON))
             ->param = P(L_UNISON);
+        button(109.5f, 50.2f, true, "POLY", toggle(L_UNI_POLY), isOn(L_UNI_POLY))->param = P(L_UNI_POLY);
+        auto unisonModelText = [](int m) -> const char * {
+            if (m == 1)
+                return "Analog 60%";
+            if (m == 2)
+                return "Analog Full";
+            return "Classic";
+        };
+        auto *analogBtn = button(
+            129.5f, 50.2f, true, "ANALOG",
+            [this, unisonModelText] {
+                auto es = proc.extendedSettings;
+                const int cur = es.rt.unisonModel;
+                es.rt.unisonModel = cur == 1 ? 2 : (cur == 2 ? 0 : 1);
+                proc.applyExtendedSettings(es);
+                showStatus("Unison Model", unisonModelText(es.rt.unisonModel));
+            },
+            [this] { return proc.extendedSettings.rt.unisonModel != 0; });
+        analogBtn->onContextMenu = [this, unisonModelText](juce::Component &anchor) {
+            const auto &rt = proc.extendedSettings.rt;
+            juce::PopupMenu m;
+            m.addSectionHeader("UNISON MODEL");
+            m.addItem(1, "Analog 60%", true, rt.unisonModel == 1);
+            m.addItem(2, "Analog Full", true, rt.unisonModel == 2);
+            m.addItem(3, "Classic", true, rt.unisonModel == 0);
+            m.addSeparator();
+            static constexpr int kSteps[5] = {0, 25, 50, 75, 100};
+            juce::PopupMenu bodySub, vintSub;
+            const int bodyPct = (int)std::lround(rt.unisonBody * 100.0f);
+            const int vintPct = (int)std::lround(rt.unisonVintage * 100.0f);
+            for (int i = 0; i < 5; ++i) {
+                bodySub.addItem(100 + i, juce::String(kSteps[i]) + "%", true, std::abs(bodyPct - kSteps[i]) <= 12);
+                vintSub.addItem(200 + i, juce::String(kSteps[i]) + "%", true, std::abs(vintPct - kSteps[i]) <= 12);
+            }
+            m.addSubMenu("Body (" + juce::String(bodyPct) + "%)", bodySub);
+            m.addSubMenu("Vintage (" + juce::String(vintPct) + "%)", vintSub);
+            juce::Component::SafePointer<Panel> self(this);
+            m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(anchor.getScreenBounds()).withMinimumWidth(180),
+                            [self, unisonModelText](int r) {
+                                if (!self || r <= 0)
+                                    return;
+                                static constexpr int kPct[5] = {0, 25, 50, 75, 100};
+                                auto es = self->proc.extendedSettings;
+                                if (r >= 1 && r <= 3) {
+                                    es.rt.unisonModel = r == 1 ? 1 : (r == 2 ? 2 : 0);
+                                    self->proc.applyExtendedSettings(es);
+                                    self->showStatus("Unison Model", unisonModelText(es.rt.unisonModel));
+                                } else if (r >= 100 && r < 105) {
+                                    es.rt.unisonBody = (float)kPct[r - 100] * 0.01f;
+                                    self->proc.applyExtendedSettings(es);
+                                    self->showStatus("Unison Body", juce::String(kPct[r - 100]) + "%");
+                                } else if (r >= 200 && r < 205) {
+                                    es.rt.unisonVintage = (float)kPct[r - 200] * 0.01f;
+                                    self->proc.applyExtendedSettings(es);
+                                    self->showStatus("Unison Vintage", juce::String(kPct[r - 200]) + "%");
+                                }
+                            });
+        };
+
+        auto *rt = knob(154.5f, 22.2f, L_O1_GLIDE, Scale::plain, "RATE/TIME");
+        rt->labelDrop = 9.3f;
+        rt->afterSet = [this](int v) {
+            if (auto *q = proc.lp(layer(), L_O2_GLIDE))
+                q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(LAYER[L_O2_GLIDE].lo, LAYER[L_O2_GLIDE].hi, v)));
+        };
+        button(154.5f, 50.2f, true, "GLIDE", toggle(L_GLIDE), isOn(L_GLIDE))->param = P(L_GLIDE);
         button(
-            152.0f, 50.2f, true, "HOLD",
+            183.5f, 50.2f, true, "HOLD",
             [this] { proc.command(ReevesProcessor::C_HOLD, 0, 0, 0, proc.holdNow.load() ? 0 : 1); },
             [this] { return proc.holdNow.load(); });
     }
     /* the display: MISC PARAMS, PARAMETER and VALUE, the OLED, PROGRAM and BANK */
     {
-        button(181.0f, 36.5f, true, "MISC PARAMS", [this] { openPage(page == P_MISC ? P_HOME : P_MISC); },
-               [this] { return page == P_MISC; })
-            ->labelAt.y = 5.8f;
+        button(183.5f, 22.5f, true, "MISC PARAMS", [this] { openPage(page == P_MISC ? P_HOME : P_MISC); },
+               [this] { return page == P_MISC; });
         add<Knob>(Pt(212.35f, 22.5f), [this](int d) { parameterTurn(d); })->label = "PARAMETER";
         add<Knob>(Pt(212.35f, 50.2f), [this](int d) { valueTurn(d); })->label = "VALUE";
         oledView = add<Oled>(*this);
@@ -2728,7 +2811,7 @@ const Print PRINT[] = {
     {"AC In", Role::jack, 436.8f, 2.55f},        {"On/Off", Role::jack, 468.2f, 2.55f},
     {"1", Role::numeral, 10.8f, 74.38f},         {"2", Role::numeral, 10.8f, 88.38f},
     {"3", Role::numeral, 10.8f, 102.38f},        {"4", Role::numeral, 10.8f, 116.38f},
-    {"show", Role::small, 181.0f, 28.4f},        {"rest", Role::small, 246.1f, 75.03f},
+    {"show", Role::small, 183.5f, 14.4f},        {"rest", Role::small, 246.1f, 75.03f},
     {"tie", Role::small, 246.1f, 102.63f},       {"Poly Seq", Role::small, 209.6f, 107.16f},
     {"Only", Role::small, 209.6f, 111.22f}};
 constexpr float TOP_STRIP = 62.0f;   /* (the pages differ under it) */
@@ -2792,10 +2875,16 @@ void Panel::paintBackground(juce::Graphics &g)
         if (view == 0 || p.top < TOP_STRIP)
             drawPrint(g, p.text, p.role, {p.x, p.top});
     {
-        const auto gap = titleGap({43.5f, 14.5f, 45.5f, 0.0f}, "MODULATION");
-        drawRule(g, {43.5f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
-        drawRule(g, {gap.getEnd(), 14.5f}, {89.0f, 14.5f}, 0.9f);
-        drawPrint(g, "MODULATION", Role::title, {66.25f, 13.0f});
+        const auto gap = titleGap({35.0f, 14.5f, 40.0f, 0.0f}, "MODULATION");
+        drawRule(g, {35.0f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
+        drawRule(g, {gap.getEnd(), 14.5f}, {75.0f, 14.5f}, 0.9f);
+        drawPrint(g, "MODULATION", Role::title, {55.0f, 13.0f});
+    }
+    {
+        const auto gap = titleGap({80.5f, 14.5f, 58.0f, 0.0f}, "UNISON");
+        drawRule(g, {80.5f, 14.5f}, {gap.getStart(), 14.5f}, 0.9f);
+        drawRule(g, {gap.getEnd(), 14.5f}, {138.5f, 14.5f}, 0.9f);
+        drawPrint(g, "UNISON", Role::title, {109.5f, 13.0f});
     }
     if (view > 0) {
         const auto tray = snapped(g, {6.6f, 62.6f, 478.5f, 11.4f});

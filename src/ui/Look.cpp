@@ -493,7 +493,7 @@ void drawKeyboardDeck(juce::Graphics &g, juce::Rectangle<float> pitchSlot, juce:
     g.fillRect(snapped(g, {0.6f, deck.getBottom() - 0.35f, FACE_W - 1.2f, 0.35f}));
     g.fillRect(snapped(g, {FACE_W - 0.3f, deck.getY() + 0.6f, 0.3f, deck.getHeight() - 1.2f}));
 
-    // Subtle Sequential left-hand wheel bay plate & clean white silkscreened center/range ticks
+    // Subtle left-hand wheel bay plate & clean white silkscreened center/range ticks
     const auto bay = snapped(g, {5.2f, deck.getY() + 3.2f, 57.6f, deck.getHeight() - 6.8f});
     g.setColour(Colours::black.withAlpha(0.22f));
     g.fillRoundedRectangle(bay, 1.4f);
@@ -510,7 +510,7 @@ void drawKeyboardDeck(juce::Graphics &g, juce::Rectangle<float> pitchSlot, juce:
         g.fillRect(snapped(g, {modSlot.getRight() + 1.1f, y - 0.22f, fy == 0.5f ? 1.4f : 2.0f, 0.44f}));
     }
 
-    // Authentic Sequential Saira Bold wheel legends directly beneath each slot
+    // Saira Bold wheel legends directly beneath each slot
     const float labelY = pitchSlot.getBottom() + 4.4f;
     drawPrint(g, "PITCH", Role::label, {pitchSlot.getCentreX(), labelY});
     drawPrint(g, "MOD", Role::label, {modSlot.getCentreX(), labelY});
@@ -529,7 +529,7 @@ void drawRev2Wheel(juce::Graphics &g, juce::Rectangle<float> slot, float value, 
     const auto well = snapped(g, slot);
     const float v = jlimit(0.0f, 1.0f, value);
 
-    // Beveled Sequential matte-black steel cutout
+    // Beveled matte-black steel cutout
     const auto outer = well.expanded(0.95f);
     g.setColour(Colour(0xff0b0b0d));
     g.fillRoundedRectangle(outer, 1.4f);
@@ -563,7 +563,7 @@ void drawRev2Wheel(juce::Graphics &g, juce::Rectangle<float> slot, float value, 
         g.setGradientFill(horiz);
         g.fillRoundedRectangle(drum, 0.8f);
 
-        // Fine Sequential horizontal knurled traction ribs moving with wheel angle
+        // Fine horizontal knurled traction ribs moving with wheel angle
         const float travelAngle = (v - 0.5f) * 1.18f;
         for (int i = -14; i <= 14; i++) {
             const float a = (float)i * 0.105f - travelAngle;
@@ -577,7 +577,7 @@ void drawRev2Wheel(juce::Graphics &g, juce::Rectangle<float> slot, float value, 
             g.fillRect(drum.getX() + 0.45f, ry + 0.34f, drum.getWidth() - 0.9f, 0.24f);
         }
 
-        // Sculpted Sequential concave center finger recess with crisp silver-white position index bar
+        // Sculpted concave center finger recess with crisp silver-white position index bar
         const float notchY = drum.getBottom() - drum.getHeight() * (0.16f + 0.68f * v);
         const auto notch = Rectangle<float>(drum.getWidth() - 0.5f, 4.4f).withCentre({drum.getCentreX(), notchY});
         ColourGradient nGrad(Colour(0xff08080a), notch.getX(), notch.getY(), Colour(0xff4a4c52), notch.getX(), notch.getBottom(), false);

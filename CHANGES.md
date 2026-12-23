@@ -8,7 +8,7 @@ The newest first. To release a new version, raise the number in VERSION and put 
 - Guard mono multi-bus audio, preserve locked master section on state restore, use keyboardState.reset() on panic/reset, fix WAV overwrite and Linux config path, and add CLAP to macOS .pkg.
 
 ## 0.2.0
-- Add Sequential Prophet Rev2 61-key-inspired lower keyboard deck (1864 x 980) with full-height walnut end cheeks, 61-key onscreen keyboard (C2-C7), spring-return knurled PITCH wheel, and latching MOD wheel synced with incoming MIDI and host controller messages.
+- Add Prophet Rev2 61-key-inspired lower keyboard deck (1864 x 980) with full-height walnut end cheeks, 61-key onscreen keyboard (C2-C7), spring-return knurled PITCH wheel, and latching MOD wheel synced with incoming MIDI and host controller messages.
 
 ## 0.1.5
 - Unify parameter locking across every parameter under a single Right/Alt-click `Lock Param` menu item.

@@ -10,9 +10,19 @@
 
 namespace pdlg
 {
+inline juce::File &testRootOverride()
+{
+    static juce::File root;
+    return root;
+}
+
+inline void setTestRoot(const juce::File &dir) { testRootOverride() = dir; }
+
 /* Documents if the plugin may write there, else the user's AppData (checked once) */
 inline juce::File docsOrAppData()
 {
+    if (testRootOverride() != juce::File())
+        return testRootOverride();
     static juce::File chosen;
     static std::once_flag once;
     std::call_once(once, [] {
