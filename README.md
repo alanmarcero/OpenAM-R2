@@ -2,7 +2,7 @@
 
 Bi-timbral clean-room polysynth plugin modeled on the Sequential Prophet Rev2, pre-loaded with Alan Marcero's 128 Prophet '08 programs. No proprietary firmware or ROM files are required. It plays '08 dumps in a dedicated '08 mode and reads both Prophet '08 and Prophet Rev2 SysEx program dumps.
 
-Unofficial project: not made, endorsed, or supported by Sequential. Built on [REEVES](https://github.com/swtdr34mz-afk/REEVES) by swtdr34mz.
+Unofficial project: not made, endorsed, or supported by Sequential.
 
 ![OpenAM-R2 front panel](docs/screenshots/preview.png)
 
