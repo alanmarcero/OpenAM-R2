@@ -1643,7 +1643,7 @@ Panel::ReevesPanel(ReevesProcessor &p) : proc(p)
     /* (the snapshot tool finds a button by its parameter's "key", else by its printed name) */
     for (auto &c : parts)
         if (auto *b = dynamic_cast<Btn *>(c.get()))
-            b->setComponentID(b->param && b->label != "Edit Layer B" ? "key" : b->label);
+            b->setComponentID(b->param && b->param() != proc.pp(G_EDIT_B) ? "key" : b->label);
     showView(0);
     startTimerHz(30);
 }
