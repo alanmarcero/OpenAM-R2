@@ -3,6 +3,22 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.3
+- The Noise mod source keeps its level at every sample rate (it fell 3.28 dB at 96 kHz).
+- With a custom tuning, the master tune is applied once (it was added twice).
+- Right-click and Alt-click on the Layer A and B keys and on the edit-layer pill open the parameter menu, and Alt-click on the pill no longer changes the layer.
+- Switch parameters restore as fully on or off when a session loads.
+- Keys released while the host bypasses the plugin go dark on the on-screen keyboard.
+- The plugin reports a 554 s tail, which covers the longest release and the delay ring, so offline bounces keep the whole ring.
+- In the Standalone, Rec WAV records the output and the metronome clicks.
+- The SoftClip limiter passes audio below 0.70 of its ceiling unchanged, and the LIM button stays lit only while the limiter is on.
+- Scala files whose description line is empty load.
+- Extended Settings no longer shows controls that OpenAM-R2 does not read.
+- Standalone crash recovery checks the settings file the app writes, and validator runs no longer overwrite the last-session file.
+- Bundled program 2-078 is renamed "LD Hinda Mini".
+- The README gives the unison range as 1 to 24 voices or CHORD, lists CLAP among the formats, and describes LFO AMOUNT, unison level and DETUNE as the code runs them; the Guide names the file types the window accepts.
+- The envelopes reach their sustain level at the longest decay times. The longest decay stopped 0.13 dB above it at 48 kHz and 0.52 dB above it at 192 kHz.
+
 ## 0.3.2
 - Default Unison Model to `Analog (60% detune)`, add direct front-panel Unison controls (`UNISON`, `POLY`, `ANALOG`, `VOICES`, `DETUNE`, `SPREAD`), and remove manufacturer brand names across UI and docs.
 - Smooth per-sample envelope release tails below `-96 dB` without chunk cutoff.
