@@ -119,7 +119,7 @@ public:
 
     /* for the editor */
     int voicesSounding() const;
-    float voiceLevel(int v) const { return v >= 0 && v < (int)V.size() ? V[v].e[1].v : 0.0f; }
+    float voiceLevel(int v) const { return v >= 0 && v < (int)V.size() ? (float)V[v].e[1].v : 0.0f; }
     int voiceLayer(int v) const { return v >= 0 && v < (int)V.size() ? V[v].layer : -1; }
     int seqStep(int layer) const;                /* the step playing (-1 none) */
     bool clockBeat(int layer) const;             /* the TAP TEMPO LED: on for the first half of a beat */
@@ -128,7 +128,8 @@ public:
 
 private:
     struct Env {
-        float v = 0.0f, dly = 0.0f;
+        double v = 0.0;                          /* double: float rounds away a step under half a float step */
+        float dly = 0.0f;
         uint8_t st = 0;                          /* ES_* */
     };
     enum { ES_IDLE, ES_DELAY, ES_ATT, ES_DEC, ES_REL };
@@ -301,7 +302,7 @@ private:
     double lfoCycle(const Layer &ly, int k) const;
     float stepsPerBeat(int l) const;
     void envGate(Env &e, const int16_t *P, int base, const Voice &v, int ei);
-    void envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, float *k);
-    void envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, float &tgt, float &k);
+    void envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, double *k);
+    void envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, float &tgt, double &k);
 };
 } // namespace rv
