@@ -1124,6 +1124,7 @@ int main(int argc, char **argv)
             {1, "OSC / FILTER / AMP", "Oscillators, glide, misc, filter, amplifier, and aux envelope."},
             {1, "LFO / MOD / FX", "All 4 LFOs, 8 mod slots, controllers, and effect."},
             {1, "SEQ / ARP / GLOBAL", "Gated and poly sequencers, clock, arp, layers, and global settings."},
+            {3, "TRANSPOSE", "Keyboard transpose in octaves."},
         };
         for (const auto &w : want)
             check(linesOf(w.view, w.name) == juce::String::fromUTF8(w.line),
