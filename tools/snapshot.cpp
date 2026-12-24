@@ -1107,7 +1107,7 @@ int main(int argc, char **argv)
             panel->showView(view);
             juce::StringArray lines;
             for (auto *c : panel->getChildren()) {
-                const auto t = tips != nullptr ? tips->getTipFor(*c) : juce::String();
+                const auto t = tips != nullptr && c->isVisible() ? tips->getTipFor(*c) : juce::String();
                 if (t.upToFirstOccurrenceOf("\n", false, false) == name)
                     lines.addIfNotAlreadyThere(t.fromFirstOccurrenceOf("\n", false, false));
             }
