@@ -66,7 +66,7 @@ See [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) for deterministic snapshot genera
 
 ## Building from source
 
-Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3 and Standalone, plus AU on macOS and LV2 on Linux. JUCE 8.0.9 is fetched from GitHub unless `-DOPENAMR2_JUCE_DIR=/path/to/JUCE` is set.
+Requires CMake 3.22+ and a C11/C++17 compiler. Formats default to VST3, CLAP and Standalone, plus AU on macOS and LV2 on Linux. JUCE 8.0.9 is fetched from GitHub unless `-DOPENAMR2_JUCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
