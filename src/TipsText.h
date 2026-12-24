@@ -136,5 +136,5 @@ static const swtd::TipText kTips[] = {
     { "POLY SEQUENCER", u8"64-step poly sequence roll; press RECORD then play MIDI notes." },
     { "PITCH", u8"Pitch bend wheel (spring-return to center)." },
     { "MOD", u8"Modulation wheel (MIDI CC 1; double-click to reset)." },
-    { "KEYBOARD", u8"61-key Prophet Rev2 keyboard (C2 to C7); click or drag to play." },
+    { "KEYBOARD", u8"61-key Prophet Rev2 keyboard (C1 to C6); click or drag to play." },
 };

@@ -1131,7 +1131,7 @@ private:
     float value = 0.0f, startY = 0.0f, startV = 0.0f;
 };
 
-/* 61-key Prophet Rev2 semi-weighted Fatar keyboard (C2..C7, MIDI 36..96: 36 white, 25 black). */
+/* 61-key Prophet Rev2 semi-weighted Fatar keyboard (C1..C6, MIDI 36..96: 36 white, 25 black). */
 class Rev2Keyboard : public juce::Component, private juce::MidiKeyboardStateListener, private juce::AsyncUpdater
 {
 public:
