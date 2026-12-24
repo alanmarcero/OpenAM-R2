@@ -479,6 +479,41 @@ static void oscillatorFacts()
         const float ratio = power(true) / power(false);
         CHECK(std::fabs(ratio - 2.0f) < 0.2f, "NOISE: two notes carry %.2f times one note's power, not 2", ratio);
     }
+    /* NOISE as a mod source: the same level a hertz at any rate, like the audio NOISE. The period jitter measures
+     * that level. */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        p.layer[0][L_MOD1 + MOD_SRC] = MS_NOISE;
+        p.layer[0][L_MOD1 + MOD_AMT] = 127 + 8;
+        p.layer[0][L_MOD1 + MOD_DST] = MD_OSC1_FREQ;
+        auto jitter = [&p](double sr) {
+            Engine e;
+            e.prepare(sr);
+            e.setProgram(p);
+            e.noteOn(60, 1.0f);
+            run(e, (int)(0.1 * sr));
+            std::vector<float> L((size_t)(4.0 * sr)), R(L.size());
+            e.render(L.data(), R.data(), (int)L.size());
+            std::vector<double> rises;
+            for (size_t i = 1; i < L.size(); i++)
+                if (L[i - 1] < 0.0f && L[i] >= 0.0f)
+                    rises.push_back((double)(i - 1) + L[i - 1] / (L[i - 1] - L[i]));
+            double sum = 0.0, sumSq = 0.0;
+            const double n = (double)(rises.size() - 1);
+            for (size_t i = 1; i < rises.size(); i++) {
+                sum += rises[i] - rises[i - 1];
+                sumSq += (rises[i] - rises[i - 1]) * (rises[i] - rises[i - 1]);
+            }
+            const double mean = sum / n;
+            return (float)(std::sqrt(sumSq / n - mean * mean) / mean);
+        };
+        const float at44 = jitter(44100.0), at96 = jitter(96000.0);
+        const float db = 20.0f * std::log10(at96 / at44);
+        CHECK(std::fabs(db) < 1.0f, "NOISE to Osc 1 Freq: period jitter %.4f at 44.1 kHz, %.4f at 96 kHz (%+.2f dB)",
+              at44, at96, db);
+    }
     /* OSC SLOP 0 holds the pitch ("very stable, and will not drift"); 127 moves it (Rev2 UG p.20, p.22) */
     {
         auto drift = [](int slop) {

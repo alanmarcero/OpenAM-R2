@@ -1646,6 +1646,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     Layer &ly = L_[v.layer];
     const int16_t *P = ly.P;
     const float dt = (float)CH / sr, isr = 1.0f / sr;
+    const float noiseModScale = std::sqrt(sr / 44100.0f);   /* the Noise source: the same level a hertz at any rate */
     /* slow and chunk-start modulation sources */
     float src[NMODSRC];
     src[MS_OFF] = 0.0f;
@@ -1672,7 +1673,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     src[MS_EXPRESSION] = ctl[5];
     src[MS_VELOCITY] = v.vel;
     src[MS_NOTE] = (float)v.note / 127.0f;     /* estimate: / 127 (the research reads / 128) */
-    src[MS_NOISE] = v.noiseLp;
+    src[MS_NOISE] = v.noiseLp * noiseModScale;
     src[MS_DC] = 1.0f;
     src[MS_AUDIO] = v.lastOut;                 /* after its VCA (Rev2 guide p.72); estimate: with PROGRAM VOLUME */
     FastRoute fast[16];
@@ -1978,7 +1979,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 }
                 src[MS_LFO1 + lfk] = lfoShape(lfoShp[lfk], v.lph[lfk], v.lsh[lfk]);
             }
-            src[MS_NOISE] = v.noiseLp;
+            src[MS_NOISE] = v.noiseLp * noiseModScale;
             src[MS_AUDIO] = v.lastOut;
             for (int fi = 0; fi < nFast; fi++)
                 sd[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
