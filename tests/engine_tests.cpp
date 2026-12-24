@@ -1012,6 +1012,20 @@ static void envelopeFacts()
         CHECK(std::fabs(early - 64.0f / 127.0f) < 0.005f && std::fabs(late - early) < 0.001f,
               "SUSTAIN 64: %.4f at 0.1 s, %.4f at 0.5 s, not %.4f", early, late, 64.0f / 127.0f);
     }
+    /* at 192 kHz, DECAY 127 reaches SUSTAIN 64 (in float it stopped 0.031 above it) */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_ADEC] = 127;
+        p.layer[0][L_ASUS] = 64;
+        Engine e;
+        e.prepare(192000.0);
+        e.setProgram(p);
+        e.noteOn(60, 1.0f);
+        run(e, 192000 * 60);
+        CHECK(std::fabs(e.voiceLevel(0) - 64.0f / 127.0f) < 1e-4f, "R2-006 DECAY 127 at 192 kHz: %.4f after 60 s, not %.4f",
+              e.voiceLevel(0), 64.0f / 127.0f);
+    }
     /* the damper holds a key let go at its sustain level; lifted, the key falls 40 dB in its RELEASE time */
     {
         Program p;

@@ -670,7 +670,7 @@ int Engine::findVoice(int l)
             if (pass == 0 && (v.gate || v.sus))
                 continue;
             if (voiceStealMode == 1) {
-                const float lvl = v.e[1].v;
+                const float lvl = (float)v.e[1].v;
                 if (best < 0 || lvl < bestLevel || (lvl == bestLevel && v.age < bestAge)) {
                     best = i;
                     bestLevel = lvl;
@@ -1582,7 +1582,7 @@ void Engine::modulate(Voice &v, Layer &ly, float *src)
     v.dst[MD_OFF] = 0.0f;
 }
 
-void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, float *k)
+void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *tgt, double *k)
 {
     static const int BASE[3] = {L_FDEL, L_ADEL, L_E3DEL};
     const int16_t *Q = P + BASE[ei];
@@ -1593,24 +1593,24 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
         constexpr float over = 0.08942549f; /* exp(-2.5) / (1 - exp(-2.5)) */
         float T = attSec((float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT]) * v.calEnv;
         *tgt = 1.0f + over;
-        *k = 1.0f - std::exp(-c / (T * sr));
+        *k = 1.0 - std::exp(-c / ((double)T * sr));
         break;
     }
     case ES_DEC:
         *tgt = (float)Q[3] / 127.0f;
-        *k = 1.0f - std::exp(-4.6f / (attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * v.calEnv * sr));
+        *k = 1.0 - std::exp(-4.6 / ((double)attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * v.calEnv * sr));
         break;
     case ES_REL:
         *tgt = 0.0f;
-        *k = 1.0f - std::exp(-4.6f / (relSec((float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL]) * v.calEnv * sr));
+        *k = 1.0 - std::exp(-4.6 / ((double)relSec((float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL]) * v.calEnv * sr));
         break;
     default:
-        *tgt = e.st == ES_DELAY ? e.v : 0.0f;
-        *k = e.st == ES_DELAY ? 0.0f : 1.0f;
+        *tgt = e.st == ES_DELAY ? (float)e.v : 0.0f;
+        *k = e.st == ES_DELAY ? 0.0 : 1.0;
     }
 }
 
-void Engine::envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, float &tgt, float &k)
+void Engine::envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, float &tgt, double &k)
 {
     static const int BASE[3] = {L_FDEL, L_ADEL, L_E3DEL};
     const int16_t *Q = P + BASE[ei];
@@ -1625,9 +1625,9 @@ void Engine::envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, flo
     }
     if (e.st == ES_IDLE)
         return;
-    e.v = clampf(e.v + (tgt - e.v) * k, 0.0f, 1.0f);
+    e.v = std::clamp(e.v + (tgt - e.v) * k, 0.0, 1.0);
     if (e.st == ES_REL && e.v < 1.5e-5f)
-        e.v = maxf(0.0f, e.v - 1.5e-5f * k);
+        e.v = std::max(0.0, e.v - 1.5e-5f * k);
     if (e.st == ES_ATT && e.v >= 0.9999f) {
         e.st = ES_DEC;
         envChunk(e, ei, v, P, &tgt, &k);
@@ -1662,9 +1662,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         src[MS_LFO1 + k] = lfoShape(lfoShp[k], v.lph[k], v.lsh[k]);
     }
     /* estimate: an envelope gives its level, without its ENV AMOUNT */
-    src[MS_ENV_LPF] = v.e[0].v;
-    src[MS_ENV_VCA] = v.e[1].v;
-    src[MS_ENV3] = v.e[2].v;
+    src[MS_ENV_LPF] = (float)v.e[0].v;
+    src[MS_ENV_VCA] = (float)v.e[1].v;
+    src[MS_ENV3] = (float)v.e[2].v;
     src[MS_PITCHBEND] = ctl[0];
     src[MS_MODWHEEL] = ctl[1];
     v.press = flushDn(v.press + (v.pressTo - v.press) * ctlK);
@@ -1735,7 +1735,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float k1 = P[L_O1_KEY] ? v.p1 + tuneOffsetSemis(v.p1) : 24.0f + masterTuneCents * 0.01f;
     float k2 = P[L_O2_KEY] ? v.p2 + tuneOffsetSemis(v.p2) : 24.0f + masterTuneCents * 0.01f;
 
-    float et[3], ek[3];
+    float et[3];
+    double ek[3];
     for (int i = 0; i < 3; i++)
         envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
     /* the filter: ZDF cutoff in its units (0..164 over ten octaves from 20 Hz) */
@@ -2028,7 +2029,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
 
         for (int i = 0; i < 3; i++)
             envStepSample(v.e[i], i, v, P, et[i], ek[i]);
-        float ae = v.e[1].v;
+        float ae = (float)v.e[1].v;
         if (v.fade < 1.0f) {                     /* taken: out on a smooth curve, then the note it was taken for */
             v.fade -= steal;
             if (v.fade <= 0.0f) {
@@ -2071,7 +2072,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         float x = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
 
         /* the low-pass, 2x/4x oversampled with exponential AUDIO MOD interpolated per substep */
-        float oct = cur[SM_CUT] + cur[SM_ENV] * v.e[0].v;
+        float oct = cur[SM_CUT] + cur[SM_ENV] * (float)v.e[0].v;
         if (oct != cachedOct) {
             cachedOct = oct;
             cachedHz0 = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)), hzTop);
