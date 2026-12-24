@@ -1115,6 +1115,8 @@ int main(int argc, char **argv)
         };
         const struct { int view; const char *name, *line; } want[] = {
             {0, "STACK A+B", "Layer A and Layer B play together."},
+            {0, "CLK SYNC", "In time."}, {0, "KEY SYNC", "Restarts the LFO on each note."}, {0, "SYNC", "Hard sync."},
+            {2, "LFO 1 CLOCK SYNC", "In time."}, {2, "FX CLOCK SYNC", "In time."}, {2, "LFO 1 KEY SYNC", "Restarts the LFO on each note."},
         };
         for (const auto &w : want)
             check(linesOf(w.view, w.name) == juce::String::fromUTF8(w.line),
