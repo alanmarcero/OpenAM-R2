@@ -123,7 +123,9 @@ public:
     {
         auto norm = [](juce::String s) {
             s = s.toUpperCase().replaceCharacters("_-/.:", "     ");
-            return s.retainCharacters("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 +>&").trim().replace("  ", " ");
+            auto w = juce::StringArray::fromTokens(s.retainCharacters("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 +>&"), " ", "");
+            w.removeEmptyStrings();   /* (" / " leaves three spaces) */
+            return w.joinIntoString(" ");
         };
         juce::String n = norm(label);
         auto find = [&](const juce::String &k) -> juce::String {

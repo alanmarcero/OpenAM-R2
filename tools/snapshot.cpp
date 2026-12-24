@@ -1121,6 +1121,9 @@ int main(int argc, char **argv)
             {1, "KEY MODE", "Which held note plays: low, high or last, with or without retrigger."},
             {3, "SEQ MODE", "Normal, no reset, no gate, no gate/reset, key step."}, {3, "ARP MODE", "Up, down, up+down, random, assign."},
             {3, "LAYER MODE", "Single, Stack A+B, or Split A|B layer routing."},
+            {1, "OSC / FILTER / AMP", "Oscillators, glide, misc, filter, amplifier, and aux envelope."},
+            {1, "LFO / MOD / FX", "All 4 LFOs, 8 mod slots, controllers, and effect."},
+            {1, "SEQ / ARP / GLOBAL", "Gated and poly sequencers, clock, arp, layers, and global settings."},
         };
         for (const auto &w : want)
             check(linesOf(w.view, w.name) == juce::String::fromUTF8(w.line),
