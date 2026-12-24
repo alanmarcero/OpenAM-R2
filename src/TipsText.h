@@ -56,7 +56,7 @@ static const swtd::TipText kTips[] = {
     { "SEQ MODE", u8"Normal, no reset, no gate, no gate/reset, key step." },
     { "LAYER MODE", u8"Single, Stack A+B, or Split A|B layer routing." },
     { "ARP ON OFF", u8"On / off." },
-    { "EFFECT ON OFF", u8"Pick: delays, chorus, phasers, flangers, reverb, ring mod, distortion, HP filter." },
+    { "FX ON OFF", u8"On / off." },
     { "EFFECT SELECT", u8"Pick: delays, chorus, phasers, flangers, reverb, ring mod, distortion, HP filter." },
     { "EFFECT CLK SYNC", u8"Delay in time." },
     { "AUX ENVELOPE DESTINATION", u8"Where." },
