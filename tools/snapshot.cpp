@@ -1097,6 +1097,30 @@ int main(int argc, char **argv)
         check(held, "while PLAY runs, FRONT's and EDIT's RECORD hold only while they are down");
         check(toggles, "with PLAY off, a click on RECORD turns recording on, and the next click turns it off");
     }
+    {   /* a tooltip's line describes its own control, not another one with the same last word */
+        juce::TooltipWindow *tips = nullptr;
+        for (auto *c : ed->getChildren())
+            if (auto *t = dynamic_cast<juce::TooltipWindow *>(c))
+                tips = t;
+        /* the lines of the controls on a view whose tooltip names them */
+        auto linesOf = [&](int view, const juce::String &name) {
+            panel->showView(view);
+            juce::StringArray lines;
+            for (auto *c : panel->getChildren()) {
+                const auto t = tips != nullptr ? tips->getTipFor(*c) : juce::String();
+                if (t.upToFirstOccurrenceOf("\n", false, false) == name)
+                    lines.addIfNotAlreadyThere(t.fromFirstOccurrenceOf("\n", false, false));
+            }
+            return lines.joinIntoString(" | ");
+        };
+        const struct { int view; const char *name, *line; } want[] = {
+            {0, "STACK A+B", "Layer A and Layer B play together."},
+        };
+        for (const auto &w : want)
+            check(linesOf(w.view, w.name) == juce::String::fromUTF8(w.line),
+                  (juce::String(w.name) + " on view " + juce::String(w.view) + " reads \"" + w.line + "\"").toRawUTF8());
+        panel->showView(0);
+    }
     std::printf("host and editor checks: %d failed\n", fails);
     }
     /* (the checks undone: the parameters, the program, the layer, the LFO, mod slot, track and step picked, the
