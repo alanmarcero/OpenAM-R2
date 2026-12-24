@@ -2663,7 +2663,7 @@ void Panel::build()
             proc.setProgValue(G_EDIT_B, 1);
         },
         [this] { return layer() == 1; })->param = [this] { return proc.pp(G_EDIT_B); };
-    add<EditStatus>(*this);
+    add<EditStatus>(*this)->setComponentID("EditStatus");
     const float viewX[3] = {357.5f, 404.0f, 446.5f};
     const float viewRight[3] = {397.0f, 439.5f, 484.0f};
     const char *const viewName[3] = {"Osc / Filter / Amp", "LFO / Mod / FX", "Seq / Arp / Global"};

@@ -61,13 +61,14 @@ static bool sameParams(const rv::Program &a, const rv::Program &b)
 }
 
 /* ---------------------------------------------------------------------------- the editor's checks --- */
-/* a left-button mouse event at c's centre, dy pixels above it */
-static juce::MouseEvent mouseAt(juce::Component &c, float dy, bool dragged)
+/* a mouse event (left button unless mods says otherwise) at c's centre, dy pixels above it */
+static juce::MouseEvent mouseAt(juce::Component &c, float dy, bool dragged,
+                                int mods = juce::ModifierKeys::leftButtonModifier)
 {
     const auto mid = c.getLocalBounds().getCentre().toFloat();
     const auto t = juce::Time::getCurrentTime();
     return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), mid.translated(0.0f, -dy),
-                            juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                            juce::ModifierKeys(mods), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                             &c, &c, t, mid, t, 1, dragged);
 }
 
@@ -810,6 +811,46 @@ int main(int argc, char **argv)
         check(proc.getCurrentProgram() >= 4, "NEXT held a second steps on by itself");
     }
     proc.setCurrentProgram(prog);
+    {
+        /* a right-click or Alt-click on the layer pill or a Layer key opens the G_EDIT_B menu and keeps the layer.
+         * Only G_EDIT_B is locked, so only its menu shows Lock Param ticked. */
+        auto opensLockedMenu = [](juce::Component &c, int mods) {
+            auto &desk = juce::Desktop::getInstance();
+            const int windows = desk.getNumComponents();
+            c.mouseDown(mouseAt(c, 0.0f, false, mods));
+            if (desk.getNumComponents() == windows)
+                return false;
+            for (auto *item : desk.getComponent(desk.getNumComponents() - 1)->getChildren())   /* (the new menu) */
+                if (auto *h = item->getAccessibilityHandler(); h != nullptr && h->getTitle() == "Lock Param")
+                    return h->getCurrentState().isChecked();
+            return false;
+        };
+        const int rightClick = juce::ModifierKeys::rightButtonModifier;
+        const int altClick = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier;
+        const auto editB = proc.pp(rv::G_EDIT_B)->paramID;
+        proc.midiCc.setLocked(editB, true);
+        panel->showView(1);
+        bool opens = true, keeps = true;
+        for (const char *id : {"EditStatus", "Layer A", "Layer B"})
+            for (const int mods : {rightClick, altClick}) {
+                auto *c = panel->findChildWithID(id);
+                const int layer = panel->layer();
+                const bool opened = c != nullptr && opensLockedMenu(*c, mods);
+                juce::PopupMenu::dismissAllActiveMenus();
+                pump();
+                const bool kept = panel->layer() == layer;
+                if (!opened || !kept)
+                    std::printf("  %s, %s:%s%s\n", id, mods == rightClick ? "right-click" : "Alt-click",
+                                c == nullptr ? " not found" : (opened ? "" : " no G_EDIT_B menu"),
+                                kept ? "" : " the layer changed");
+                opens = opens && opened;
+                keeps = keeps && kept;
+            }
+        proc.midiCc.setLocked(editB, false);
+        panel->showView(0);
+        check(opens, "a right-click or Alt-click on the layer pill or a Layer key opens the G_EDIT_B menu");
+        check(keeps, "a right-click or Alt-click on the layer pill or a Layer key keeps the layer");
+    }
     {
         /* every knob and encoder dragged, every key clicked, on each page for both layers (the page's layer
          * buttons switch them): each must change what it sets. The knobs, the keys and the layer buttons must
