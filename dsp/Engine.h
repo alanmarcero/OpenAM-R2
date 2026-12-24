@@ -269,7 +269,7 @@ private:
         const int hi = std::min(127, lo + 1);
         const float frac = clampf(midiNote - (float)lo, 0.0f, 1.0f);
         const float c = tuningCents[lo] + (tuningCents[hi] - tuningCents[lo]) * frac;
-        return semis + (c - midiNote * 100.0f) * 0.01f;
+        return (c - midiNote * 100.0f) * 0.01f;   /* the custom table holds the master tune */
     }
 
     /* parts */

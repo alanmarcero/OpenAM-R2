@@ -298,6 +298,24 @@ static void oscillatorFacts()
               "PITCH BEND RANGE 7, up and down: %+.1f, %+.1f cents", up, down);
         CHECK(std::fabs(none) < 1.0f, "PITCH BEND RANGE 0, bent up: %+.2f cents", none);
     }
+    /* A4 at 442 Hz: a custom tuning table holds the master tune, so note 69 plays 442 Hz, not 444 */
+    {
+        Program p;
+        programInit(p);
+        p.layer[0][L_O1_SHAPE] = SH_TRI;
+        const float master = 1200.0f * std::log2(442.0f / 440.0f);
+        float cents[128];
+        for (int n = 0; n < 128; n++)
+            cents[n] = 100.0f * (float)n + master;
+        Engine e;
+        e.prepare(48000.0);
+        e.setProgram(p);
+        e.setMicrotuning(cents, master, true);
+        e.noteOn(69, 1.0f);
+        run(e, 24000);
+        const float hz = pitchHz(e, 48000.0);
+        CHECK(std::fabs(hz - 442.0f) < 0.5f, "A4 442 Hz as a custom table: note 69 plays %.2f Hz", hz);
+    }
     /* SUB OCTAVE: an octave under Osc 1 (Rev2 UG p.22) */
     {
         Program p;
