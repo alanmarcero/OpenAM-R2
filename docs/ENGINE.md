@@ -185,7 +185,7 @@ example; estimate; `Engine.cpp:modulate`, `voiceChunk`).
 | Envelope sources | the level, 0 to 1, without ENV AMOUNT | none | estimate | `Engine.cpp:voiceChunk` |
 | Controller sources | value / 127, gliding over 5 ms; bend -1 to 1 | none | estimate | `Engine.cpp:chunk` |
 | Note Number | note / 127 | presetpatch implies / 128 | estimate | `Engine.cpp:voiceChunk` |
-| Noise, DC | Noise -1 to 1, new each chunk; DC 1 | none | estimate | `Engine.cpp:voiceChunk` |
+| Noise, DC | Noise: the voice's NOISE signal, new each sample, about 0.5 RMS with peaks to ±2 at 44.1 kHz and the same level per hertz at any rate; DC 1 | none | estimate | `Engine.cpp:voiceChunk` |
 | Audio Out | the voice's last output sample, PROGRAM VOLUME included, read at the next chunk | UG p.72 (after the VCA) | documented (one source); the rest an estimate | `Engine.cpp:voiceChunk` |
 | Gated tracks as sources | step / 125, 0 while the sequencer is off | topic 3449 (a user) | estimate | `Engine.cpp:voiceChunk` |
 | Pitch | half a semitone a unit from slots, routes, ENV 3 and gated steps: 2 is a semitone, 24 an octave | presetpatch (slots); P08 p.28 (steps) | measured (one source); routes and ENV 3 an estimate | `Engine.cpp:modulate` |
