@@ -58,7 +58,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 10.0; }
+    /* RELEASE 127 to -60 dB (56.9 s) plus DELAY MONO's ring at TIME 255 and FEEDBACK 127 (496.8 s), rounded up */
+    double getTailLengthSeconds() const override { return 554.0; }
 
     /* A VST3 host (Cubase, FL Studio) sizes its program parameter when the plugin opens: a patch saved later lay
      * past that size, so the host answered the save with another patch. The VST3 host is told a fixed number
