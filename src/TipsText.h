@@ -94,7 +94,7 @@ static const swtd::TipText kTips[] = {
     { "VOICES", u8"Unison voice count or chord mode." },
     { "MISC PARAMS", u8"Open miscellaneous voice and controller settings." },
     { "SPLIT A B", u8"Split keyboard between Layer A and Layer B." },
-    { "STACK A B", u8"Layer A and Layer B play together." },
+    { "STACK A+B", u8"Layer A and Layer B play together." },
     { "EDIT LAYER B", u8"Switch panel controls between Layer A and Layer B." },
     { "LAYER A", u8"Edit Layer A parameters." },
     { "LAYER B", u8"Edit Layer B parameters." },
