@@ -125,7 +125,7 @@ static const swtd::TipText kTips[] = {
     { "A B MODE", u8"Single, Stack A+B, or Split A|B layer routing." },
     { "SPLIT POINT", u8"Keyboard split note between Layer A and Layer B." },
     { "POLYPHONY", u8"Maximum voice polyphony." },
-    { "TRANSPOSE", u8"Master transpose in semitones." },
+    { "TRANSPOSE", u8"Keyboard transpose in octaves." },
     { "HOST SYNC", u8"Lock internal clock to DAW tempo." },
     { "QUALITY", u8"Oversampling quality vs CPU load." },
     { "OSC FILTER AMP", u8"Oscillators, glide, misc, filter, amplifier, and aux envelope." },
