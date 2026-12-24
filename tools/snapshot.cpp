@@ -1117,6 +1117,10 @@ int main(int argc, char **argv)
             {0, "STACK A+B", "Layer A and Layer B play together."},
             {0, "CLK SYNC", "In time."}, {0, "KEY SYNC", "Restarts the LFO on each note."}, {0, "SYNC", "Hard sync."},
             {2, "LFO 1 CLOCK SYNC", "In time."}, {2, "FX CLOCK SYNC", "In time."}, {2, "LFO 1 KEY SYNC", "Restarts the LFO on each note."},
+            {1, "MODE", "Fixed rate or fixed time, each with an A version."}, {1, "PAN MOD MODE", "Stereo voice panning order."},
+            {1, "KEY MODE", "Which held note plays: low, high or last, with or without retrigger."},
+            {3, "SEQ MODE", "Normal, no reset, no gate, no gate/reset, key step."}, {3, "ARP MODE", "Up, down, up+down, random, assign."},
+            {3, "LAYER MODE", "Single, Stack A+B, or Split A|B layer routing."},
         };
         for (const auto &w : want)
             check(linesOf(w.view, w.name) == juce::String::fromUTF8(w.line),
