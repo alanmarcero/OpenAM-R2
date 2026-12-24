@@ -3354,8 +3354,18 @@ void ReevesEditor::toggleSettings()
         cb.onResetTuning = [this] { proc.resetCustomTuning(); };
         cb.onSaveCcProfile = [this](const juce::File &f) { proc.midiCc.saveProfile(f); };
         cb.onLoadCcProfile = [this](const juce::File &f) { proc.midiCc.loadProfile(f); };
+        suite::ExtendedSettingsCapabilities caps;
+        caps.showSafetyBuffer = false;
+        caps.showTurboMidi = false;
+        caps.showMulticore = false;
+        caps.showOpenGl = false;
+        caps.showMpe = false;
+        caps.showMacros = false;
+        caps.showNotePriority = false;
+        caps.showAuthenticDac = false;
+        caps.showTooltips = false;
         settingsOverlay = std::make_unique<suite::ExtendedSettingsDialog>(
-            proc.extendedSettings, &proc.midiCc, &proc.mtsEspClient(), hw, std::move(cb), "OpenAM-R2");
+            proc.extendedSettings, &proc.midiCc, &proc.mtsEspClient(), hw, std::move(cb), "OpenAM-R2", std::move(caps));
         addChildComponent(*settingsOverlay);
     }
     const bool show = !settingsOverlay->isVisible();
