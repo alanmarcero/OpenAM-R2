@@ -1652,7 +1652,8 @@ static void modulationFacts()
         CHECK(std::fabs(still - 220.0f) < 0.5f && std::fabs(semis - 1.875f) < 0.04f,
               "Mod Wheel +30 to LFO 1 Amount: %.1f Hz at 0, %+.2f semitones at full", still, semis);
     }
-    /* the "gated VCA": LFO 1, a square at 127 to VCA, with AMP ENV AMOUNT 0, opens it as far as VCA LEVEL 127 does */
+    /* the "gated VCA": LFO 1, a square at 127 to VCA, with AMP ENV AMOUNT 0, opens it half as far as VCA LEVEL 127
+     * does (LFO AMOUNT runs at half the UG p.29 depth, by design) */
     {
         Program gated = tri;
         gated.layer[0][L_AENV_AMT] = 0;
@@ -3938,7 +3939,7 @@ int main(int argc, char **argv)
         std::printf("  resonance 114: rms %.4f, 100: rms %.5f\n", r114, r100);
         CHECK(r114 > 0.01f && r100 < 0.001f, "4-pole at 114: rms %.4f, at 100: rms %.5f", r114, r100);
     }
-    /* modulation depths: an octave each */
+    /* modulation depths: an octave each, but LFO 96 gives half an octave (LFO AMOUNT runs at half depth, by design) */
     {
         auto dc = [](Program p, int amt, int dst) {
             p.layer[0][L_MOD1 + MOD_SRC] = MS_DC;
@@ -3967,7 +3968,7 @@ int main(int argc, char **argv)
         float want[4] = {440.0f, hzOf(63), 440.0f, noteHz(sing, 69)};
         for (int i = 0; i < 4; i++) {
             float cents = 1200.0f * std::log2(got[i] / want[i]);
-            std::printf("  %s: %+.1f cents from an octave\n", what[i], cents);
+            std::printf("  %s: %+.1f cents from its target\n", what[i], cents);
             CHECK(std::fabs(cents) < 5.0f, "%s: %.1f Hz, not %.1f", what[i], got[i], want[i]);
         }
     }

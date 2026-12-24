@@ -60,7 +60,7 @@ See [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) for deterministic snapshot genera
 
 [docs/ENGINE.md](docs/ENGINE.md) catalogs every engine value alongside its source and confidence level:
 
-- Measured: values confirmed from factory banks, firmware images, and published hardware measurements (Basic Program defaults, filter key tracking, ATTACK times, pitch and cutoff modulation depths, 64 Trip clock divide, and '08 OSC SLOP scaling).
+- Measured: values confirmed from factory banks, firmware images, and published hardware measurements (Basic Program defaults, filter key tracking, ATTACK times, pitch and cutoff modulation depths, 64 Trip clock divide, and '08 OSC SLOP scaling; LFO AMOUNT runs at half the measured depth by design).
 - Documented: parameter ranges, modulation routes, key modes, sequencers, and MIDI charts cited by page from the Prophet Rev2 and Prophet '08 manuals.
 - Estimated: intermediate curves marked `estimate` in source (DECAY, RELEASE, glide, LFO rates between documented points, effects parameters, SHAPE MOD behavior on saw/triangle, 4-pole resonance taper, unison detune table, velocity/pressure summing, and gain staging).
 
