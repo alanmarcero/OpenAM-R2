@@ -237,7 +237,8 @@ private:
         const auto exe = juce::File::getSpecialLocation(juce::File::hostApplicationPath)
                              .getFileNameWithoutExtension()
                              .toLowerCase();
-        return exe.contains("vst3_helper") || exe.contains("lv2_helper");
+        return exe.contains("vst3_helper") || exe.contains("lv2_helper") || exe == "auval" || exe == "auvaltool"
+               || exe.contains("pluginval") || exe.contains("vst3plugintesthost");
     }
 
     static juce::String lockNameFor(const juce::File &file)
