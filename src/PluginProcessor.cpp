@@ -1216,6 +1216,11 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
     safetyLimiter.setCeilingDb(rt.limiterCeilingDb);
     safetyLimiter.process(L, isStereoMain ? R : nullptr, n);
 
+    auto &bridge = suite::StandaloneAudioBridge::instance();
+    bridge.mixMetronomeIfEnabled(L, isStereoMain ? R : nullptr, n, currentSampleRate);
+    const float *tapPtrs[2] = {L, isStereoMain ? R : L};
+    bridge.tapAudioBlock(tapPtrs, 2, n);
+
     if (limiterMode == suite::SafetyLimiter::Mode::Lookahead) {
         float *const auxPtrs[4] = {lAL, lAR, lBL, lBR};
         const bool anyAux = (lAL || lAR || lBL || lBR);
