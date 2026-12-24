@@ -1646,7 +1646,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     Layer &ly = L_[v.layer];
     const int16_t *P = ly.P;
     const float dt = (float)CH / sr, isr = 1.0f / sr;
-    const float noiseModScale = std::sqrt(sr / 44100.0f);   /* the Noise source: the same level a hertz at any rate */
+    /* keeps the Noise source level per hertz the same at any sample rate */
+    const float noiseModScale = std::sqrt(sr / 44100.0f);
     /* slow and chunk-start modulation sources */
     float src[NMODSRC];
     src[MS_OFF] = 0.0f;
