@@ -1404,6 +1404,10 @@ void ReevesProcessor::setStateInformation(const void *data, int sizeInBytes)
         uiScaleSet = (bool)state.getProperty("uiScaleSet", false);
         editLayer = (int)state.getProperty("editLayer", 0);
         apvts.replaceState(state);
+        /* replaceState does not change a bool whose raw value (such as 0.6) snaps to the state value */
+        for (auto *prm : getParameters())
+            if (prm->isBoolean())
+                prm->setValue(prm->getValue() < 0.5f ? 0.0f : 1.0f);
         if (prevLock && volParam != nullptr)
             volParam->setValueNotifyingHost(prevVolNorm);
         if (hasProg) {
