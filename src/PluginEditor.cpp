@@ -1018,7 +1018,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (e.mods.isPopupMenu())
+        if (ccMenu(*this, e, [this] { return panel.proc.pp(G_EDIT_B); }))
             return;
         const int next = 1 - panel.layer();
         panel.proc.editLayer = next;
@@ -2649,19 +2649,20 @@ void Panel::build()
         b->labelAt = {5.0f, -1.25f};
         b->labelAlign = -1;
         b->extendHit(hitRight);
+        return b;
     };
     key(13.0f, 33.5f, "Layer A",
         [this] {
             proc.editLayer = 0;
             proc.setProgValue(G_EDIT_B, 0);
         },
-        [this] { return layer() == 0; });
+        [this] { return layer() == 0; })->param = [this] { return proc.pp(G_EDIT_B); };
     key(43.5f, 63.5f, "Layer B",
         [this] {
             proc.editLayer = 1;
             proc.setProgValue(G_EDIT_B, 1);
         },
-        [this] { return layer() == 1; });
+        [this] { return layer() == 1; })->param = [this] { return proc.pp(G_EDIT_B); };
     add<EditStatus>(*this);
     const float viewX[3] = {357.5f, 404.0f, 446.5f};
     const float viewRight[3] = {397.0f, 439.5f, 484.0f};
