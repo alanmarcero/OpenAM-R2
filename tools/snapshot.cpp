@@ -197,6 +197,7 @@ int main(int argc, char **argv)
         for (int b = 0; b < 940; b++)   /* 10 s */
             tail = block({});
         check(tail < 1e-4f, "a note-off and a pedal-up sent during a host bypass still end the notes");
+        check(!proc.keyboardState.isNoteOn(1, 60), "a note-off sent during a host bypass also lifts its key");
     }
     {
         /* the MIDI channel changes while a note and the pedal are down: their note-off and pedal-up come on the old one */
