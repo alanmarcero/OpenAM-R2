@@ -1131,7 +1131,7 @@ private:
     float value = 0.0f, startY = 0.0f, startV = 0.0f;
 };
 
-/* 61-key Prophet Rev2 semi-weighted Fatar keyboard (C2..C7, MIDI 36..96: 36 white, 25 black). */
+/* 61-key Prophet Rev2 semi-weighted Fatar keyboard (C1..C6, MIDI 36..96: 36 white, 25 black). */
 class Rev2Keyboard : public juce::Component, private juce::MidiKeyboardStateListener, private juce::AsyncUpdater
 {
 public:
@@ -1203,7 +1203,7 @@ public:
             if (n % 12 == 0) {
                 g.setColour(pressed ? Colour(0xff7e0c16) : Colour(0xff7d7e82));
                 g.setFont(Font(FontOptions(10.5f, Font::bold)));
-                g.drawText("C" + String(n / 12 - 1), (int)face.getX(), (int)(face.getBottom() - 24.0f), (int)face.getWidth(), 13,
+                g.drawText("C" + String(n / 12 - 2), (int)face.getX(), (int)(face.getBottom() - 24.0f), (int)face.getWidth(), 13,
                            Justification::centred);
             }
         }

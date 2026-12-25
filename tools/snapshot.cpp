@@ -1126,6 +1126,7 @@ int main(int argc, char **argv)
             {1, "SEQ / ARP / GLOBAL", "Gated and poly sequencers, clock, arp, layers, and global settings."},
             {3, "TRANSPOSE", "Keyboard transpose in octaves."},
             {0, "ON/OFF", "On / off."}, {2, "ON/OFF", "On / off."}, {2, "FX ON/OFF", "On / off."},
+            {0, "KEYBOARD", "61-key Prophet Rev2 keyboard (C1 to C6); click or drag to play."},
         };
         for (const auto &w : want)
             check(linesOf(w.view, w.name) == juce::String::fromUTF8(w.line),
