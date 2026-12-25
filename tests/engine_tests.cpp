@@ -4312,7 +4312,7 @@ int main(int argc, char **argv)
         std::printf("  two saws, a stack in phase: peak %.3f\n", hot);
         CHECK(hot < 1.0f, "the output reaches 0 dBFS (%.3f)", hot);
     }
-    /* Prophet '08 voice character: '08 SLOP 5, 2-pole musical resonance, PA397 voice spread, Curtis VCA mild clip */
+    /* Prophet '08 voice character: '08 SLOP 5, 2-pole musical resonance, PA397 voice spread, PA397 VCA mild clip */
     {
         /* '08 mode SLOP 5 (stored as 10) produces audible analog beating on two saws */
         auto slopSwing = [](int slop) {
@@ -4340,7 +4340,7 @@ int main(int argc, char **argv)
         std::printf("  '08 OSC SLOP 0, 5: two saws' level swings %.3f, %.3f\n", p08Still, p08Slop5);
         CHECK(p08Still < 0.01f && p08Slop5 > 0.05f, "'08 OSC SLOP 0, 5 swings %.3f, %.3f", p08Still, p08Slop5);
 
-        /* 2-pole Curtis resonance gives a musical peak without self-oscillating */
+        /* 2-pole PA397 resonance gives a musical peak without self-oscillating */
         auto p2Rms = [](int reso, bool oscOn) {
             Program p;
             programInit(p);
@@ -4358,9 +4358,9 @@ int main(int argc, char **argv)
         };
         float r0 = p2Rms(0, true), r127 = p2Rms(127, true), rQuiet = p2Rms(127, false);
         float p2Ratio = r0 > 0.0f ? r127 / r0 : 0.0f;
-        std::printf("  2-pole Curtis Q: RESO 127/0 ratio %.2f, self-osc rms %.5f\n", p2Ratio, rQuiet);
+        std::printf("  2-pole PA397 Q: RESO 127/0 ratio %.2f, self-osc rms %.5f\n", p2Ratio, rQuiet);
         CHECK(p2Ratio > 1.15f && p2Ratio < 2.0f && rQuiet < 0.001f,
-              "2-pole Curtis Q: ratio %.2f, self-osc rms %.5f", p2Ratio, rQuiet);
+              "2-pole PA397 Q: ratio %.2f, self-osc rms %.5f", p2Ratio, rQuiet);
 
         /* per-voice PA397 component tolerance: two voices on the same note diverge subtly even at SLOP 0 */
         {
@@ -4392,11 +4392,11 @@ int main(int argc, char **argv)
             CHECK(maxDiff > 1e-4f && maxDiff < 0.03f, "PA397 voice spread max diff %.5f", maxDiff);
         }
 
-        /* Curtis VCA mild overdrive: linear at working level, asymmetric soft clip when driven hot */
+        /* PA397 VCA mild overdrive: linear at working level, asymmetric soft clip when driven hot */
         {
             float lin = vcaSat(0.5f), pos = vcaSat(1.5f), neg = vcaSat(-1.5f);
             CHECK(std::fabs(lin - 0.5f) < 1e-6f && pos > 1.0f && pos < 1.35f && pos > -neg,
-                  "Curtis VCA sat: 0.5->%.5f, +1.5->%.3f, -1.5->%.3f", lin, pos, neg);
+                  "PA397 VCA sat: 0.5->%.5f, +1.5->%.3f, -1.5->%.3f", lin, pos, neg);
         }
 
         /* exponential AUDIO MOD: at 64 with Osc 1 off, lifts Filter Test half an octave (+600 cents) */

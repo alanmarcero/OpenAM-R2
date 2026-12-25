@@ -91,9 +91,9 @@ The newest first. To release a new version, raise the number in VERSION and put 
   - True per-sample audio-rate modulation for active LFOs, Audio Out (`MS_AUDIO`), and Noise (`MS_NOISE`) routes instead of
     decimating them to 16-sample chunks.
   - Exponential V/oct `AUDIO MOD` (`2^(am * s)`) interpolated per substep across 2x/4x filter oversampling.
-  - Replaced explicit Euler 4-pole ladder and separate 2-pole SVF with a unified Zero-Delay Feedback (TPT) PA397 Curtis OTA
+  - Replaced explicit Euler 4-pole ladder and separate 2-pole SVF with a unified Zero-Delay Feedback (TPT) PA397 OTA
     ladder core: 4-pole tracks within 0.1 cents across notes 36 to 84 (`+1.7/+1.8/+1.7 cents`), and 2-pole taps stages 1 and 2
-    of the same Curtis core with bandpass-type feedback (`Q` up to 1.50, zero self-oscillation).
+    of the same PA397 core with bandpass-type feedback (`Q` up to 1.50, zero self-oscillation).
   - Added subtle PA397 DCO integrator capacitor curvature, mild differential waveshaper compression, and ~-90 dB on-chip bleed.
   - Replaced uniform PRNG noise with 4-draw Irwin-Hall Gaussian white noise plus a gentle 14 kHz analog noise-amp rolloff.
   - Made envelope stage transitions (`DELAY`, `ATTACK`, `DECAY`, `REPEAT`) sample-accurate and shortened minimum `RELEASE 0`
@@ -104,15 +104,15 @@ The newest first. To release a new version, raise the number in VERSION and put 
 
 ## 0.1.2
 
-- Improved Prophet '08 analog voice character across the Curtis filter, VCA, voice calibration, and OSC SLOP:
-  - Added subtle even-harmonic Curtis filter input warmth (`satCurtis`), slightly warmer OTA stage saturation (`L = 1.20`),
+- Improved Prophet '08 analog voice character across the PA397 OTA filter, VCA, voice calibration, and OSC SLOP:
+  - Added subtle even-harmonic PA397 filter input warmth (`satOta`), slightly warmer OTA stage saturation (`L = 1.20`),
     frequency-compensated 4-pole tuning (self-oscillation now tracks within 3 cents from note 36 to 84, down from +11 cents at 84),
     and tightened 4-pole resonance passband gain (`1 + 0.30k`).
-  - Opened up the 2-pole Curtis filter resonance from Q 1.0 to Q 2.0 with gentler level compensation so 12 dB/oct sweeps have a
+  - Opened up the 2-pole PA397 filter resonance from Q 1.0 to Q 2.0 with gentler level compensation so 12 dB/oct sweeps have a
     musical resonant peak without self-oscillating.
   - Added deterministic per-voice PA397 analog component tolerances (filter cutoff, resonance, envelope timing, and VCA gain) so
     chords and unison voices have discrete-chip depth rather than phase-locked digital uniformity.
-  - Added mild asymmetric per-voice Curtis VCA soft-clipping when voices are driven hot (linear at normal working levels) and a
+  - Added mild asymmetric per-voice PA397 VCA soft-clipping when voices are driven hot (linear at normal working levels) and a
     gentle 20 kHz analog output-stage rolloff.
   - Upgraded OSC SLOP with a per-note thermal pitch offset plus slow wander and proper '08 scaling (up to ±10 cents across '08
     SLOP 0..5 instead of 1.1 cents).

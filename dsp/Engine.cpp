@@ -160,7 +160,7 @@ inline float reso4(float r)
         return kOf(r);
     return k0 + (1.2f - k0) * (r - 0.78f) * (1.0f / 0.22f);
 }
-/* estimate: the 2-pole's Curtis resonance via bandpass feedback in the first two OTA stages (Q 0.707 to 1.50, never oscillates) */
+/* estimate: the 2-pole's PA397 resonance via bandpass feedback in the first two OTA stages (Q 0.707 to 1.50, never oscillates) */
 inline float reso2(float r)
 {
     float q = 0.7071f + 0.7929f * clampf(r, 0.0f, 1.0f);
@@ -1903,9 +1903,9 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     const float fos = sr * (float)os, piInvFos = PI / fos, wmax = 0.42f * fos;
     const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);
 
-    /* unified ZDF PA397 Curtis OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
-    auto fCurtis = [&v, pole4](float xIn, float g, float k) {
-        float xi = satCurtis(xIn);
+    /* unified ZDF PA397 OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
+    auto fOta = [&v, pole4](float xIn, float g, float k) {
+        float xi = satOta(xIn);
         float g1 = 1.0f / (1.0f + g), G = g * g1;
         if (!pole4) {
             float b = k;
@@ -2089,7 +2089,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
                 gs = tanW(minf(minf(hz0 * fm, hzTop) * piInvFos, 1.35f));
             }
-            return fCurtis(xs * 1.35f, gs, res) * (1.0f / 1.35f);
+            return fOta(xs * 1.35f, gs, res) * (1.0f / 1.35f);
         };
         float prev1 = v.prevO1;
         v.prevO1 = o1;
