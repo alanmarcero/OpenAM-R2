@@ -3365,6 +3365,7 @@ void ReevesEditor::toggleSettings()
         caps.showNotePriority = false;
         caps.showAuthenticDac = false;
         caps.showTooltips = false;
+        caps.hasPanelQuality = true;
         settingsOverlay = std::make_unique<suite::ExtendedSettingsDialog>(
             proc.extendedSettings, &proc.midiCc, &proc.mtsEspClient(), hw, std::move(cb), "OpenAM-R2", std::move(caps));
         addChildComponent(*settingsOverlay);
