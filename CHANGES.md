@@ -3,6 +3,11 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.5
+- Realtime Quality in Extended Settings defaults to Auto (Panel Quality), so the panel QUALITY control sets oversampling unless 1x, 2x or 4x is chosen as an override.
+- The 61-key keyboard labels read C1 to C6, matching middle C (MIDI 60) as C3 in Split Point and the poly sequencer.
+- Bundled program 2-066 is renamed LD "PA397 Chip", and filter documentation names the PA397 chip directly.
+
 ## 0.3.4
 - Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
 - The STACK A+B tooltip says Layer A and Layer B play together. It showed the arpeggiator's mode list.
