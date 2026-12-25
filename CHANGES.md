@@ -3,6 +3,15 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.4
+- Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
+- The STACK A+B tooltip says Layer A and Layer B play together. It showed the arpeggiator's mode list.
+- The CLK SYNC and KEY SYNC tooltips on the LFOs and the effect describe their own sync. They said "Hard sync.", the oscillator line.
+- The glide, key, pan, sequencer and layer mode tooltips describe their own modes. They showed the arpeggiator's mode list.
+- The EDIT view tabs show their tooltip lines. Two had no line, and SEQ / ARP / GLOBAL showed the GLOBAL button's line.
+- The TRANSPOSE tooltip says it moves the keyboard in octaves. It said semitones.
+- The effect's ON/OFF tooltip has its line. It had none.
+
 ## 0.3.3
 - The Noise mod source keeps its level at every sample rate (it fell 3.28 dB at 96 kHz).
 - With a custom tuning, the master tune is applied once (it was added twice).
