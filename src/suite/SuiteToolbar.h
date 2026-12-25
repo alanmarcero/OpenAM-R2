@@ -97,8 +97,7 @@ public:
         styleBtn(panicBtn_, "MIDI Panic", "All Sound Off / Silence stuck notes (Esc)");
         styleBtn(limBtn_, "Safety Limiter", "Cycle output safety limiter mode (Off / Soft / Brickwall / Lookahead)");
         styleBtn(lockVolBtn_, "Lock Master", "Lock Master Volume & Safety Limiter across preset changes");
-        if (cb_.onRenderWav)
-            styleBtn(wavBtn_, "Drag WAV", "Drag rendered audio preview clip to DAW");
+        styleBtn(wavBtn_, "Drag WAV", "Drag rendered audio preview clip to DAW");
         if (showMidiDrag_)
             styleBtn(midBtn_, "Drag MIDI", "Drag arpeggiator/sequencer MIDI clip to DAW");
         if (showPostFx_)
@@ -371,8 +370,7 @@ public:
             midBtn_.setBounds(r.removeFromRight(34));
             r.removeFromRight(2);
         }
-        if (cb_.onRenderWav)
-            wavBtn_.setBounds(r.removeFromRight(36));
+        wavBtn_.setBounds(r.removeFromRight(36));
         r.removeFromRight(gap * 2);
 
         // Panic (always visible)
