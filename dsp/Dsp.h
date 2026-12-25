@@ -52,7 +52,7 @@ inline float fexp2(float x)
 /* a transconductor's curve: L tanh(x / L), L the level it saturates at (Pade, flat at +-3) */
 inline float ota(float x)
 {
-    const float L = 1.20f;   /* estimate: no published level; warmer Curtis PA397 saturation */
+    const float L = 1.20f;   /* estimate: no published level; warmer PA397 saturation */
     float t = x * (1.0f / L);
     if (t > 3.0f)
         return L;
@@ -106,14 +106,14 @@ inline float softT(float x)
     float x2 = x * x;
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
-/* the Curtis filter's input stage: soft clip with subtle even-harmonic warmth as drive rises */
-inline float satCurtis(float x)
+/* the PA397 filter's input stage: soft clip with subtle even-harmonic warmth as drive rises */
+inline float satOta(float x)
 {
     x = clampf(x, -1.5f, 1.5f);   /* estimate: no published input level */
     float x2 = x * x;
     return x + 0.032f * x2 * softT(x2) - 0.148148f * x2 * x;
 }
-/* the Curtis VCA's mild overdrive: linear through normal levels, gently asymmetric soft clip when pushed hot */
+/* the PA397 VCA's mild overdrive: linear through normal levels, gently asymmetric soft clip when pushed hot */
 inline float vcaSat(float x)
 {
     const float knee = 0.65f;   /* estimate: a single oscillator at PGM VOL 100 stays below the knee */

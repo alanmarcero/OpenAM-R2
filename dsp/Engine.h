@@ -6,7 +6,7 @@
  *              each. Two oscillators (sawtooth, saw+tri, triangle, pulse, each with SHAPE MOD), a square sub an octave
  *              under oscillator 1, white noise, hard sync, OSC SLOP (each oscillator's own slow drift), glide (four
  *              modes, each oscillator its own rate), KEY ON/OFF and NOTE RESET per oscillator
- *   filter     a Curtis-style low-pass, 4-pole (24 dB, four saturating OTA stages, self-oscillating) or 2-pole (12 dB, a
+ *   filter     a PA397 OTA low-pass, 4-pole (24 dB, four saturating OTA stages, self-oscillating) or 2-pole (12 dB, a
  *              state-variable), at 4x (HIGH) or 2x (ECO), with AUDIO MOD (oscillator 1 into the cutoff, per sample)
  *   envelopes  three DADSR (LPF, VCA, AUX with REPEAT), the Rev2's digital shapes: an attack that rises fast and
  *              levels off, exponential decay and release
