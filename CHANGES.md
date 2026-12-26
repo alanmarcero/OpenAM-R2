@@ -3,6 +3,11 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.6
+- Fixed maximum editor resize limits so `100%` to `200%` toolbar zoom scales above the initial screen-fit size on 1080p displays.
+- Completed two-line hover tooltips across all four editor views and all 18 toolbar controls, and fixed Drag MIDI pattern export BPM.
+- Direct value entry round-trips all 230 integer and dB parameters, popup menus anchor to their controls, and resetting to default clears active MIDI CC overrides.
+
 ## 0.3.5
 - Realtime Quality in Extended Settings defaults to Auto (Panel Quality), so the panel QUALITY control sets oversampling unless 1x, 2x or 4x is chosen as an override.
 - The 61-key keyboard labels read C1 to C6, matching middle C (MIDI 60) as C3 in Split Point and the poly sequencer.
