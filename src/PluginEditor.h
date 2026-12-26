@@ -39,6 +39,8 @@ public:
     /* the page under the top strip: FRONT (0) or one of EDIT's views (1 to 3) */
     int view = 0, editView = 1;
     void showView(int v);
+    void setKeyboardDeckVisible(bool visible);
+    void cancelPerformanceDrag();
     std::function<void()> viewChanged;       /* (the editor's: the zoom's sections follow the page) */
 
     /* what the display shows */
@@ -103,6 +105,7 @@ private:
     juce::Image background[4];               /* (each view's, made when first shown) */
     float backgroundScale[4] = {};
     bool pictureHeld = false;
+    bool keyboardDeckVisible_ = true;
     std::vector<double> taps;
     juce::Component::SafePointer<juce::AlertWindow> dialog;
     template <class T, class... A> T *add(A &&...a);
@@ -126,16 +129,16 @@ public:
     bool isInterestedInFileDrag(const juce::StringArray &files) override;
     void filesDropped(const juce::StringArray &files, int x, int y) override;
     void applyZoomScale(float scale);
+    void applyKeyboardVisible(bool visible);
+    void toggleBrowser();
+    void toggleSettings();
     void syncTooltipsEnabled();
     bool sized = false;                      /* (resizes during the constructor keep nothing) */
 
 private:
     void timerCallback() override;
     void releaseAllQwertyNotes();
-    void applyKeyboardVisible(bool visible);
     void updateHoverBarFromMouse();
-    void toggleBrowser();
-    void toggleSettings();
     void applyTheme(suite::UiTheme theme);
 
     ReevesProcessor &proc;

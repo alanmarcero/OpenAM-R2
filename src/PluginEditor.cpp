@@ -19,6 +19,17 @@ const juce::Rectangle<float> PITCH_SLOT(13.8f, 202.2f, 12.2f, 44.5f), MOD_SLOT(4
 const juce::Rectangle<float> KB_WELL(66.5f, 198.2f, 418.2f, 64.2f);
 
 inline bool isMenuTrigger(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
+inline bool isSecondaryReleaseWhileLeftHeld(const juce::MouseEvent &e) noexcept
+{
+    return e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown();
+}
+inline bool isParamLockedIn(juce::Component &c, const juce::RangedAudioParameter *p) noexcept
+{
+    if (p == nullptr)
+        return false;
+    auto *pnl = c.findParentComponentOfClass<Panel>();
+    return pnl != nullptr && pnl->proc.midiCc.isLocked(p->paramID);
+}
 
 /* a right-click (or alt-click, or ctrl-click on the Mac) on a control: unified Lock Param, CC Assignment
  * (including Wiggle MIDI Learn), Value submenu, Reset, Enter Value, Copy/Paste Value. */
@@ -136,6 +147,7 @@ public:
         endless = true;
         setComponentID("encoder");
     }
+    ~Knob() override { endActiveDragGesture(); }
     const juce::Point<float> c;
     const float size;                            /* (1 the panel's knob; EDIT's are smaller) */
     std::optional<Scale> scale;
@@ -176,6 +188,9 @@ public:
             return;
         }
         endActiveDragGesture();
+        auto *p = endless ? nullptr : target();
+        if (!endless && (p == nullptr || isParamLockedIn(*this, p)))
+            return;
         dragging = true;
         dragChanged = false;
         repaint();
@@ -183,16 +198,22 @@ public:
         acc = 0.0f;
         if (endless)
             return;
-        if (auto *p = target()) {
-            dragParam = p;
-            if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p))
-                startV = ip->get();
-            else
-                startV = (int)std::lround(p->getValue() * 1000.0f);
+        dragParam = p;
+        const auto *pnl = findParentComponentOfClass<Panel>();
+        const float eff = (pnl != nullptr) ? pnl->proc.midiCc.valueFor(p->paramID) : p->convertFrom0to1(p->getValue());
+        if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p)) {
+            startV = juce::jlimit(ip->getRange().getStart(), ip->getRange().getEnd(), (int)std::lround(eff));
             dragParam->beginChangeGesture();
-            if (onTouch)
-                onTouch(dragParam);
+            set(p, startV);
         }
+        if (dynamic_cast<juce::AudioParameterInt *>(p) == nullptr) {
+            const float effNorm = p->convertTo0to1(eff);
+            startV = (int)std::lround(effNorm * 1000.0f);
+            dragParam->beginChangeGesture();
+            p->setValueNotifyingHost(effNorm);
+        }
+        if (onTouch)
+            onTouch(dragParam);
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
@@ -233,8 +254,10 @@ public:
             dragChanged = true;
         p->setValueNotifyingHost(v);
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (isSecondaryReleaseWhileLeftHeld(e))
+            return;
         if (menuClick) {
             menuClick = false;
             return;
@@ -268,19 +291,23 @@ public:
             return;
         }
         if (auto *p = target()) {
+            if (isParamLockedIn(*this, p))
+                return;
             if (onTouch)
                 onTouch(p);
             if (!scale) {
                 encAngle += (float)d * 0.35f;
                 repaint();
             }
+            const float eff = (pnl != nullptr) ? pnl->proc.midiCc.valueFor(p->paramID) : p->convertFrom0to1(p->getValue());
             if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p)) {
                 p->beginChangeGesture();
-                set(p, juce::jlimit(ip->getRange().getStart(), ip->getRange().getEnd(), ip->get() + d));
+                set(p, juce::jlimit(ip->getRange().getStart(), ip->getRange().getEnd(), (int)std::lround(eff) + d));
                 p->endChangeGesture();
-            } else {
+            }
+            if (dynamic_cast<juce::AudioParameterInt *>(p) == nullptr) {
                 p->beginChangeGesture();
-                p->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, p->getValue() + 0.01f * (float)d));
+                p->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, p->convertTo0to1(eff) + 0.01f * (float)d));
                 p->endChangeGesture();
             }
             if (pnl != nullptr)
@@ -291,28 +318,32 @@ public:
     {
         if (endless || isMenuTrigger(e))
             return;
+        auto *p = target();
+        if (p == nullptr || isParamLockedIn(*this, p)) {
+            endActiveDragGesture();
+            dragging = false;
+            dragChanged = false;
+            repaint();
+            return;
+        }
         dragging = false;
         dragChanged = false;
-        if (auto *p = target()) {
-            if (dragParam == p) {
-                p->setValueNotifyingHost(p->getDefaultValue());
-                endActiveDragGesture();
-            } else {
-                endActiveDragGesture();
-                p->beginChangeGesture();
-                p->setValueNotifyingHost(p->getDefaultValue());
-                p->endChangeGesture();
-            }
-            if (afterSet)
-                if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p))
-                    afterSet(ip->get());
-            if (onTouch)
-                onTouch(p);
-            if (auto *pnl = findParentComponentOfClass<Panel>())
-                pnl->proc.commitUiParameterEdit();
-        } else {
+        if (dragParam != p)
             endActiveDragGesture();
-        }
+        if (dragParam == nullptr)
+            p->beginChangeGesture();
+        p->setValueNotifyingHost(p->getDefaultValue());
+        if (dragParam == p)
+            endActiveDragGesture();
+        if (dragParam == nullptr && p != nullptr)
+            p->endChangeGesture();
+        if (afterSet)
+            if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(p))
+                afterSet(ip->get());
+        if (onTouch)
+            onTouch(p);
+        if (auto *pnl = findParentComponentOfClass<Panel>())
+            pnl->proc.commitUiParameterEdit();
         repaint();
     }
 
@@ -363,6 +394,7 @@ public:
         setBounds(toPanel(buttonBezel(c, wide).expanded(2.4f)).getSmallestIntegerContainer());
         hit = toPanel(buttonBezel(c, wide)) - getPosition().toFloat();
     }
+    ~Btn() override { stopTimer(); }
     const juce::Point<float> c;
     const bool wide;
     /* its label: its cap top from the button's centre, aligned left, centred or right (-1, 0, 1) */
@@ -405,6 +437,8 @@ public:
         }
         if (ccMenu(*this, e, param))
             return;
+        if (param && isParamLockedIn(*this, param()))
+            return;
         down = true;
         repaint();
         if (onPress)
@@ -413,8 +447,10 @@ public:
             startTimer(350);                     /* estimate: the first repeat, as a held key's */
         poll();
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (isSecondaryReleaseWhileLeftHeld(e))
+            return;
         stopTimer();
         if (down && onRelease)                   /* (not after the CC menu) */
             onRelease();
@@ -511,6 +547,8 @@ public:
     void mouseDown(const juce::MouseEvent &e) override
     {
         if (ccMenu(*this, e, param))
+            return;
+        if (param && isParamLockedIn(*this, param()))
             return;
         if (!pick || at.empty())
             return;
@@ -626,6 +664,8 @@ public:
     {
         if (ccMenu(*this, click, param))
             return;
+        if (param && isParamLockedIn(*this, param()))
+            return;
         const auto e = entry();
         juce::PopupMenu m;
         juce::String header = e.label;
@@ -661,6 +701,8 @@ public:
     void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override
     {
         if (!panel.proc.extendedSettings.scrollWheelEnabled)
+            return;
+        if (param && isParamLockedIn(*this, param()))
             return;
         const int d = (w.deltaY > 0.0f) - (w.deltaY < 0.0f);
         if (d == 0)
@@ -859,14 +901,18 @@ public:
         const int i = juce::jlimit(0, GSEQ_STEPS - 1, (int)((p.x - glass.getX()) / stepW));
         hoverT = held;
         hoverI = i;
+        if (panel.proc.isGatedStepLocked(panel.layer(), held, i))
+            return;
         const float x = glass.getX() + stepW * (float)i, y = glass.getY() + trackH * (float)held;
         const auto r = juce::Rectangle<float>(x, y, stepW, trackH).reduced(0.8f, 0.9f);
         const int v = juce::jlimit(0, 125, (int)std::lround((r.getBottom() - p.y) / r.getHeight() * 125.0f));
         panel.proc.command(ReevesProcessor::C_GSTEP, panel.layer(), held, i, v);
         repaint();
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (isSecondaryReleaseWhileLeftHeld(e))
+            return;
         dragging = false;
         if (!isMouseOver())
             hoverT = hoverI = -1;
@@ -1050,6 +1096,8 @@ public:
     {
         if (ccMenu(*this, e, [this] { return panel.proc.pp(G_EDIT_B); }))
             return;
+        if (panel.proc.midiCc.isLocked(panel.proc.pp(G_EDIT_B)->paramID))
+            return;
         const int next = 1 - panel.layer();
         panel.proc.editLayer = next;
         panel.proc.setProgValue(G_EDIT_B, next);
@@ -1072,10 +1120,22 @@ public:
         setBounds(toPanel(slotMm.expanded(1.4f)).getSmallestIntegerContainer());
         setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
     }
-    ~Rev2Wheel() override
+    ~Rev2Wheel() override { cancelDrag(); }
+    void cancelDrag()
     {
-        if (dragging && isPitch)
+        if (!dragging)
+            return;
+        dragging = false;
+        if (isPitch) {
             setWheel(0.5f);
+            return;
+        }
+        repaint();
+    }
+    void visibilityChanged() override
+    {
+        if (!isVisible())
+            cancelDrag();
     }
     swtd::Found tip() const { return {nullptr, isPitch ? "PITCH" : "MOD"}; }
     void paint(juce::Graphics &g) override
@@ -1110,16 +1170,11 @@ public:
         const float travel = slot.getHeight() * MM * (e.mods.isShiftDown() ? 2.6f : 0.85f);
         setWheel(juce::jlimit(0.0f, 1.0f, startV + (startY - e.position.y) / juce::jmax(1.0f, travel)));
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
-        if (!dragging)
+        if (!dragging || isSecondaryReleaseWhileLeftHeld(e))
             return;
-        dragging = false;
-        if (isPitch) {
-            setWheel(0.5f);
-            return;
-        }
-        repaint();
+        cancelDrag();
     }
     void mouseWheelMove(const juce::MouseEvent &e, const juce::MouseWheelDetails &w) override
     {
@@ -1177,11 +1232,22 @@ public:
     ~Rev2Keyboard() override
     {
         cancelPendingUpdate();
+        cancelDrag();
+        state.removeListener(this);
+    }
+    void cancelDrag()
+    {
+        leftDragging = false;
         if (mouseNote >= 0) {
             state.noteOff(1, mouseNote, 0.0f);
             mouseNote = -1;
+            repaint();
         }
-        state.removeListener(this);
+    }
+    void visibilityChanged() override
+    {
+        if (!isVisible())
+            cancelDrag();
     }
     swtd::Found tip() const { return {nullptr, "KEYBOARD"}; }
     void paint(juce::Graphics &g) override
@@ -1287,6 +1353,7 @@ public:
     {
         if (isMenuTrigger(e))
             return;
+        leftDragging = true;
         const int n = hitNote(e.position);
         if (n < 0)
             return;
@@ -1296,7 +1363,7 @@ public:
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (isMenuTrigger(e))
+        if (!leftDragging)
             return;
         const int n = hitNote(e.position);
         if (n == mouseNote)
@@ -1308,13 +1375,11 @@ public:
             state.noteOn(1, mouseNote, velocityAt(e.position.y, isBlack(mouseNote)));
         repaint();
     }
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
-        if (mouseNote < 0)
+        if (!leftDragging || isSecondaryReleaseWhileLeftHeld(e))
             return;
-        state.noteOff(1, mouseNote, 0.0f);
-        mouseNote = -1;
-        repaint();
+        cancelDrag();
     }
     void mouseMove(const juce::MouseEvent &e) override
     {
@@ -1373,6 +1438,7 @@ private:
 
     juce::MidiKeyboardState &state;
     int mouseNote = -1, hoverNote = -1;
+    bool leftDragging = false;
 };
 
 } // namespace
@@ -1555,7 +1621,7 @@ public:
     void mouseDown(const juce::MouseEvent &e) override
     {
         draggingSteps = false;
-        if (e.mods.isPopupMenu())
+        if (isMenuTrigger(e))
             return;
         if (panel.page == Panel::P_STEPS) {
             if (stepsArea.contains(e.position)) {
@@ -1573,10 +1639,14 @@ public:
     }
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (panel.page == Panel::P_STEPS && draggingSteps && !e.mods.isPopupMenu())
+        if (panel.page == Panel::P_STEPS && draggingSteps && !isMenuTrigger(e))
             drawStep(e.position);
     }
-    void mouseUp(const juce::MouseEvent &) override { draggingSteps = false; }
+    void mouseUp(const juce::MouseEvent &e) override
+    {
+        if (!isSecondaryReleaseWhileLeftHeld(e))
+            draggingSteps = false;
+    }
     swtd::Found tip() { return {nullptr, "DISPLAY"}; }
 
 private:
@@ -1593,6 +1663,8 @@ private:
         int i = juce::jlimit(0, 15, (int)((p.x - b.getX()) / (b.getWidth() / 16.0f)));
         int v = juce::jlimit(0, 125, (int)std::lround((b.getBottom() - p.y) / b.getHeight() * 125.0f));
         panel.step = i;
+        if (panel.proc.isGatedStepLocked(panel.layer(), panel.track, i))
+            return;
         panel.proc.command(ReevesProcessor::C_GSTEP, panel.layer(), panel.track, i, v);
         repaint();
     }
@@ -2372,7 +2444,7 @@ void Panel::build()
         auto *rt = knob(154.5f, 22.2f, L_O1_GLIDE, Scale::plain, "RATE/TIME");
         rt->labelDrop = 9.3f;
         rt->afterSet = [this](int v) {
-            if (auto *q = proc.lp(layer(), L_O2_GLIDE))
+            if (auto *q = proc.lp(layer(), L_O2_GLIDE); q != nullptr && !proc.midiCc.isLocked(q->paramID))
                 q->setValueNotifyingHost(q->convertTo0to1((float)juce::jlimit(LAYER[L_O2_GLIDE].lo, LAYER[L_O2_GLIDE].hi, v)));
         };
         button(154.5f, 50.2f, true, "GLIDE", toggle(L_GLIDE), isOn(L_GLIDE))->param = P(L_GLIDE);
@@ -3093,12 +3165,34 @@ void Panel::showView(int v)
     view = v;
     if (v > 0)
         editView = v;
-    for (size_t i = 0; i < parts.size(); i++)
-        parts[i]->setVisible(((partViews[i] >> v) & 1) != 0);
+    for (size_t i = 0; i < parts.size(); i++) {
+        const auto id = parts[i]->getComponentID();
+        const bool kbPart = id == "wheel:pitch" || id == "wheel:mod" || id == "keyboard:rev2";
+        parts[i]->setVisible(((partViews[i] >> v) & 1) != 0 && (!kbPart || keyboardDeckVisible_));
+    }
     timerCallback();
     if (viewChanged)
         viewChanged();
     repaint();
+}
+
+void Panel::setKeyboardDeckVisible(bool visible)
+{
+    if (!visible)
+        cancelPerformanceDrag();
+    keyboardDeckVisible_ = visible;
+    for (const char *id : {"wheel:pitch", "wheel:mod", "keyboard:rev2"})
+        if (auto *c = findChildWithID(id))
+            c->setVisible(visible);
+}
+
+void Panel::cancelPerformanceDrag()
+{
+    for (const char *id : {"wheel:pitch", "wheel:mod"})
+        if (auto *w = dynamic_cast<Rev2Wheel *>(findChildWithID(id)))
+            w->cancelDrag();
+    if (auto *kb = dynamic_cast<Rev2Keyboard *>(findChildWithID("keyboard:rev2")))
+        kb->cancelDrag();
 }
 
 /* ============================================================================== the editor === */
@@ -3117,6 +3211,7 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
               [this] { proc.copyAbToOther(); },
               [this] {
                   releaseAllQwertyNotes();
+                  panel.cancelPerformanceDrag();
                   proc.command(ReevesProcessor::C_PANIC);
                   proc.clearClipIndicator();
               },
@@ -3168,6 +3263,7 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
     panel.viewChanged();
 
     currentPanelH = proc.extendedSettings.keyboardVisible ? ReevesPanel::H : ReevesPanel::H_NO_KB;
+    panel.setKeyboardDeckVisible(proc.extendedSettings.keyboardVisible);
     panel.setSize(ReevesPanel::W, currentPanelH);
     zoom.setPanelSize((float)ReevesPanel::W, (float)currentPanelH);
     applyTheme(proc.extendedSettings.theme);
@@ -3187,7 +3283,7 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
     setResizable(true, true);
     setLookAndFeel(&panel.getLookAndFeel());
     setResizeLimits((int)(W * 0.4), (int)(H * 0.4) + chromeH,
-                    (int)(W * juce::jmax(0.5, fit)), (int)(H * juce::jmax(0.5, fit)) + chromeH);
+                    (int)(W * 2.0), (int)(H * 2.0) + chromeH);
     double s = keptScale;
     if (!keptSet)
         s = winsize::last("OpenAM-R2", 0.75);
@@ -3314,6 +3410,7 @@ void ReevesEditor::applyKeyboardVisible(bool visible)
     if (proc.extendedSettings.keyboardVisible == visible)
         return;
     proc.extendedSettings.keyboardVisible = visible;
+    panel.setKeyboardDeckVisible(visible);
     currentPanelH = visible ? ReevesPanel::H : ReevesPanel::H_NO_KB;
     panel.setSize(ReevesPanel::W, currentPanelH);
     zoom.setPanelSize((float)ReevesPanel::W, (float)currentPanelH);
@@ -3327,12 +3424,14 @@ void ReevesEditor::applyKeyboardVisible(bool visible)
 
 void ReevesEditor::toggleBrowser()
 {
+    releaseAllQwertyNotes();
     if (settingsOverlay != nullptr)
         settingsOverlay->setVisible(false);
     if (browserOverlay == nullptr) {
         suite::PatchBrowserComponent::Callbacks cb;
         cb.onLoadPatch = [this](const suite::PatchRecord &r) { proc.loadPatchRecord(r); };
         cb.onAutoAudition = [this] { proc.triggerAuditionChord(); };
+        cb.onStopAudition = [this] { proc.stopAuditionChord(); };
         cb.onSavePatch = [this](const juce::String &name, const juce::String &) {
             proc.writeProgram(name.isEmpty() ? proc.programName() : name, 0);
             if (browserOverlay)
@@ -3428,6 +3527,7 @@ void ReevesEditor::toggleBrowser()
 
 void ReevesEditor::toggleSettings()
 {
+    releaseAllQwertyNotes();
     if (browserOverlay != nullptr)
         browserOverlay->setVisible(false);
     const bool show = settingsOverlay == nullptr || !settingsOverlay->isVisible();
@@ -3438,6 +3538,8 @@ void ReevesEditor::toggleSettings()
         cb.onSettingsChanged = [this](const suite::ExtendedSettings &s) {
             const bool prevKb = proc.extendedSettings.keyboardVisible;
             const bool prevHover = proc.extendedSettings.hoverBarEnabled;
+            if (!s.qwertyCaptureEnabled)
+                releaseAllQwertyNotes();
             proc.applyExtendedSettings(s);
             swtd::HelpSettings::setTips(s.tooltipsEnabled);
             syncTooltipsEnabled();
@@ -3517,6 +3619,8 @@ void ReevesEditor::focusLost(FocusChangeType)
 
 bool ReevesEditor::keyPressed(const juce::KeyPress &key)
 {
+    if (dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+        return false;
     if (key == juce::KeyPress::escapeKey) {
         if (browserOverlay != nullptr && browserOverlay->isVisible()) {
             browserOverlay->setVisible(false);
@@ -3529,8 +3633,6 @@ bool ReevesEditor::keyPressed(const juce::KeyPress &key)
     }
     if ((browserOverlay != nullptr && browserOverlay->isVisible())
         || (settingsOverlay != nullptr && settingsOverlay->isVisible()))
-        return false;
-    if (dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
         return false;
     const auto mods = key.getModifiers();
     if (mods.isCommandDown() && !mods.isAltDown()) {
@@ -3556,8 +3658,13 @@ bool ReevesEditor::keyPressed(const juce::KeyPress &key)
 
 bool ReevesEditor::keyStateChanged(bool)
 {
-    if (!proc.extendedSettings.qwertyCaptureEnabled)
+    if (!proc.extendedSettings.qwertyCaptureEnabled
+        || (browserOverlay != nullptr && browserOverlay->isVisible())
+        || (settingsOverlay != nullptr && settingsOverlay->isVisible())
+        || dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr) {
+        releaseAllQwertyNotes();
         return false;
+    }
     static constexpr int kKeys[] = {
         'Z', 'S', 'X', 'D', 'C', 'V', 'G', 'B', 'H', 'N', 'J', 'M', ',',
         'Q', '2', 'W', '3', 'E', 'R', '5', 'T', '6', 'Y', '7', 'U', 'I'

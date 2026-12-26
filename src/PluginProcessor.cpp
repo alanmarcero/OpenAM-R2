@@ -93,28 +93,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayou
         for (int p = 0; p < NLAYER; p++) {
             const ParamDef &d = LAYER[p];
             juce::String name = juce::String(l ? "B " : "A ") + d.name;
+            auto fmtLayer = [p](int v) {
+                char t[32];
+                paramText(p, v, t, sizeof t);
+                return juce::String(t);
+            };
             group->addChild(std::make_unique<juce::AudioParameterInt>(
                 juce::ParameterID{layerId(l, p), 1}, name, d.lo, d.hi, d.def,
-                juce::AudioParameterIntAttributes().withStringFromValueFunction([p](int v, int) {
-                    char t[32];
-                    paramText(p, v, t, sizeof t);
-                    return juce::String(t);
-                })));
+                juce::AudioParameterIntAttributes()
+                    .withStringFromValueFunction([fmtLayer](int v, int) { return fmtLayer(v); })
+                    .withValueFromStringFunction([lo = d.lo, hi = d.hi, def = d.def, fmtLayer](const juce::String &s) {
+                        return MidiCcMapping::parseFormattedIntParam(lo, hi, def, fmtLayer, s);
+                    })));
         }
         layout.add(std::move(group));
     }
     auto progGroup = std::make_unique<juce::AudioProcessorParameterGroup>("program", "Program", " | ");
     for (int p = 0; p < NPROGRAM; p++) {
         const ParamDef &d = PROGRAM[p];
+        auto fmtProg = [p](int v) {
+            const ParamDef &q = PROGRAM[p];
+            if (q.kind == K_CHOICE)
+                return juce::String(q.choice[juce::jlimit(q.lo, q.hi, v)]);
+            static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+            const int cv = juce::jlimit(q.lo, q.hi, v);
+            return juce::String(N[cv % 12]) + juce::String(cv / 12 - 2);
+        };
         progGroup->addChild(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{d.id, 1}, d.name, d.lo, d.hi, d.def,
-            juce::AudioParameterIntAttributes().withStringFromValueFunction([p](int v, int) {
-                const ParamDef &q = PROGRAM[p];
-                if (q.kind == K_CHOICE)
-                    return juce::String(q.choice[juce::jlimit(q.lo, q.hi, v)]);
-                static const char *const N[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
-                return juce::String(N[v % 12]) + juce::String(v / 12 - 2);
-            })));
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([fmtProg](int v, int) { return fmtProg(v); })
+                .withValueFromStringFunction([lo = d.lo, hi = d.hi, def = d.def, fmtProg](const juce::String &s) {
+                    return MidiCcMapping::parseFormattedIntParam(lo, hi, def, fmtProg, s);
+                })));
     }
     layout.add(std::move(progGroup));
     auto globGroup = std::make_unique<juce::AudioProcessorParameterGroup>("global", "Global", " | ");
@@ -174,6 +185,33 @@ ReevesProcessor::ReevesProcessor()
     hostSyncRaw_ = apvts.getRawParameterValue("host_sync");
     for (auto &f : follow)
         f.store(-1);
+    midiCc.setOverrideClearedHook([](void *ctx, const juce::RangedAudioParameter *param) noexcept {
+        auto *self = static_cast<ReevesProcessor *>(ctx);
+        if (param == nullptr) {
+            for (auto &f : self->follow)
+                f.store(-1, std::memory_order_relaxed);
+            self->midiVolume.store(1.0f, std::memory_order_relaxed);
+            return;
+        }
+        if (self->volumeCc_ != nullptr && param == &self->volumeCc_->parameter) {
+            self->midiVolume.store(1.0f, std::memory_order_relaxed);
+            return;
+        }
+        for (int l = 0; l < 2; ++l) {
+            for (int p = 0; p < NLAYER; ++p) {
+                if (self->lparam[l][p] == param) {
+                    self->follow[(size_t)(l * NLAYER + p)].store(-1, std::memory_order_relaxed);
+                    return;
+                }
+            }
+        }
+        for (int p = 0; p < NPROGRAM; ++p) {
+            if (self->pparam[p] == param) {
+                self->follow[(size_t)(2 * NLAYER + p)].store(-1, std::memory_order_relaxed);
+                return;
+            }
+        }
+    }, this);
     keyNote.fill(-1);
     if (wrapperType != wrapperType_Undefined)
         patchBank.loadDatabase();
@@ -604,6 +642,10 @@ void ReevesProcessor::releaseAll()
 {
     engine.allOff();
     engine.sustain(false);
+    auditionPending.store(false, std::memory_order_relaxed);
+    stopAuditionPending.store(false, std::memory_order_relaxed);
+    auditionActive = false;
+    auditionSamplesLeft = 0;
     keysUp();
 }
 
@@ -1088,6 +1130,12 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
             case C_GSTEP: engine.setGatedStep(c.layer, c.a, c.b, c.v); break;
             case C_PANIC:
                 engine.panic();
+                engine.bend(0.0f);
+                pitchBendNow.store(0.0f, std::memory_order_relaxed);
+                auditionPending.store(false, std::memory_order_relaxed);
+                stopAuditionPending.store(false, std::memory_order_relaxed);
+                auditionActive = false;
+                auditionSamplesLeft = 0;
                 safetyLimiter.reset();
                 resetAuxDelay();
                 postFxRack.reset();
@@ -1104,6 +1152,16 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         fifo.finishedRead(n1 + n2);
     }
 
+    if (stopAuditionPending.exchange(false, std::memory_order_acq_rel)) {
+        auditionPending.store(false, std::memory_order_relaxed);
+        if (auditionActive) {
+            engine.noteOff(60);
+            engine.noteOff(64);
+            engine.noteOff(67);
+            auditionActive = false;
+        }
+        auditionSamplesLeft = 0;
+    }
     if (auditionPending.exchange(false, std::memory_order_acq_rel)) {
         if (auditionActive) {
             engine.noteOff(60);
@@ -1845,7 +1903,14 @@ bool ReevesProcessor::pastePatchFromClipboard()
 
 void ReevesProcessor::triggerAuditionChord()
 {
+    stopAuditionPending.store(false, std::memory_order_relaxed);
     auditionPending.store(true, std::memory_order_release);
+}
+
+void ReevesProcessor::stopAuditionChord()
+{
+    auditionPending.store(false, std::memory_order_relaxed);
+    stopAuditionPending.store(true, std::memory_order_release);
 }
 
 juce::MemoryBlock ReevesProcessor::captureFullStateBlob() const

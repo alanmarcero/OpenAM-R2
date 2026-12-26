@@ -1238,6 +1238,127 @@ int main(int argc, char **argv)
                   && explicit2x.rt.realtimeQuality == 1 && autoEco != autoHigh && force1x != force2x
                   && force2x == autoEco && force4x == autoHigh,
               "Realtime Quality defaults to Auto (Panel Quality), migrates v1, and forces 1x/2x/4x overrides");
+
+        // Wave 2: 125% zoom is not clamped by screen fit, off-bounds keybed drag releases note immediately,
+        // secondary right-click mouseUp preserves held note & pitch bend, hiding keyboard mid-drag resets pitch bend,
+        // locked knob & gated step ignore direct drag, and overlay blocks Cmd+Z / QWERTY notes.
+        if (auto *rvEd = dynamic_cast<ReevesEditor *>(ed.get())) {
+            const auto prevBounds = ed->getBounds();
+            rvEd->applyZoomScale(1.25f);
+            const bool zoom125Ok = std::abs(ed->getWidth() - (int)std::lround((double)ReevesPanel::W * 1.25)) <= 1;
+            ed->setBounds(prevBounds);
+
+            auto src = juce::Desktop::getInstance().getMainMouseSource();
+            const juce::ModifierKeys left(juce::ModifierKeys::leftButtonModifier);
+            const juce::ModifierKeys rightMods(juce::ModifierKeys::rightButtonModifier);
+            const auto t = juce::Time::getCurrentTime();
+            auto *pw = panel->findChildWithID("wheel:pitch");
+            auto *kb = panel->findChildWithID("keyboard:rev2");
+            bool rightUpKeptNote = false, offBoundsReleased = false, rightUpKeptBend = false, hideSnappedBend = false;
+            if (pw != nullptr && kb != nullptr) {
+                const juce::Point<float> keyPt((float)kb->getWidth() * 0.42f, (float)kb->getHeight() * 0.82f);
+                kb->mouseDown(juce::MouseEvent(src, keyPt, left, 0.0f, 0, 0, 0, 0, kb, kb, t, keyPt, t, 1, false));
+                int heldNote = -1;
+                for (int n = 36; n <= 96; ++n)
+                    if (proc.keyboardState.isNoteOn(1, n))
+                        heldNote = n;
+                kb->mouseDown(juce::MouseEvent(src, keyPt, rightMods, 0.0f, 0, 0, 0, 0, kb, kb, t, keyPt, t, 1, false));
+                kb->mouseUp(juce::MouseEvent(src, keyPt, rightMods, 0.0f, 0, 0, 0, 0, kb, kb, t, keyPt, t, 1, false));
+                rightUpKeptNote = heldNote >= 0 && proc.keyboardState.isNoteOn(1, heldNote);
+                kb->mouseDrag(juce::MouseEvent(src, {-20.0f, -20.0f}, left, 0.0f, 0, 0, 0, 0, kb, kb, t, keyPt, t, 1, true));
+                offBoundsReleased = heldNote >= 0 && !proc.keyboardState.isNoteOn(1, heldNote);
+                kb->mouseUp(juce::MouseEvent(src, {-20.0f, -20.0f}, left, 0.0f, 0, 0, 0, 0, kb, kb, t, keyPt, t, 1, false));
+
+                const auto pwMid = pw->getLocalBounds().getCentre().toFloat();
+                pw->mouseDown(juce::MouseEvent(src, pwMid, left, 0.0f, 0, 0, 0, 0, pw, pw, t, pwMid, t, 1, false));
+                pw->mouseDrag(juce::MouseEvent(src, pwMid.translated(0.0f, -55.0f), left, 0.0f, 0, 0, 0, 0, pw, pw, t, pwMid, t, 1, true));
+                pw->mouseUp(juce::MouseEvent(src, pwMid.translated(0.0f, -55.0f), rightMods, 0.0f, 0, 0, 0, 0, pw, pw, t, pwMid, t, 1, false));
+                rightUpKeptBend = proc.pitchBendNow.load() > 0.25f;
+                rvEd->applyKeyboardVisible(false);
+                hideSnappedBend = std::abs(proc.pitchBendNow.load()) < 0.01f && !pw->isVisible() && !kb->isVisible();
+                rvEd->applyKeyboardVisible(true);
+            }
+
+            auto *volKnob = panel->findChildWithID("knob");
+            bool lockHeldUi = false;
+            if (auto *vp = proc.apvts.getParameter("volume"); vp != nullptr && volKnob != nullptr) {
+                vp->setValueNotifyingHost(0.5f);
+                proc.midiCc.setLocked("volume", true);
+                const auto vMid = volKnob->getLocalBounds().getCentre().toFloat();
+                volKnob->mouseDown(juce::MouseEvent(src, vMid, left, 0.0f, 0, 0, 0, 0, volKnob, volKnob, t, vMid, t, 1, false));
+                volKnob->mouseDrag(juce::MouseEvent(src, vMid.translated(0.0f, -70.0f), left, 0.0f, 0, 0, 0, 0, volKnob, volKnob, t, vMid, t, 1, true));
+                volKnob->mouseUp(juce::MouseEvent(src, vMid, left, 0.0f, 0, 0, 0, 0, volKnob, volKnob, t, vMid, t, 1, false));
+                lockHeldUi = std::abs(vp->getValue() - 0.5f) < 1e-4f;
+                proc.midiCc.setLocked("volume", false);
+            }
+
+            panel->showView(3);
+            bool stepLockHeld = false;
+            if (auto *sg = panel->findChildWithID("steps")) {
+                proc.command(ReevesProcessor::C_GSTEP, 0, 0, 0, 42);
+                block({});
+                proc.setGatedStepLocked(0, 0, 0, true);
+                const juce::Point<float> stepPt(4.0f, 4.0f);
+                sg->mouseDown(juce::MouseEvent(src, stepPt, left, 0.0f, 0, 0, 0, 0, sg, sg, t, stepPt, t, 1, false));
+                sg->mouseUp(juce::MouseEvent(src, stepPt, left, 0.0f, 0, 0, 0, 0, sg, sg, t, stepPt, t, 1, false));
+                block({});
+                stepLockHeld = proc.seqCopy(0).gated[0][0] == 42;
+                proc.setGatedStepLocked(0, 0, 0, false);
+            }
+            panel->showView(0);
+
+            rvEd->toggleBrowser();
+            const bool blockedInOverlay = !rvEd->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
+                                       && !rvEd->keyPressed(juce::KeyPress('Z'));
+            rvEd->toggleBrowser();
+
+            check(zoom125Ok && rightUpKeptNote && offBoundsReleased && rightUpKeptBend && hideSnappedBend
+                      && lockHeldUi && stepLockHeld && blockedInOverlay,
+                  "125% zoom works, off-bounds keybed drag releases note, right-click mouseUp preserves drag, hiding keyboard resets bend, locked controls ignore drag, and overlay blocks shortcuts/QWERTY");
+
+            // Reset to Default clears active MIDI CC override even when host parameter already equals getDefaultValue().
+            if (auto *cutParam = proc.apvts.getParameter("a_cutoff")) {
+                proc.loadBasicProgram();
+                cutParam->setValueNotifyingHost(cutParam->getDefaultValue());
+                proc.midiCc.assignCc("a_cutoff", 74);
+                juce::MidiBuffer ccBuf;
+                ccBuf.addEvent(juce::MidiMessage::controllerEvent(1, 74, 0), 0);
+                block(ccBuf);
+                const bool ccOverrodeAtDefault = (proc.value(0, rv::L_CUTOFF) == 0)
+                                              && std::abs(cutParam->getValue() - cutParam->getDefaultValue()) < 1e-5f;
+                proc.midiCc.resetParamToDefault("a_cutoff");
+                block({});
+                const bool resetClearedOverride = (proc.value(0, rv::L_CUTOFF) == rv::LAYER[rv::L_CUTOFF].def);
+                proc.midiCc.assignCc("a_cutoff", -1);
+
+                // Built-in chart CC 102 (Cutoff) sets follow[L_CUTOFF] while host param is still at default before timer tick.
+                juce::MidiBuffer chartBuf;
+                chartBuf.addEvent(juce::MidiMessage::controllerEvent(1, 102, 0), 0);
+                block(chartBuf);
+                const bool hostStillDef = std::abs(cutParam->getValue() - cutParam->getDefaultValue()) < 1e-5f;
+                proc.midiCc.resetParamToDefault("a_cutoff");
+                ((juce::Timer *)&proc)->timerCallback();
+                block({});
+                const bool chartCleared = (proc.value(0, rv::L_CUTOFF) == rv::LAYER[rv::L_CUTOFF].def);
+                check(ccOverrodeAtDefault && resetClearedOverride && hostStillDef && chartCleared,
+                      "Reset to Default clears active mapped CC and chart CC overrides even when host parameter already equals default");
+            }
+
+            // All-parameter getText -> getValueForText round-trip across min, default, mid, and max.
+            int badRoundTrip = 0;
+            for (auto *ap : proc.getParameters()) {
+                auto *rp = dynamic_cast<juce::RangedAudioParameter *>(ap);
+                if (rp == nullptr)
+                    continue;
+                for (const float norm : {0.0f, rp->getDefaultValue(), 0.5f, 1.0f}) {
+                    const auto txt = rp->getText(norm, 64);
+                    const float parsed = rp->getValueForText(txt);
+                    if (!std::isfinite(parsed) || rp->getText(juce::jlimit(0.0f, 1.0f, parsed), 64) != txt)
+                        ++badRoundTrip;
+                }
+            }
+            check(badRoundTrip == 0, "Every parameter round-trips getText(norm) through getValueForText()");
+        }
     }
     std::printf("host and editor checks: %d failed\n", fails);
     }
@@ -1296,7 +1417,17 @@ int main(int argc, char **argv)
     for (auto *k : panel->getChildren())         /* (the live parts: their state, as the timer would) */
         if (auto *lv = dynamic_cast<ReevesPanel::Live *>(k))
             lv->poll();
-    auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, scale);
+    proc.cpuLoadNow.store(0.0f);
+    if (auto *rvEd = dynamic_cast<ReevesEditor *>(ed.get())) {
+        if (shotOnly && std::abs(scale - 1.0f) > 1e-4f)
+            rvEd->applyZoomScale(scale);
+        if (words.contains("browser"))
+            rvEd->toggleBrowser();
+        if (words.contains("settings"))
+            rvEd->toggleSettings();
+        ((juce::Timer *)rvEd)->timerCallback();
+    }
+    auto img = ed->createComponentSnapshot(ed->getLocalBounds(), true, shotOnly ? 1.0f : scale);
     juce::File f = juce::File::getCurrentWorkingDirectory().getChildFile(out);
     f.deleteFile();
     juce::FileOutputStream os(f);

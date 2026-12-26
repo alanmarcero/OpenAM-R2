@@ -179,6 +179,7 @@ public:
     void copyPatchToClipboard();
     bool pastePatchFromClipboard();
     void triggerAuditionChord();
+    void stopAuditionChord();
     void captureUndoSnapshot(const juce::String &tag = {});
     void commitUiParameterEdit();
     bool performUndo();
@@ -273,6 +274,7 @@ private:
     suite::PostFxRack postFxRack;
     std::atomic<bool> clearClipPending{false};
     std::atomic<bool> auditionPending{false};
+    std::atomic<bool> stopAuditionPending{false};
     int auditionSamplesLeft = 0;
     bool auditionActive = false;
     bool bypassed = false;                      /* the host bypasses: its first bypassed block let the notes go */
