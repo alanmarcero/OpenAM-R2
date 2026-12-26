@@ -126,6 +126,7 @@ public:
     bool isInterestedInFileDrag(const juce::StringArray &files) override;
     void filesDropped(const juce::StringArray &files, int x, int y) override;
     void applyZoomScale(float scale);
+    void syncTooltipsEnabled();
     bool sized = false;                      /* (resizes during the constructor keep nothing) */
 
 private:

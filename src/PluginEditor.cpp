@@ -340,7 +340,14 @@ private:
     int startV = 0;
 public:
     /* the tooltip's parameter and printed label (SwtdHelp.h): covers both pots and endless encoders */
-    swtd::Found tip() { swtd::Found f; f.param = endless ? nullptr : target(); f.label = label; return f; }
+    swtd::Found tip()
+    {
+        swtd::Found f;
+        f.param = endless ? nullptr : target();
+        f.label = tipLabel.isNotEmpty() ? tipLabel : label;
+        return f;
+    }
+    juce::String tipLabel;
 };
 
 /* ------------------------------------------------------------------------------ a button --- */
@@ -428,8 +435,14 @@ private:
     juce::Rectangle<float> labelPill;
 public:
     /* the tooltip's parameter (SwtdHelp.h): as the host's right-click menu has it, or its printed name */
-    swtd::Found tip() { swtd::Found f; f.param = param ? param() : nullptr; f.label = label; return f; }
-    juce::String label;
+    swtd::Found tip()
+    {
+        swtd::Found f;
+        f.param = param ? param() : nullptr;
+        f.label = tipLabel.isNotEmpty() ? tipLabel : label;
+        return f;
+    }
+    juce::String label, tipLabel;
 };
 
 /* ----------------------------------------------------------------------------- LEDs --- */
@@ -520,7 +533,20 @@ private:
     int hoverIdx = -1;
 public:
     /* the tooltip's parameter (SwtdHelp.h): as the host's right-click menu has it */
-    swtd::Found tip() { swtd::Found f; f.param = param ? param() : nullptr; return f; }
+    swtd::Found tip(juce::Point<int> pt = {})
+    {
+        swtd::Found f;
+        f.param = param ? param() : nullptr;
+        if (!tipNames.empty() && !at.empty()) {
+            const int idx = juce::jlimit(0, (int)tipNames.size() - 1, nearestLed(pt.toFloat()));
+            f.label = tipNames[(size_t)idx];
+            return f;
+        }
+        f.label = tipLabel;
+        return f;
+    }
+    std::vector<juce::String> tipNames;
+    juce::String tipLabel;
 };
 
 /* ---------------------------------------------------------------------------- a readout --- */
@@ -804,7 +830,11 @@ public:
         m.addSeparator();
         m.addItem(ID_CLEAR_TRACK, "Clear Track " + juce::String(t + 1));
         juce::Component::SafePointer<StepGrid> self(this);
-        m.showMenuAsync(juce::PopupMenu::Options(), [self, l, t, i](int r) {
+        const auto stepRect = toPanel(juce::Rectangle<float>(glass.getX() + stepW * (float)i,
+                                                             glass.getY() + trackH * (float)t,
+                                                             stepW, trackH))
+                                  .getSmallestIntegerContainer() - getPosition();
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(stepRect)), [self, l, t, i](int r) {
             if (self == nullptr || r <= 0)
                 return;
             if (r == ID_LOCK) {
@@ -1828,8 +1858,14 @@ std::vector<Panel::Entry> Panel::entries() const
             e.label = "Tooltips";
             e.lo = 0;
             e.hi = 1;
-            e.get = [] { return swtd::HelpSettings::tips() ? 1 : 0; };
-            e.set = [](int v) { swtd::HelpSettings::setTips(v != 0); };
+            e.get = [self] { return (self->proc.extendedSettings.tooltipsEnabled && swtd::HelpSettings::tips()) ? 1 : 0; };
+            e.set = [self](int v) {
+                const bool on = (v != 0);
+                swtd::HelpSettings::setTips(on);
+                self->proc.extendedSettings.tooltipsEnabled = on;
+                if (auto *ed = self->findParentComponentOfClass<ReevesEditor>())
+                    ed->syncTooltipsEnabled();
+            };
             e.text = [](int v) { return juce::String(v ? "On" : "Off"); };
             es.push_back(e);
         }
@@ -2054,13 +2090,13 @@ void Panel::writeDialog()
     juce::Component::SafePointer<Panel> self(this);
     dialog = w;
     pdlg::showInside(*this, w);
-    w->enterModalState(true, juce::ModalCallbackFunction::create([self, w](int r) {
+    w->enterModalState(true, juce::ModalCallbackFunction::create([self, safeW = juce::Component::SafePointer<juce::AlertWindow>(w)](int r) {
                            if (self && self->folderButton(r))
                                return;
-                           if (self && r == 1) {
-                               auto *box = w->getComboBoxComponent("slot");
+                           if (self && safeW != nullptr && r == 1) {
+                               auto *box = safeW->getComboBoxComponent("slot");
                                const int slot = box != nullptr ? box->getSelectedItemIndex() : 0;
-                               const auto done = self->proc.writeProgram(w->getTextEditorContents("name"), slot);
+                               const auto done = self->proc.writeProgram(safeW->getTextEditorContents("name"), slot);
                                if (pdlg::checked(done.program, *self) >= 0)
                                    self->writtenMessage(done, slot);
                            }
@@ -2433,13 +2469,14 @@ void Panel::build()
         };
         for (int k = 0; k < 4; k++)
             button(17.8f, 75.7f + 14.0f * (float)k, false, "", [this, k] { lfoSel = k; },
-                   [this, k] { return lfoSel == k; });
+                   [this, k] { return lfoSel == k; })
+                ->tipLabel = "LFO " + juce::String(k + 1);
         leds(25.8f, 75.7f, 14.0f, 4, [this](int k) {
             int l = layer();
             if (proc.value(l, L_LFO1 + k * LFO_N + LFO_AMT) == 0)
                 return 0.0f;
             return std::fabs(proc.lfoNow[l][k].load());
-        });
+        })->tipNames = {"LFO 1 LED", "LFO 2 LED", "LFO 3 LED", "LFO 4 LED"};
         auto *sb = button(35.0f, 82.9f, false, "SHAPE",
                           [this] {
                               int l = layer(), p = L_LFO1 + lfoSel * LFO_N + LFO_SHAPE;
@@ -2489,7 +2526,8 @@ void Panel::build()
            [this] { return proc.beatLed[layer()].load(); });
     /* ARP */
     button(183.45f, 82.9f, true, "MODE", [this] { openPage(page == P_ARP ? P_HOME : P_ARP); },
-           [this] { return page == P_ARP; });
+           [this] { return page == P_ARP; })
+        ->tipLabel = "ARP MODE";
     button(183.45f, 110.5f, true, "ON/OFF", toggle(L_ARP_ON), isOn(L_ARP_ON))->param = P(L_ARP_ON);
     /* SEQUENCER (REEVES 0.1's, as the Rev2's: manual-facts.md J) */
     {
@@ -2527,7 +2565,8 @@ void Panel::build()
                    if (proc.recording[layer()].load())
                        proc.command(ReevesProcessor::C_REST, layer());
                },
-               [this] { return page == P_GSEQ && item == 0; });
+               [this] { return page == P_GSEQ && item == 0; })
+            ->tipLabel = "SEQ MODE";
         add<Knob>(Pt(268.25f, 82.9f), [this](int d) {
             track = juce::jlimit(0, 3, track + d);
             if (page != P_STEPS)
@@ -2542,7 +2581,8 @@ void Panel::build()
                    if (proc.recording[layer()].load())
                        proc.command(ReevesProcessor::C_TIE, layer());
                },
-               [this] { return page == P_GSEQ && item > 0; });
+               [this] { return page == P_GSEQ && item > 0; })
+            ->tipLabel = "SEQ DESTINATION";
         button(268.25f, 110.5f, true, "RECORD",
                [this] {
                    if (proc.value(layer(), L_SEQ_TYPE) == ST_GATED) {
@@ -2557,7 +2597,11 @@ void Panel::build()
     }
     /* EFFECT */
     button(295.6f, 82.9f, false, "ON/OFF", toggle(L_FX_ON), isOn(L_FX_ON))->param = P(L_FX_ON);
-    button(295.6f, 110.5f, false, "CLK SYNC", toggle(L_FX_CLK), isOn(L_FX_CLK))->param = P(L_FX_CLK);
+    {
+        auto *fxClk = button(295.6f, 110.5f, false, "CLK SYNC", toggle(L_FX_CLK), isOn(L_FX_CLK));
+        fxClk->param = P(L_FX_CLK);
+        fxClk->tipLabel = "EFFECT CLK SYNC";
+    }
     knob(323.8f, 82.9f, L_FX_TYPE, std::nullopt, "SELECT");
     knob(351.6f, 82.9f, L_FX_MIX, Scale::plain, "MIX");
     {
@@ -2718,6 +2762,8 @@ void Panel::build()
                     return e.get() != e.lo;
                 });
             b->label = label;
+            if (p == L_FX_CLK)
+                b->tipLabel = "EFFECT CLK SYNC";
             b->labelAt.y = CELL_LABEL;
             b->param = pm.target;
             auto *ro = add<Readout>(*this, c, pm.entry, p);
@@ -3150,14 +3196,56 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
     setSize((int)std::lround(W * s), (int)std::lround(H * s) + chromeH);
     swtd::fitToScreen(*this);
 
-    tips.setFinder([](juce::Component &c, juce::Point<int> pt) -> swtd::Found {
-        juce::ignoreUnused(pt);
-        if (auto *knob = dynamic_cast<Knob *>(&c))
-            return knob->tip();
-        if (auto *btn = dynamic_cast<Btn *>(&c))
-            return btn->tip();
-        if (auto *led = dynamic_cast<Leds *>(&c))
-            return led->tip();
+    auto tipSectionForTitle = [](const char *title) -> juce::String {
+        const juce::String t(title);
+        if (t == "LOW FREQUENCY OSCILLATORS")
+            return "LFO";
+        if (t == "AUXILIARY ENVELOPE")
+            return "AUX ENVELOPE";
+        if (t == "LOW-PASS FILTER")
+            return "LOW PASS";
+        if (t == "SEQUENCER" || t == "GATED SEQUENCER" || t == "POLY SEQUENCER")
+            return "SEQ";
+        return t;
+    };
+    auto sectionAt = [this, tipSectionForTitle](juce::Point<float> mm) -> juce::String {
+        if (mm.y < TOP_STRIP)
+            return "TOP";
+        if (panel.view == 0) {
+            for (const auto &f : FRAMES)
+                if (f.r.contains(mm))
+                    return tipSectionForTitle(f.title);
+            return {};
+        }
+        for (const auto &f : EDIT_FRAMES) {
+            if (f.view != panel.view)
+                continue;
+            const float top = f.rows == 1 ? EB_TOP : EA_TOP;
+            const float bot = f.rows == 0 ? EA_BOTTOM : EB_BOTTOM;
+            if (juce::Rectangle<float>(f.x, top, f.w, bot - top).contains(mm))
+                return tipSectionForTitle(f.title);
+        }
+        return {};
+    };
+    tips.setFinder([sectionAt](juce::Component &c, juce::Point<int> pt) -> swtd::Found {
+        if (auto *knob = dynamic_cast<Knob *>(&c)) {
+            auto f = knob->tip();
+            if (f.section.isEmpty())
+                f.section = sectionAt(knob->c);
+            return f;
+        }
+        if (auto *btn = dynamic_cast<Btn *>(&c)) {
+            auto f = btn->tip();
+            if (f.section.isEmpty())
+                f.section = sectionAt(btn->c);
+            return f;
+        }
+        if (auto *led = dynamic_cast<Leds *>(&c)) {
+            auto f = led->tip(pt);
+            if (f.section.isEmpty() && !led->at.empty())
+                f.section = sectionAt(led->at.front());
+            return f;
+        }
         if (auto *ro = dynamic_cast<Readout *>(&c))
             return ro->tip();
         if (auto *oled = dynamic_cast<Oled *>(&c))
@@ -3174,6 +3262,7 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
             return kb->tip();
         return {};
     });
+    syncTooltipsEnabled();
 
     toolbar.setZoomPercent((int)std::lround(s * 100.0));
     timerCallback();
@@ -3190,11 +3279,20 @@ ReevesEditor::~ReevesEditor()
     setLookAndFeel(nullptr);
 }
 
+void ReevesEditor::syncTooltipsEnabled()
+{
+    tips.setEnabledState(proc.extendedSettings.tooltipsEnabled && swtd::HelpSettings::tips());
+}
+
 void ReevesEditor::applyTheme(suite::UiTheme theme)
 {
     const auto pal = suite::ToolbarTheme::forTheme(theme, rvui::col::litBody);
     toolbar.setTheme(pal);
     hoverBar.setTheme(pal);
+    if (browserOverlay != nullptr)
+        browserOverlay->setTheme(pal);
+    if (settingsOverlay != nullptr)
+        settingsOverlay->setTheme(pal);
 }
 
 void ReevesEditor::applyZoomScale(float scale)
@@ -3314,6 +3412,7 @@ void ReevesEditor::toggleBrowser()
         cb.onRescan = [this] { proc.rescanUser(); };
         browserOverlay = std::make_unique<suite::PatchBrowserComponent>(proc.patchBank, std::move(cb));
         addChildComponent(*browserOverlay);
+        applyTheme(proc.extendedSettings.theme);
     }
     const bool show = !browserOverlay->isVisible();
     if (show) {
@@ -3331,7 +3430,8 @@ void ReevesEditor::toggleSettings()
 {
     if (browserOverlay != nullptr)
         browserOverlay->setVisible(false);
-    if (settingsOverlay == nullptr) {
+    const bool show = settingsOverlay == nullptr || !settingsOverlay->isVisible();
+    if (show) {
         suite::HardwareRomInfo hw;
         hw.isHardwareEmulator = false;
         suite::ExtendedSettingsDialog::Callbacks cb;
@@ -3339,14 +3439,17 @@ void ReevesEditor::toggleSettings()
             const bool prevKb = proc.extendedSettings.keyboardVisible;
             const bool prevHover = proc.extendedSettings.hoverBarEnabled;
             proc.applyExtendedSettings(s);
+            swtd::HelpSettings::setTips(s.tooltipsEnabled);
+            syncTooltipsEnabled();
             applyTheme(s.theme);
             setWantsKeyboardFocus(s.qwertyCaptureEnabled);
             if (prevKb != s.keyboardVisible) {
                 proc.extendedSettings.keyboardVisible = prevKb;
                 applyKeyboardVisible(s.keyboardVisible);
-            } else if (prevHover != s.hoverBarEnabled) {
-                resized();
+                return;
             }
+            if (prevHover != s.hoverBarEnabled)
+                resized();
         };
         cb.onSaveDefaults = [this] { proc.extendedSettings.saveDefaults("OpenAM-R2"); };
         cb.onLoadScala = [this](const juce::File &f) { proc.loadScalaFile(f); };
@@ -3364,20 +3467,19 @@ void ReevesEditor::toggleSettings()
         caps.showMacros = false;
         caps.showNotePriority = false;
         caps.showAuthenticDac = false;
-        caps.showTooltips = false;
         caps.hasPanelQuality = true;
+        auto curSettings = proc.extendedSettings;
+        curSettings.tooltipsEnabled = curSettings.tooltipsEnabled && swtd::HelpSettings::tips();
         settingsOverlay = std::make_unique<suite::ExtendedSettingsDialog>(
-            proc.extendedSettings, &proc.midiCc, &proc.mtsEspClient(), hw, std::move(cb), "OpenAM-R2", std::move(caps));
+            curSettings, &proc.midiCc, &proc.mtsEspClient(), hw, std::move(cb), "OpenAM-R2", std::move(caps));
         addChildComponent(*settingsOverlay);
-    }
-    const bool show = !settingsOverlay->isVisible();
-    if (show) {
+        applyTheme(proc.extendedSettings.theme);
         settingsOverlay->setBounds(getLocalBounds().withTrimmedTop(kToolbarH).reduced(24, 16));
         settingsOverlay->setVisible(true);
         settingsOverlay->toFront(true);
-    } else {
-        settingsOverlay->setVisible(false);
+        return;
     }
+    settingsOverlay->setVisible(false);
 }
 
 namespace {
@@ -3415,6 +3517,16 @@ void ReevesEditor::focusLost(FocusChangeType)
 
 bool ReevesEditor::keyPressed(const juce::KeyPress &key)
 {
+    if (key == juce::KeyPress::escapeKey) {
+        if (browserOverlay != nullptr && browserOverlay->isVisible()) {
+            browserOverlay->setVisible(false);
+            return true;
+        }
+        if (settingsOverlay != nullptr && settingsOverlay->isVisible()) {
+            settingsOverlay->setVisible(false);
+            return true;
+        }
+    }
     if ((browserOverlay != nullptr && browserOverlay->isVisible())
         || (settingsOverlay != nullptr && settingsOverlay->isVisible()))
         return false;
@@ -3508,7 +3620,8 @@ void ReevesEditor::updateHoverBarFromMouse()
             const auto f = k->tip();
             if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(f.param)) {
                 const auto pid = rp->paramID;
-                hoverBar.setInfo(rp->getName(40), rp->getCurrentValueAsText(),
+                const auto fmt = rp->getText(rp->convertTo0to1(proc.midiCc.valueFor(pid)), 48);
+                hoverBar.setInfo(rp->getName(40), fmt,
                                  proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
                                  proc.midiCc.learningParamId() == pid, k->label);
                 return;
@@ -3518,7 +3631,8 @@ void ReevesEditor::updateHoverBarFromMouse()
             const auto f = b->tip();
             if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(f.param)) {
                 const auto pid = rp->paramID;
-                hoverBar.setInfo(rp->getName(40), rp->getCurrentValueAsText(),
+                const auto fmt = rp->getText(rp->convertTo0to1(proc.midiCc.valueFor(pid)), 48);
+                hoverBar.setInfo(rp->getName(40), fmt,
                                  proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
                                  proc.midiCc.learningParamId() == pid, b->label);
                 return;
@@ -3528,7 +3642,8 @@ void ReevesEditor::updateHoverBarFromMouse()
             const auto f = ro->tip();
             if (auto *rp = dynamic_cast<juce::RangedAudioParameter *>(f.param)) {
                 const auto pid = rp->paramID;
-                hoverBar.setInfo(rp->getName(40), rp->getCurrentValueAsText(),
+                const auto fmt = rp->getText(rp->convertTo0to1(proc.midiCc.valueFor(pid)), 48);
+                hoverBar.setInfo(rp->getName(40), fmt,
                                  proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
                                  proc.midiCc.learningParamId() == pid, f.label);
                 return;
@@ -3547,19 +3662,22 @@ void ReevesEditor::updateHoverBarFromMouse()
     }
     if (panel.shownGlobal != nullptr) {
         const auto pid = panel.shownGlobal->paramID;
-        hoverBar.setInfo(panel.shownGlobal->getName(40), panel.shownGlobal->getCurrentValueAsText(),
+        const auto fmt = panel.shownGlobal->getText(panel.shownGlobal->convertTo0to1(proc.midiCc.valueFor(pid)), 48);
+        hoverBar.setInfo(panel.shownGlobal->getName(40), fmt,
                          proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
                          proc.midiCc.learningParamId() == pid, "Active global parameter");
-    } else if (panel.shownParam >= 0) {
+        return;
+    }
+    if (panel.shownParam >= 0) {
         auto *p = proc.lp(panel.shownLayer, panel.shownParam);
         const auto pid = p->paramID;
         hoverBar.setInfo(p->getName(40), panel.valueText(panel.shownLayer, panel.shownParam, proc.value(panel.shownLayer, panel.shownParam)),
                          proc.midiCc.assignment(pid), proc.midiCc.isLocked(pid),
                          proc.midiCc.learningParamId() == pid,
                          panel.shownLayer ? "Layer B parameter" : "Layer A parameter");
-    } else {
-        hoverBar.clearInfo();
+        return;
     }
+    hoverBar.clearInfo();
 }
 
 void ReevesEditor::timerCallback()
@@ -3585,7 +3703,11 @@ void ReevesEditor::timerCallback()
 void ReevesEditor::resized()
 {
     auto b = getLocalBounds();
-    toolbar.setBounds(b.removeFromTop(kToolbarH));
+    const int w = std::max(1, b.getWidth());
+    const float barScale = std::min(1.0f, static_cast<float>(w) / 853.0f);
+    b.removeFromTop(kToolbarH);
+    toolbar.setBounds(0, 0, juce::roundToInt(static_cast<float>(w) / barScale), kToolbarH);
+    toolbar.setTransform(juce::AffineTransform::scale(barScale));
     const bool showHover = proc.extendedSettings.hoverBarEnabled;
     hoverBar.setVisible(showHover);
     if (showHover)

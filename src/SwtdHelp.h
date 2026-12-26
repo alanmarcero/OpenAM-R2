@@ -36,6 +36,7 @@ struct HelpSettings {
 struct Found {
     juce::AudioProcessorParameter *param = nullptr;
     juce::String label;
+    juce::String section;
 };
 
 class Tips : public juce::TooltipWindow
@@ -55,17 +56,24 @@ public:
     Tips(juce::Component *editor, const char *slug, const TipText (&table)[N]) : Tips(editor, Finder(), slug, table) {}
     ~Tips() override { setLookAndFeel(nullptr); }
     void setFinder(Finder f) { finder = std::move(f); }
+    void setEnabledState(bool on)
+    {
+        enabled_ = on;
+        if (!enabled_)
+            hideTip();
+    }
 
     juce::String getTipFor(juce::Component &c) override
     {
-        if (!HelpSettings::tips() || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return {};
+        if (!enabled_ || !HelpSettings::tips() || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return {};
         if (finder) {
             auto pos = c.getMouseXYRelative();
             Found fd = finder(c, pos);
             if (fd.param != nullptr || fd.label.isNotEmpty()) {
                 juce::String full = fd.param != nullptr ? fd.param->getName(64).trim() : juce::String();
                 juce::String name = (fd.label.isNotEmpty() ? fd.label : full).replaceCharacters("\n", " ").trim();
-                juce::String desc = describe(name);
+                juce::String desc = fd.section.isNotEmpty() ? describe(fd.section + " " + name) : juce::String();
+                if (desc.isEmpty()) desc = describe(name);
                 if (desc.isEmpty() && full.isNotEmpty()) desc = describe(full);
                 if (desc.isEmpty()) desc = generic(name);
                 if (desc.isEmpty() && full.isNotEmpty()) desc = generic(full);
@@ -73,15 +81,30 @@ public:
                 return name.toUpperCase() + (desc.isNotEmpty() ? "\n" + desc : juce::String());
             }
         }
-        /* a control's own JUCE tooltip ("NAME: value"): with the manual's line for NAME */
-        auto t = juce::TooltipWindow::getTipFor(c);
-        if (t.isNotEmpty() && !t.containsChar('\n')) {
-            auto nm = t.upToFirstOccurrenceOf(":", false, false).trim();
-            auto d = describe(nm);
-            if (d.isEmpty()) d = generic(nm);
-            if (d.isNotEmpty()) t << "\n" << d;
+        /* a control's own JUCE tooltip (including SuiteToolbar controls and ComboBox child labels) */
+        for (auto *comp = &c; comp != nullptr; comp = comp->getParentComponent()) {
+            if (comp->isCurrentlyBlockedByAnotherModalComponent())
+                return {};
+            const auto rawTip = comp->getPeer() != nullptr
+                                    ? juce::TooltipWindow::getTipFor(*comp)
+                                    : (dynamic_cast<juce::TooltipClient *>(comp) != nullptr
+                                           ? dynamic_cast<juce::TooltipClient *>(comp)->getTooltip()
+                                           : juce::String());
+            if (rawTip.isEmpty())
+                continue;
+            const auto title = comp->getTitle().trim();
+            if (title.isNotEmpty() && !rawTip.containsChar('\n') && !rawTip.equalsIgnoreCase(title))
+                return title.toUpperCase() + "\n" + rawTip;
+            auto t = rawTip;
+            if (!t.containsChar('\n')) {
+                auto nm = t.upToFirstOccurrenceOf(":", false, false).trim();
+                auto d = describe(nm);
+                if (d.isEmpty()) d = generic(nm);
+                if (d.isNotEmpty()) t << "\n" << d;
+            }
+            return t;
         }
-        return t;
+        return {};
     }
 
     /* a line for the controls every synth has, when the manual has none of its own (the last word decides) */
@@ -191,6 +214,7 @@ private:
     Finder finder;
     const TipText *tips;
     int nTips;
+    bool enabled_ = true;
 };
 
 /* ------------------------------------------------------------------------------------------------ fitToScreen --- */

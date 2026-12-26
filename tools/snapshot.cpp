@@ -1127,10 +1127,77 @@ int main(int argc, char **argv)
             {3, "TRANSPOSE", "Keyboard transpose in octaves."},
             {0, "ON/OFF", "On / off."}, {2, "ON/OFF", "On / off."}, {2, "FX ON/OFF", "On / off."},
             {0, "KEYBOARD", "61-key Prophet Rev2 keyboard (C1 to C6); click or drag to play."},
+            {0, "ARP MODE", "Up, down, up+down, random, assign."},
+            {0, "SEQ MODE", "Normal, no reset, no gate, no gate/reset, key step."},
+            {0, "EFFECT CLK SYNC", "Delay in time."},
+            {0, "HOLD", "Latch held notes, arpeggio, or sequence after releasing keys."},
+            {0, "LFO 1", "Select LFO 1 for front-panel editing."},
+            {0, "LFO 4", "Select LFO 4 for front-panel editing."},
+            {0, "LFO 1 LED", "Live modulation pulse for LFO 1."},
+            {0, "PARAM 1", "Primary effect control (delay time, rate, decay, or cutoff)."},
+            {0, "PARAM 2", "Secondary effect control (feedback, depth, tone, or drive)."},
+            {1, "OSC 1 KEY ON/OFF", "Oscillator follows keyboard pitch."},
+            {1, "PITCHBEND RANGE", "Pitch bend depth in semitones."},
+            {3, "ARP RANGE", "Arpeggiator octave span (1 to 3 octaves)."},
         };
         for (const auto &w : want)
             check(linesOf(w.view, w.name) == juce::String::fromUTF8(w.line),
                   (juce::String(w.name) + " on view " + juce::String(w.view) + " reads \"" + w.line + "\"").toRawUTF8());
+        /* R2-c11: section-prefixed TipsText.h keys disambiguate LFO SHAPE vs OSCILLATORS SHAPE and AUX vs AMP VELOCITY */
+        check(linesOf(0, "SHAPE").contains("Triangle, saw, reverse saw, square, random.")
+                  && linesOf(0, "SHAPE").contains("Saw, saw+tri, triangle, pulse.")
+                  && linesOf(0, "SELECT").contains("Pick: delays, chorus")
+                  && linesOf(0, "VELOCITY").contains("Harder = more.")
+                  && linesOf(0, "VELOCITY").contains("Harder = louder."),
+              "section-prefixed TipsText.h keys resolve distinct LFO/Osc SHAPE, Effect SELECT, and Aux/Amp VELOCITY tooltips");
+        /* R2-c10: every visible control on views 0..3 has a 2-line tooltip (no empty or header-only tooltips) */
+        int missingPanelTips = 0;
+        for (int v = 0; v < 4; ++v) {
+            panel->showView(v);
+            for (auto *c : panel->getChildren()) {
+                if (!c->isVisible())
+                    continue;
+                const auto t = tips != nullptr ? tips->getTipFor(*c) : juce::String();
+                if (!t.containsChar('\n') || t.fromFirstOccurrenceOf("\n", false, false).trim().isEmpty()) {
+                    std::printf("  missing panel tip on view %d: id=\"%s\" tip=\"%s\"\n",
+                                v, c->getComponentID().toRawUTF8(), t.toRawUTF8());
+                    ++missingPanelTips;
+                }
+            }
+        }
+        check(missingPanelTips == 0, "every visible control across views 0..3 exposes a 2-line tooltip");
+        /* R2-c13 + SuiteToolbar A>B width: every visible SuiteToolbar child exposes a tooltip and A>B is >= 42 px */
+        suite::SuiteToolbar *tb = nullptr;
+        for (auto *c : ed->getChildren())
+            if (auto *bar = dynamic_cast<suite::SuiteToolbar *>(c))
+                tb = bar;
+        int missingToolbarTips = 0, abCopyW = 0;
+        if (tb != nullptr) {
+            for (auto *c : tb->getChildren()) {
+                if (!c->isVisible())
+                    continue;
+                if (auto *b = dynamic_cast<juce::Button *>(c); b != nullptr && b->getButtonText() == "A>B")
+                    abCopyW = b->getWidth();
+                const auto t = tips != nullptr ? tips->getTipFor(*c) : juce::String();
+                if (t.isEmpty())
+                    ++missingToolbarTips;
+            }
+        }
+        check(tb != nullptr && missingToolbarTips == 0 && abCopyW >= 42,
+              "every SuiteToolbar child exposes a tooltip through ReevesEditor TooltipWindow and A>B is >= 42 px");
+        auto *volP = proc.apvts.getParameter("volume");
+        const auto fineId = proc.lp(0, rv::L_O1_FINE)->paramID;
+        check(volP != nullptr
+                  && proc.midiCc.setParamFromText("volume", "0")
+                  && volP->getCurrentValueAsText() == "0.0 dB"
+                  && proc.midiCc.setParamFromText("volume", "-6 dB")
+                  && volP->getCurrentValueAsText() == "-6.0 dB"
+                  && proc.midiCc.setParamFromText(fineId, "-12")
+                  && proc.value(0, rv::L_O1_FINE) == 38,
+              "Direct numeric entry parses formatted dB on volume and signed -50..+50 fine tune");
+        if (volP != nullptr)
+            volP->setValueNotifyingHost(volP->getDefaultValue());
+        proc.setValue(0, rv::L_O1_FINE, rv::LAYER[rv::L_O1_FINE].def);
         panel->showView(0);
 
         // SUITE-005: default realtimeQuality (-1) follows Global QUALITY, overrides force 1x/2x/4x, and v1 XML migrates 1 -> -1.

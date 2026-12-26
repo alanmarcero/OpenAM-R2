@@ -126,9 +126,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReevesProcessor::createLayou
     globGroup->addChild(std::make_unique<juce::AudioParameterInt>(juce::ParameterID{"transpose", 1}, "Transpose", -2, 2, 0));
     globGroup->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"volume", 1}, "Master Volume", juce::NormalisableRange<float>(0.0f, 1.0f), VOLUME_DEFAULT,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            return v <= 0.0001f ? juce::String("-inf") : juce::String(20.0f * std::log10(volumeGain(v)), 1) + " dB";
-        })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                if (v <= 0.0001f)
+                    return juce::String("-inf");
+                const float db = 20.0f * std::log10(volumeGain(v));
+                return juce::String(std::abs(db) < 0.05f ? 0.0f : db, 1) + " dB";
+            })
+            .withValueFromStringFunction([](const juce::String &s) {
+                const auto t = s.trim();
+                if (t.startsWithIgnoreCase("-inf"))
+                    return 0.0f;
+                const double db = static_cast<double>(t.getFloatValue());
+                if (db <= -140.0)
+                    return 0.0f;
+                return juce::jlimit(0.0f, 1.0f, static_cast<float>(std::sqrt(0.5 * std::pow(10.0, db / 20.0))));
+            })));
     layout.add(std::move(globGroup));
     return layout;
 }
@@ -916,6 +929,7 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
             resetAuxDelay();
             postFxRack.reset();
             keysUp();
+            keyboardState.reset();
             return;
         }
         if (cc == 123) {
@@ -1965,7 +1979,10 @@ juce::File ReevesProcessor::writeSequenceMidiTemp()
         }
     }
     seq.updateMatchedPairs();
-    return suite::MidiDragButton::writeTempMidi("OpenAM-R2_Seq_" + programName(), seq, tpq);
+    const double bpm = bpmNow.load(std::memory_order_relaxed) > 1.0f
+                           ? static_cast<double>(bpmNow.load(std::memory_order_relaxed))
+                           : static_cast<double>(value(l, L_BPM));
+    return suite::MidiDragButton::writeTempMidi("OpenAM-R2_Seq_" + programName(), seq, bpm, tpq);
 }
 
 juce::AudioProcessorEditor *ReevesProcessor::createEditor() { return new ReevesEditor(*this); }
