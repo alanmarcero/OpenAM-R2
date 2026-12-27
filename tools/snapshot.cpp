@@ -1185,6 +1185,14 @@ int main(int argc, char **argv)
         }
         check(tb != nullptr && missingToolbarTips == 0 && abCopyW >= 42,
               "every SuiteToolbar child exposes a tooltip through ReevesEditor TooltipWindow and A>B is >= 42 px");
+        const auto &edChildren = ed->getChildren();
+        const auto hbIt = std::find_if(edChildren.begin(), edChildren.end(), [](juce::Component *c) {
+            return dynamic_cast<suite::HoverInfoBar *>(c) != nullptr;
+        });
+        auto *hb = hbIt != edChildren.end() ? static_cast<suite::HoverInfoBar *>(*hbIt) : nullptr;
+        const juce::String wantVersion = juce::String("v") + JucePlugin_VersionString;
+        check(hb != nullptr && hb->isVisible() && hb->versionText() == wantVersion,
+              ("HoverInfoBar displays " + wantVersion).toRawUTF8());
         auto *volP = proc.apvts.getParameter("volume");
         const auto fineId = proc.lp(0, rv::L_O1_FINE)->paramID;
         check(volP != nullptr

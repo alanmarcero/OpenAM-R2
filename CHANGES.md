@@ -3,6 +3,9 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.8
+- Display the plugin version in the bottom-right corner of the hover info bar, clear of hover text and the resize grip.
+
 ## 0.3.7
 - Protect `LastSessionState` against Python host processes (`python`, `python3*`, `pythonw`).
 - Rename the embedded factory bank to `ALAN M` (`Alan M '08 Bank`), hide `USER PROGRAMS` when empty, and refine the `WRITE` dialog prompt.
