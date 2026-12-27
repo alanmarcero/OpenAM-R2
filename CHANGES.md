@@ -3,6 +3,10 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.7
+- Protect `LastSessionState` against Python host processes (`python`, `python3*`, `pythonw`).
+- Rename the embedded factory bank to `ALAN M` (`Alan M '08 Bank`), hide `USER PROGRAMS` when empty, and refine the `WRITE` dialog prompt.
+
 ## 0.3.6
 - Fixed maximum editor resize limits so `100%` to `200%` toolbar zoom scales above the initial screen-fit size on 1080p displays.
 - Completed two-line hover tooltips across all four editor views and all 18 toolbar controls, and fixed Drag MIDI pattern export BPM.
