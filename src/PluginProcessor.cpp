@@ -1645,7 +1645,7 @@ void ReevesProcessor::refreshPatchBankIndex()
     {
         suite::BankRecord fb;
         fb.id = "factory";
-        fb.name = "Factory ('08 Bank)";
+        fb.name = "Alan M '08 Bank";
         fb.kind = suite::BankKind::Factory;
         fb.readOnly = true;
         fb.originalIndex = 0;

@@ -2060,10 +2060,11 @@ void Panel::programMenu(juce::Rectangle<int> screen)
 {
     static constexpr int IMPORT = 100000;
     juce::PopupMenu m;
-    m.addSectionHeader("FACTORY");
+    m.addSectionHeader("ALAN M");
     for (int i = 0; i < NFACTORY; i++)
         m.addItem(i + 1, proc.getProgramName(i), true, i == proc.getCurrentProgram());
-    m.addSectionHeader("YOUR PROGRAMS");
+    if (!proc.userPrograms.empty())
+        m.addSectionHeader("USER PROGRAMS");
     /* the user's own, then each imported bank as a menu of its own (in 128s) */
     int own = 0;
     juce::String group;
@@ -2095,8 +2096,6 @@ void Panel::programMenu(juce::Rectangle<int> screen)
         inSub++;
     }
     flush();
-    if (proc.userPrograms.empty())
-        m.addItem(-1, "(WRITE keeps the sound as a program of your own)", false, false);
     m.addSeparator();
     static constexpr int COPY_A_TO_B = 100001, COPY_B_TO_A = 100002, SWAP_AB = 100003;
     m.addItem(COPY_A_TO_B, "Copy Layer A -> Layer B");
@@ -2145,7 +2144,7 @@ void Panel::stepProgram(int d)
 
 void Panel::writeDialog()
 {
-    auto *w = new juce::AlertWindow("WRITE", "Keep the sound as a program of your own:", juce::MessageBoxIconType::NoIcon, this);
+    auto *w = new juce::AlertWindow("WRITE", "Save the current sound as a program:", juce::MessageBoxIconType::NoIcon, this);
     w->setLookAndFeel(&look);
     w->addTextEditor("name", proc.programName(), "Name");
     if (proc.currentProgram().fromP08) {
