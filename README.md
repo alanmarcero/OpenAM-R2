@@ -6,7 +6,7 @@ Unofficial clean-room project: unaffiliated with and not endorsed or supported b
 
 ![OpenAM-R2 front panel](docs/screenshots/preview.png)
 
-[Download the latest release](https://github.com/alanmarcero/OpenAM-R2/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
+[Download the latest release](https://github.com/alanmarcero/OpenAM-R2/releases/latest) | [Install with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
 ## Beta status
 
@@ -44,7 +44,7 @@ See [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md) for deterministic snapshot genera
 
 ## Formats and installation
 
-Install automatically with [OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest), or download an archive from [Releases](https://github.com/alanmarcero/OpenAM-R2/releases/latest) and copy the plugin bundle to your system folder:
+Install automatically with [OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest), or download an archive from [Releases](https://github.com/alanmarcero/OpenAM-R2/releases/latest) and copy the plugin bundle to your system folder:
 
 | Platform | Formats | Standard plugin location |
 |---|---|---|
