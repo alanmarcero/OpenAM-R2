@@ -127,7 +127,17 @@ jobs:
           Copy-Item -Recurse "$a/VST3/OpenAM-R2.vst3" $o/
           if (Test-Path "$a/CLAP/OpenAM-R2.clap") { Copy-Item -Recurse "$a/CLAP/OpenAM-R2.clap" $o/ }
           if (Test-Path "$a/Standalone/OpenAM-R2.exe") { Copy-Item "$a/Standalone/OpenAM-R2.exe" $o/ }
-          Copy-Item README.md, fonts/OFL-Saira.txt $o/
+          Copy-Item README.md, LICENSE, THIRD_PARTY.md, fonts/OFL-Saira.txt $o/
+          New-Item -ItemType Directory -Force "$o/licenses" | Out-Null
+          if (Test-Path "licenses") { Copy-Item -Recurse licenses/* "$o/licenses/" }
+          foreach ($rel in @("LICENSE.md","modules/juce_graphics/image_formats/jpglib/README","modules/juce_core/zip/zlib/README")) {
+            $src = "build/_deps/juce-src/$rel"
+            if (Test-Path $src) {
+              $dst = "$o/licenses/JUCE/$rel"
+              New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+              Copy-Item $src $dst
+            }
+          }
           Compress-Archive -Path $o -DestinationPath OpenAM-R2-Windows.zip
 
       - name: auval (macOS)
@@ -150,7 +160,15 @@ jobs:
           cp -R "$a/VST3/OpenAM-R2.vst3" "$a/AU/OpenAM-R2.component" "$a/Standalone/OpenAM-R2.app" $o/
           if [ -e "$a/CLAP/OpenAM-R2.clap" ]; then cp -R "$a/CLAP/OpenAM-R2.clap" $o/; fi
           for b in $o/*.vst3 $o/*.component $o/*.clap $o/*.app; do [ -e "$b" ] && codesign --force --deep -s - "$b"; done
-          cp README.md fonts/OFL-Saira.txt $o/
+          cp README.md LICENSE THIRD_PARTY.md fonts/OFL-Saira.txt $o/
+          mkdir -p "$o/licenses"
+          if [ -d licenses ]; then cp -R licenses/* "$o/licenses/"; fi
+          for rel in LICENSE.md modules/juce_graphics/image_formats/jpglib/README modules/juce_core/zip/zlib/README; do
+            if [ -f "build/_deps/juce-src/$rel" ]; then
+              mkdir -p "$o/licenses/JUCE/$(dirname "$rel")"
+              cp "build/_deps/juce-src/$rel" "$o/licenses/JUCE/$rel"
+            fi
+          done
           lipo -info "$o/OpenAM-R2.vst3/Contents/MacOS/OpenAM-R2"
           ditto -c -k --sequesterRsrc --keepParent $o $o.zip
           # the installer: VST3, AU and app in their folders, no xattr step (packaging/macos/build_pkg.sh)
@@ -181,7 +199,15 @@ jobs:
           mkdir -p $o
           cp -R "$a/VST3/OpenAM-R2.vst3" "$a/LV2/OpenAM-R2.lv2" "$a/Standalone/OpenAM-R2" $o/
           if [ -e "$a/CLAP/OpenAM-R2.clap" ]; then cp -R "$a/CLAP/OpenAM-R2.clap" $o/; fi
-          cp README.md fonts/OFL-Saira.txt $o/
+          cp README.md LICENSE THIRD_PARTY.md fonts/OFL-Saira.txt $o/
+          mkdir -p "$o/licenses"
+          if [ -d licenses ]; then cp -R licenses/* "$o/licenses/"; fi
+          for rel in LICENSE.md modules/juce_graphics/image_formats/jpglib/README modules/juce_core/zip/zlib/README; do
+            if [ -f "build/_deps/juce-src/$rel" ]; then
+              mkdir -p "$o/licenses/JUCE/$(dirname "$rel")"
+              cp "build/_deps/juce-src/$rel" "$o/licenses/JUCE/$rel"
+            fi
+          done
           tar czf $o.tar.gz $o
 
       - name: version in the file names
