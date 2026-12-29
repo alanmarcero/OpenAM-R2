@@ -5000,6 +5000,99 @@ int main(int argc, char **argv)
             CHECK(std::fabs(pullMidCents) < 35.0 && std::fabs(pullCents) < 35.0,
                   "PA397 4-pole resonant formant pulled mid=%.2f hot=%.2f cents under +24 dB input drive (soft=%.1f Hz hot=%.1f Hz)",
                   pullMidCents, pullCents, fSoft, fHot);
+
+            // High-frequency 4-pole OTA GBW phase lag lowers the Hopf threshold above 2 kHz (RESO 106 sings at
+            // ~3 kHz while staying silent at ~370 Hz, and RESO 101 remains sub-Hopf at both frequencies).
+            auto zeroInHopfRms = [](int cutoff, int reso) {
+                Program p;
+                programInit(p);
+                p.layer[0][L_O1_SHAPE] = SH_OFF;
+                p.layer[0][L_O2_SHAPE] = SH_OFF;
+                p.layer[0][L_NOISE] = 0;
+                p.layer[0][L_CUTOFF] = (int16_t)cutoff;
+                p.layer[0][L_KEYAMT] = 0;
+                p.layer[0][L_RESO] = (int16_t)reso;
+                Engine e;
+                e.prepare(48000.0);
+                e.setProgram(p);
+                e.noteOn(60, 1.0f);
+                run(e, 4800);
+                return run(e, 9600).rms;
+            };
+            const float lfR101 = zeroInHopfRms(90, 101);
+            const float lfR106 = zeroInHopfRms(90, 106);
+            const float hfR101 = zeroInHopfRms(126, 101);
+            const float hfR106 = zeroInHopfRms(126, 106);
+            CHECK(lfR101 < 1e-4f && lfR106 < 1e-4f && hfR101 < 1e-4f && hfR106 > 0.004f,
+                  "PA397 HF GBW Hopf shift out of bounds: lf101=%.6f lf106=%.6f hf101=%.6f hf106=%.5f",
+                  lfR101, lfR106, hfR101, hfR106);
+
+            // Fast swept-cutoff 4-pole substep g(t) interpolation and VCA attack pedestal keep scalar vs 4-voice SIMD parity.
+            auto sweptBatchParity = [](int cutoff, int reso, int fenvDelta) {
+                Program p1;
+                programInit(p1);
+                p1.layer[0][L_O1_SHAPE] = SH_SAW;
+                p1.layer[0][L_O1_RESET] = 1;
+                p1.layer[0][L_O2_RESET] = 1;
+                p1.layer[0][L_CUTOFF] = (int16_t)cutoff;
+                p1.layer[0][L_RESO] = (int16_t)reso;
+                p1.layer[0][L_FENV_AMT] = (int16_t)(127 + fenvDelta);
+                p1.layer[0][L_FATT] = 0;
+                p1.layer[0][L_FDEC] = 18;
+                p1.layer[0][L_FSUS] = 0;
+                p1.layer[0][L_PGM_VOL] = 50;
+                Program p4 = p1;
+                p4.layer[0][L_UNISON] = 1;
+                p4.layer[0][L_UNI_MODE] = 3;
+                p4.layer[0][L_UNI_DETUNE] = 0;
+                p4.layer[0][L_UNI_WIDTH] = 0;
+                Engine e1, e4;
+                e1.prepare(48000.0);
+                e4.prepare(48000.0);
+                e1.setVolume(0.35f);
+                e4.setVolume(0.35f);
+                e1.setVintageDriftScale(0.0f);
+                e4.setVintageDriftScale(0.0f);
+                e1.setAnalogUnison(0, 0.0f, 0.0f);
+                e4.setAnalogUnison(0, 0.0f, 0.0f);
+                e1.setProgram(p1);
+                e4.setProgram(p4);
+                e1.noteOn(36, 1.0f);
+                e4.noteOn(36, 1.0f);
+                std::vector<float> sL(1536), sR(1536), bL(1536), bR(1536);
+                e1.render(sL.data(), sR.data(), 1536);
+                e4.render(bL.data(), bR.data(), 1536);
+                return std::inner_product(sL.begin(), sL.end(), bL.begin(), 0.0f,
+                                          [](float a, float b) { return std::max(a, b); },
+                                          [](float s, float b) { return std::fabs(2.0f * s - b); });
+            };
+            const float swChirp = sweptBatchParity(62, 96, 78);
+            const float swHopfCross = sweptBatchParity(74, 106, 78);
+            const float swDown = sweptBatchParity(124, 88, -64);
+            CHECK(swChirp < 1e-4f && swHopfCross < 1e-4f && swDown < 1e-4f,
+                  "Swept-cutoff scalar vs SIMD mismatch: chirp=%.6f hopf=%.6f down=%.6f",
+                  swChirp, swHopfCross, swDown);
+
+            // Pin-6 capacitive hard-sync over-discharge (~-14.5 % phase) excites flat master-period sub-harmonics
+            // (~-13.5 dBc H1..H3) even at an exact 4:1 integer slave-to-master frequency ratio.
+            Program sync4;
+            programInit(sync4);
+            sync4.layer[0][L_O1_SHAPE] = SH_SAW;
+            sync4.layer[0][L_O1_FREQ] = 48;
+            sync4.layer[0][L_O2_SHAPE] = SH_SAW;
+            sync4.layer[0][L_O2_FREQ] = 24;
+            sync4.layer[0][L_SYNC] = 1;
+            sync4.layer[0][L_SLOP] = 0;
+            const auto syncWave = noteSamples(sync4, 48);
+            const double fMaster = 440.0 * std::exp2((48.0 - 69.0) / 12.0);
+            const float aH4 = amplitudeAt(syncWave, 4.0 * fMaster);
+            const float syncH1Db = 20.0f * std::log10(amplitudeAt(syncWave, fMaster) / aH4);
+            const float syncH2Db = 20.0f * std::log10(amplitudeAt(syncWave, 2.0 * fMaster) / aH4);
+            const float syncH3Db = 20.0f * std::log10(amplitudeAt(syncWave, 3.0 * fMaster) / aH4);
+            CHECK(syncH1Db > -17.0f && syncH1Db < -9.5f && syncH2Db > -16.5f && syncH2Db < -9.5f
+                      && syncH3Db > -17.0f && syncH3Db < -9.5f,
+                  "4:1 hard-sync over-discharge sub-harmonics out of range: H1=%.2f H2=%.2f H3=%.2f dBc",
+                  syncH1Db, syncH2Db, syncH3Db);
         }
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);

@@ -885,11 +885,23 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
             const bool analog = unison.model && uniCount >= 2 && !(P[L_O1_RESET] && P[L_O2_RESET]);
             const float disp = analog ? vintageDriftScale * unison.vintage : vintageDriftScale;
             const float calResScaled = 1.0f + (v.calRes - 1.0f) * disp;
-            const float kInit = clampf(reso4(clampf((float)P[L_RESO], 0.0f, 127.0f) * (1.0f / 127.0f)) * calResScaled, 0.0f, 1.22f);
+            const float kBaseInit = clampf(reso4(clampf((float)P[L_RESO], 0.0f, 127.0f) * (1.0f / 127.0f)) * calResScaled, 0.0f, 1.22f);
+            const float cut20Init = 23.758f + 15.4868f;
+            const float octInit = ((float)P[L_CUTOFF] - cut20Init) * (10.0f / 120.0f)
+                                + ((float)P[L_KEYAMT] * (1.0f / 64.0f)) * v.p1 * (1.0f / 12.0f) + v.calCut * disp;
+            const float hzInit = minf(20.0f * fexp2(clampf(octInit, -1.5f, 10.4f)), 20000.0f);
+            const float hfUInit = maxf(hzInit - 950.0f, 0.0f) * (1.0f / 2700.0f);
+            const float hfInit = hfUInit * fastRcp(1.0f + hfUInit * (0.75f + 0.35f * hfUInit));
+            const float wGbwInit = clampf((kBaseInit - 0.74f) * (1.0f / 0.20f), 0.0f, 1.0f)
+                                 * clampf((1.20f - kBaseInit) * (1.0f / 0.14f), 0.0f, 1.0f);
+            const float gbwTermInit = hfInit * wGbwInit;
+            const float kInit = kBaseInit + 0.165f * gbwTermInit;
             if (kInit > 1.002f) {
-                const float wResInit = minf((kInit - 0.65f) * (1.0f / 0.55f), 1.0f);
-                const float fbCompInit = 1.85f - 1.3542f * wResInit;
-                const float amp3 = 0.85f * std::sqrt(2.0f * (kInit - 1.002f) / fbCompInit);
+                const float wResInit = clampf((kBaseInit - 0.65f) * (1.0f / 0.55f), 0.0f, 1.0f);
+                const float hopfRailInit = 1.0f - 0.52f * clampf((kInit - 0.99f) * (1.0f / 0.06f), 0.0f, 1.0f)
+                                                * clampf((1.20f - kBaseInit) * (1.0f / 0.10f), 0.0f, 1.0f);
+                const float fbCompInit = (1.85f - 1.3542f * wResInit) * (1.0f - 0.32f * gbwTermInit) * hopfRailInit;
+                const float amp3 = 0.85f * std::sqrt(2.0f * (kInit - 1.002f) / maxf(fbCompInit, 0.1f));
                 const float th = PI * (rndF(v.seed) + 1.0f);
                 v.f[3] = amp3 * std::cos(th - 0.75f * PI);
                 v.f[2] = amp3 * 1.41421356f * std::cos(th - 0.50f * PI);
@@ -898,6 +910,7 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
             }
         }
         v.prevO1 = 0.0f;
+        v.prevG = -1.0f;
         v.noiseLp = 0.0f;
         v.smOk = false;
         v.e[0].v = v.e[1].v = v.e[2].v = 0.0f;
@@ -1825,6 +1838,8 @@ struct Engine::VoiceBatchSlot {
     float gl[CH], gr[CH];
     float glLo[CH], grLo[CH];
     float prevO1 = 0.0f;
+    float prevG = -1.0f;
+    float vcaPed = 0.0f;
     bool hasAm = false;
     bool filterBody = false;
     bool splitLow = false;
@@ -2082,12 +2097,17 @@ bool Engine::prepareVoiceBatchSlot(Voice &v, VoiceBatchSlot &slot)
     }
 
     const bool splitLow = filterBody && v.uniCount == 2 && std::fabs(uniPanOff) > 1e-6f;
+    const bool g1Silent = cur[SM_G1] == 0.0f && stp[SM_G1] == 0.0f && !(fastSmMask & (1u << SM_G1));
     const bool subSilent = cur[SM_GS] == 0.0f && stp[SM_GS] == 0.0f && !(fastSmMask & (1u << SM_GS));
     const bool g2Silent = cur[SM_G2] == 0.0f && stp[SM_G2] == 0.0f && !(fastSmMask & (1u << SM_G2));
     const bool o1ShapeOff = w1.shape == SH_OFF && !fastW1;
     const bool o2ShapeOff = w2.shape == SH_OFF && !fastW2;
     const bool noiseSilent = cur[SM_GN] == 0.0f && stp[SM_GN] == 0.0f && !(fastSmMask & (1u << SM_GN)) && !fastUsesNoise;
     const bool cannotSelfOsc = cur[SM_RES] < 0.60f && tgt[SM_RES] < 0.60f && !(fastSmMask & (1u << SM_RES));
+    const bool hasOscOrNoise = (!o1ShapeOff && !g1Silent) || (!o2ShapeOff && !g2Silent) || !subSilent || !noiseSilent;
+    const bool maySelfOsc = pole4 && (cur[SM_RES] > 0.91f || tgt[SM_RES] > 0.91f || (fastSmMask & (1u << SM_RES)));
+    // PA397 VCA control-voltage bias pedestal (~-28 dB vs saw peak), differentiated by the 8.8 Hz coupling HPF into fast-attack thump.
+    const float vcaPed = (hasOscOrNoise || maySelfOsc) ? 0.0175f : 0.0f;
 
     /* Silent zero-source voice fast path: zero sound sources, non-self-oscillating filter, decayed filter/body state */
     if (o1ShapeOff && !v.o1.r.active && ((o2ShapeOff && !v.o2.r.active) || g2Silent) && subSilent && noiseSilent && cannotSelfOsc
@@ -2120,6 +2140,7 @@ bool Engine::prepareVoiceBatchSlot(Voice &v, VoiceBatchSlot &slot)
         v.o2.ph = ph2 - fastFloorF(ph2);
         v.f[0] = v.f[1] = v.f[2] = v.f[3] = 0.0f;
         v.prevO1 = 0.0f;
+        v.prevG = -1.0f;
         v.lastOut = 0.0f;
         v.noiseLp = 0.0f;
         if (v.os1.dp != 0.0f || v.os1.u[0][0] != 0.0f || v.os1.d[0][0] != 0.0f) {
@@ -2167,6 +2188,8 @@ bool Engine::prepareVoiceBatchSlot(Voice &v, VoiceBatchSlot &slot)
 
     slot.v = &v;
     slot.prevO1 = v.prevO1;
+    slot.prevG = v.prevG;
+    slot.vcaPed = vcaPed;
     slot.hasAm = false;
     slot.filterBody = filterBody;
     slot.splitLow = splitLow;
@@ -2370,6 +2393,8 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
             slots[c].filterBody = false;
             slots[c].splitLow = false;
             slots[c].prevO1 = 0.0f;
+            slots[c].prevG = -1.0f;
+            slots[c].vcaPed = 0.0f;
             for (int s = 0; s < CH; ++s) {
                 slots[c].rawOsc[s] = 0.0f;
                 slots[c].xIn[s] = 0.0f;
@@ -2426,9 +2451,15 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
 
     __m128 prevVoct = _mm_set1_ps(-1e9f);
     __m128 prevVres = _mm_set1_ps(-1e9f);
-    __m128 vHz0 = _mm_set1_ps(20.0f), vgBase = _mm_setzero_ps();
+    __m128 vPrevG = _mm_setr_ps(slots[0].prevG,
+                                count > 1 ? slots[1].prevG : -1.0f,
+                                count > 2 ? slots[2].prevG : -1.0f,
+                                count > 3 ? slots[3].prevG : -1.0f);
+    __m128 vHz0 = _mm_set1_ps(20.0f), vgBase = _mm_setzero_ps(), vHfShape = _mm_setzero_ps();
     __m128 vg1Base = _mm_set1_ps(1.0f), vGBase = _mm_setzero_ps(), vG4Base = _mm_setzero_ps();
-    __m128 vwRes = _mm_setzero_ps(), vFbComp = _mm_set1_ps(1.85f), vInvPoleRail = _mm_set1_ps(1.0f / 4.6f);
+    __m128 vwRes = _mm_setzero_ps(), vWGbw = _mm_setzero_ps(), vHopfW = _mm_setzero_ps();
+    __m128 vFbCompBase = _mm_set1_ps(1.85f), vFbCompBaseEff = _mm_set1_ps(1.85f), vFbComp = _mm_set1_ps(1.85f);
+    __m128 vKUse = _mm_setzero_ps(), vInvPoleRail = _mm_set1_ps(1.0f / 4.6f);
     __m128 vOutComp = _mm_set1_ps(1.0f), vInvLinDen = _mm_set1_ps(1.0f);
     bool anyHighQ = false;
 
@@ -2541,6 +2572,11 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
             vGBase = _mm_mul_ps(vgBase, vg1Base);
             const __m128 vG2 = _mm_mul_ps(vGBase, vGBase);
             vG4Base = _mm_mul_ps(vG2, vG2);
+            const __m128 vHfU = _mm_mul_ps(_mm_max_ps(_mm_sub_ps(vHz0, _mm_set1_ps(950.0f)), _mm_setzero_ps()),
+                                           _mm_set1_ps(1.0f / 2700.0f));
+            const __m128 vHfDen = _mm_add_ps(vOne, _mm_mul_ps(vHfU, _mm_add_ps(_mm_set1_ps(0.75f),
+                                                                               _mm_mul_ps(_mm_set1_ps(0.35f), vHfU))));
+            vHfShape = _mm_mul_ps(vHfU, fastRcp4(vHfDen));
             filterDirty = true;
         }
         if (_mm_movemask_ps(_mm_cmpeq_ps(vres, prevVres)) != 0xF) {
@@ -2550,51 +2586,92 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
                                                                      _mm_set1_ps(1.0f / 0.35f)), _mm_setzero_ps()), vOne);
                 vwRes = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(vres, _mm_set1_ps(0.65f)),
                                                          _mm_set1_ps(1.0f / 0.55f)), _mm_setzero_ps()), vOne);
+                const __m128 vwUp = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(vres, _mm_set1_ps(0.74f)),
+                                                                     _mm_set1_ps(1.0f / 0.20f)), _mm_setzero_ps()), vOne);
+                const __m128 vwDn = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(_mm_set1_ps(1.20f), vres),
+                                                                     _mm_set1_ps(1.0f / 0.14f)), _mm_setzero_ps()), vOne);
+                vWGbw = _mm_mul_ps(vwUp, vwDn);
+                vHopfW = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(_mm_set1_ps(1.20f), vres),
+                                                          _mm_set1_ps(1.0f / 0.10f)), _mm_setzero_ps()), vOne);
                 anyHighQ = (_mm_movemask_ps(_mm_cmpgt_ps(vwRes, _mm_setzero_ps())) != 0);
-                vFbComp = _mm_mul_ps(vwFb, _mm_sub_ps(_mm_set1_ps(1.85f), _mm_mul_ps(_mm_set1_ps(1.3542f), vwRes)));
+                vFbCompBase = _mm_mul_ps(vwFb, _mm_sub_ps(_mm_set1_ps(1.85f), _mm_mul_ps(_mm_set1_ps(1.3542f), vwRes)));
                 vInvPoleRail = fastRcp4(_mm_add_ps(_mm_set1_ps(4.6f), _mm_mul_ps(_mm_set1_ps(1.34f), vwRes)));
                 vOutComp = _mm_add_ps(_mm_set1_ps(1.042f), _mm_mul_ps(_mm_set1_ps(0.42f), vres));
-            } else {
+            }
+            if (!pole4) {
                 const __m128 over = _mm_max_ps(_mm_sub_ps(vres, _mm_set1_ps(0.5858f)), _mm_setzero_ps());
                 vOutComp = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.16f), over)));
             }
             filterDirty = true;
         }
         if (filterDirty) {
-            if (pole4)
-                vInvLinDen = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFour, _mm_mul_ps(vres, vG4Base))));
-            else
+            if (pole4) {
+                const __m128 vGbwTerm = _mm_mul_ps(vHfShape, vWGbw);
+                vKUse = _mm_add_ps(vres, _mm_mul_ps(_mm_set1_ps(0.165f), vGbwTerm));
+                const __m128 vHopfArg = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(vKUse, _mm_set1_ps(0.99f)),
+                                                                         _mm_set1_ps(1.0f / 0.06f)), _mm_setzero_ps()), vOne);
+                const __m128 vHopfRail = _mm_sub_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.52f), _mm_mul_ps(vHopfArg, vHopfW)));
+                const __m128 vHfRelief = _mm_sub_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.32f), vGbwTerm));
+                vFbCompBaseEff = _mm_mul_ps(_mm_mul_ps(vFbCompBase, vHfRelief), vHopfRail);
+                vInvLinDen = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFour, _mm_mul_ps(vKUse, vG4Base))));
+            }
+            if (!pole4) {
+                vKUse = vres;
                 vInvLinDen = fastRcp4(_mm_max_ps(_mm_sub_ps(vOne, _mm_mul_ps(vres, _mm_mul_ps(vGBase, vg1Base))),
                                                  _mm_set1_ps(1e-4f)));
+            }
+        }
+
+        // Track sample-to-sample cutoff slew for oversampled g(t) interpolation and swept-cutoff transient energy.
+        const __m128 vUninitMask = _mm_cmplt_ps(vPrevG, _mm_setzero_ps());
+        const __m128 vgPrevUse = _mm_or_ps(_mm_and_ps(vUninitMask, vgBase), _mm_andnot_ps(vUninitMask, vPrevG));
+        vPrevG = vgBase;
+        const __m128 vdg = _mm_sub_ps(vgBase, vgPrevUse);
+        const __m128 vAbsDg = _mm_andnot_ps(_mm_set1_ps(-0.0f), vdg);
+        const bool hasGInterp = (_mm_movemask_ps(_mm_cmpgt_ps(vAbsDg, _mm_set1_ps(1e-6f))) != 0);
+        if (pole4) {
+            const __m128 vRelSlew = _mm_mul_ps(vAbsDg, fastRcp4(_mm_add_ps(vgBase, _mm_set1_ps(0.002f))));
+            vFbComp = _mm_mul_ps(vFbCompBaseEff, fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(160.0f), vRelSlew))));
         }
 
         __m128 vy;
         if (!batchHasAm) {
-            auto stepNoAm = [&](__m128 vxs) -> __m128 {
+            auto stepNoAm = [&](__m128 vxs, float alpha) -> __m128 {
                 const __m128 vxScaled = _mm_mul_ps(vxs, v1p35);
-                const __m128 vySub = pole4
-                    ? fOta4(vxScaled, vgBase, vg1Base, vGBase, vG4Base, vInvLinDen, vres)
-                    : fOta2(vxScaled, vgBase, vg1Base, vGBase, vInvLinDen, vres);
-                return _mm_mul_ps(vySub, vInv1p35);
+                if (!hasGInterp) {
+                    if (pole4)
+                        return _mm_mul_ps(fOta4(vxScaled, vgBase, vg1Base, vGBase, vG4Base, vInvLinDen, vKUse), vInv1p35);
+                    return _mm_mul_ps(fOta2(vxScaled, vgBase, vg1Base, vGBase, vInvLinDen, vKUse), vInv1p35);
+                }
+                const __m128 vgs = _mm_add_ps(vgPrevUse, _mm_mul_ps(_mm_set1_ps(alpha), vdg));
+                const __m128 vg1 = fastRcp4(_mm_add_ps(vOne, vgs));
+                const __m128 vG = _mm_mul_ps(vgs, vg1);
+                const __m128 vG2 = _mm_mul_ps(vG, vG), vG4 = _mm_mul_ps(vG2, vG2);
+                if (pole4) {
+                    const __m128 vInvLD4 = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFour, _mm_mul_ps(vKUse, vG4))));
+                    return _mm_mul_ps(fOta4(vxScaled, vgs, vg1, vG, vG4, vInvLD4, vKUse), vInv1p35);
+                }
+                const __m128 vInvLD2 = fastRcp4(_mm_max_ps(_mm_sub_ps(vOne, _mm_mul_ps(vKUse, _mm_mul_ps(vG, vg1))), _mm_set1_ps(1e-4f)));
+                return _mm_mul_ps(fOta2(vxScaled, vgs, vg1, vG, vInvLD2, vKUse), vInv1p35);
             };
             if (os == 4) {
                 __m128 a, b, a0, a1, b0, b1;
                 hb1.up(vx, a, b);
                 hb2.up(a, a0, a1);
                 hb2.up(b, b0, b1);
-                a0 = stepNoAm(a0);
-                a1 = stepNoAm(a1);
-                b0 = stepNoAm(b0);
-                b1 = stepNoAm(b1);
+                a0 = stepNoAm(a0, 0.25f);
+                a1 = stepNoAm(a1, 0.50f);
+                b0 = stepNoAm(b0, 0.75f);
+                b1 = stepNoAm(b1, 1.00f);
                 const __m128 da = hb2.down(a0, a1);
                 const __m128 db = hb2.down(b0, b1);
                 vy = hb1.down(da, db);
             } else if (os == 2) {
                 __m128 a, b;
                 hb1.up(vx, a, b);
-                vy = hb1.down(stepNoAm(a), stepNoAm(b));
+                vy = hb1.down(stepNoAm(a, 0.50f), stepNoAm(b, 1.00f));
             } else {
-                vy = stepNoAm(vx);
+                vy = stepNoAm(vx, 1.00f);
             }
         } else {
             const __m128 vam = _mm_setr_ps(slots[0].am[s], slots[1].am[s], slots[2].am[s], slots[3].am[s]);
@@ -2608,33 +2685,33 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
                 : _mm_setr_ps(slots[0].amO1[s - 1], slots[1].amO1[s - 1], slots[2].amO1[s - 1], slots[3].amO1[s - 1]);
             const __m128 vdO1 = _mm_sub_ps(vo1, vprev1);
 
-            auto stepWithAm = [&](__m128 vxs, __m128 vsVal) -> __m128 {
+            auto stepWithAm = [&](__m128 vxs, __m128 vsVal, float alpha) -> __m128 {
                 const __m128 modUnit = _mm_or_ps(_mm_and_ps(w1Mask, _mm_mul_ps(_mm_set1_ps(0.5f), _mm_add_ps(vsVal, vOne))),
                                                  _mm_andnot_ps(w1Mask, vOne));
                 const __m128 vfm = fexp2_4(_mm_mul_ps(vam, modUnit));
                 const __m128 vgsAm = tanW4(_mm_min_ps(_mm_mul_ps(_mm_min_ps(_mm_mul_ps(vHz0, vfm), vHzTop), vPiInvFos), v1p35));
-                const __m128 vgs = _mm_or_ps(_mm_and_ps(hasAmMask, vgsAm), _mm_andnot_ps(hasAmMask, vgBase));
+                const __m128 vgsNoAm = _mm_add_ps(vgPrevUse, _mm_mul_ps(_mm_set1_ps(alpha), vdg));
+                const __m128 vgs = _mm_or_ps(_mm_and_ps(hasAmMask, vgsAm), _mm_andnot_ps(hasAmMask, vgsNoAm));
                 const __m128 vg1 = fastRcp4(_mm_add_ps(vOne, vgs));
                 const __m128 vG = _mm_mul_ps(vgs, vg1);
                 const __m128 vG2 = _mm_mul_ps(vG, vG), vG4 = _mm_mul_ps(vG2, vG2);
-                const __m128 vInvLD = pole4
-                    ? fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFour, _mm_mul_ps(vres, vG4))))
-                    : fastRcp4(_mm_max_ps(_mm_sub_ps(vOne, _mm_mul_ps(vres, _mm_mul_ps(vG, vg1))), _mm_set1_ps(1e-4f)));
                 const __m128 vxScaled = _mm_mul_ps(vxs, v1p35);
-                const __m128 vySub = pole4
-                    ? fOta4(vxScaled, vgs, vg1, vG, vG4, vInvLD, vres)
-                    : fOta2(vxScaled, vgs, vg1, vG, vInvLD, vres);
-                return _mm_mul_ps(vySub, vInv1p35);
+                if (pole4) {
+                    const __m128 vInvLD4 = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFour, _mm_mul_ps(vKUse, vG4))));
+                    return _mm_mul_ps(fOta4(vxScaled, vgs, vg1, vG, vG4, vInvLD4, vKUse), vInv1p35);
+                }
+                const __m128 vInvLD2 = fastRcp4(_mm_max_ps(_mm_sub_ps(vOne, _mm_mul_ps(vKUse, _mm_mul_ps(vG, vg1))), _mm_set1_ps(1e-4f)));
+                return _mm_mul_ps(fOta2(vxScaled, vgs, vg1, vG, vInvLD2, vKUse), vInv1p35);
             };
             if (os == 4) {
                 __m128 a, b, a0, a1, b0, b1;
                 hb1.up(vx, a, b);
                 hb2.up(a, a0, a1);
                 hb2.up(b, b0, b1);
-                a0 = stepWithAm(a0, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.25f), vdO1)));
-                a1 = stepWithAm(a1, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.50f), vdO1)));
-                b0 = stepWithAm(b0, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.75f), vdO1)));
-                b1 = stepWithAm(b1, vo1);
+                a0 = stepWithAm(a0, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.25f), vdO1)), 0.25f);
+                a1 = stepWithAm(a1, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.50f), vdO1)), 0.50f);
+                b0 = stepWithAm(b0, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.75f), vdO1)), 0.75f);
+                b1 = stepWithAm(b1, vo1, 1.00f);
                 const __m128 da = hb2.down(a0, a1);
                 const __m128 db = hb2.down(b0, b1);
                 vy = hb1.down(da, db);
@@ -2642,9 +2719,9 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
                 __m128 a, b;
                 hb1.up(vx, a, b);
                 const __m128 mid = _mm_mul_ps(_mm_set1_ps(0.5f), _mm_add_ps(vprev1, vo1));
-                vy = hb1.down(stepWithAm(a, mid), stepWithAm(b, vo1));
+                vy = hb1.down(stepWithAm(a, mid, 0.50f), stepWithAm(b, vo1, 1.00f));
             } else {
-                vy = stepWithAm(vx, vo1);
+                vy = stepWithAm(vx, vo1, 1.00f);
             }
         }
 
@@ -2652,16 +2729,18 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
         _mm_storeu_ps(yOut[s], vy);
     }
 
-    float fOut0[4], fOut1[4], fOut2[4], fOut3[4];
+    float fOut0[4], fOut1[4], fOut2[4], fOut3[4], prevGOut[4];
     _mm_storeu_ps(fOut0, flushDn4(vf0));
     _mm_storeu_ps(fOut1, flushDn4(vf1));
     _mm_storeu_ps(fOut2, flushDn4(vf2));
     _mm_storeu_ps(fOut3, flushDn4(vf3));
+    _mm_storeu_ps(prevGOut, vPrevG);
     for (int c = 0; c < count; ++c) {
         slots[c].v->f[0] = fOut0[c];
         slots[c].v->f[1] = fOut1[c];
         slots[c].v->f[2] = fOut2[c];
         slots[c].v->f[3] = fOut3[c];
+        slots[c].v->prevG = prevGOut[c];
     }
     if (os >= 2)
         hb1.flushAndStore(hb1Ptrs, count);
@@ -2693,8 +2772,14 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
     }
 
     const __m128 vVcaOutScale = _mm_set1_ps(VOICE_GAIN * 0.9f);
+    const __m128 vVcaPed = _mm_setr_ps(slots[0].vcaPed, slots[1].vcaPed, slots[2].vcaPed, slots[3].vcaPed);
+    const __m128 vSplitMask = _mm_cmpneq_ps(_mm_setr_ps((float)slots[0].splitLow, (float)slots[1].splitLow,
+                                                        (float)slots[2].splitLow, (float)slots[3].splitLow),
+                                            _mm_setzero_ps());
+    const __m128 vPedHi = _mm_andnot_ps(vSplitMask, vVcaPed);
+    const __m128 vPedLo = _mm_and_ps(vSplitMask, vVcaPed);
     for (int s = 0; s < CH; ++s) {
-        const __m128 vy = _mm_loadu_ps(yOut[s]);
+        const __m128 vy = _mm_add_ps(_mm_loadu_ps(yOut[s]), vPedHi);
         const __m128 vgs = _mm_setr_ps(slots[0].gainScale[s], slots[1].gainScale[s],
                                        slots[2].gainScale[s], slots[3].gainScale[s]);
         const __m128 vout = _mm_mul_ps(vcaSat4(_mm_mul_ps(vy, vgs)), vVcaOutScale);
@@ -2715,7 +2800,7 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
                     slots[c].v->lastOut = outArr[c];
             }
         } else {
-            const __m128 vyLo = _mm_loadu_ps(yLowOut[s]);
+            const __m128 vyLo = _mm_add_ps(_mm_loadu_ps(yLowOut[s]), vPedLo);
             const __m128 voutLo = _mm_mul_ps(vcaSat4(_mm_mul_ps(vyLo, vgs)), vVcaOutScale);
             const __m128 vglLo = _mm_setr_ps(slots[0].glLo[s], slots[1].glLo[s], slots[2].glLo[s], slots[3].glLo[s]);
             const __m128 vgrLo = _mm_setr_ps(slots[0].grLo[s], slots[1].grLo[s], slots[2].grLo[s], slots[3].grLo[s]);
@@ -3019,12 +3104,17 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                     v.body.step == 0.0f ? 1.0f : 125.0f * isr);
     }
     const bool splitLow = filterBody && v.uniCount == 2 && std::fabs(uniPanOff) > 1e-6f;
+    const bool g1Silent = cur[SM_G1] == 0.0f && stp[SM_G1] == 0.0f && !(fastSmMask & (1u << SM_G1));
     const bool subSilent = cur[SM_GS] == 0.0f && stp[SM_GS] == 0.0f && !(fastSmMask & (1u << SM_GS));
     const bool g2Silent = cur[SM_G2] == 0.0f && stp[SM_G2] == 0.0f && !(fastSmMask & (1u << SM_G2));
     const bool o1ShapeOff = w1.shape == SH_OFF && !fastW1;
     const bool o2ShapeOff = w2.shape == SH_OFF && !fastW2;
     const bool noiseSilent = cur[SM_GN] == 0.0f && stp[SM_GN] == 0.0f && !(fastSmMask & (1u << SM_GN)) && !fastUsesNoise;
     const bool cannotSelfOsc = cur[SM_RES] < 0.60f && tgt[SM_RES] < 0.60f && !(fastSmMask & (1u << SM_RES));
+    const bool hasOscOrNoise = (!o1ShapeOff && !g1Silent) || (!o2ShapeOff && !g2Silent) || !subSilent || !noiseSilent;
+    const bool maySelfOsc = pole4 && (cur[SM_RES] > 0.91f || tgt[SM_RES] > 0.91f || (fastSmMask & (1u << SM_RES)));
+    // PA397 VCA control-voltage bias pedestal (~-28 dB vs saw peak), differentiated by the 8.8 Hz coupling HPF into fast-attack thump.
+    const float vcaPed = (hasOscOrNoise || maySelfOsc) ? 0.0175f : 0.0f;
 
     if (v.fade >= 1.0f && o1ShapeOff && !v.o1.r.active && ((o2ShapeOff && !v.o2.r.active) || g2Silent)
         && subSilent && noiseSilent && cannotSelfOsc
@@ -3057,6 +3147,7 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.o2.ph = ph2 - fastFloorF(ph2);
         v.f[0] = v.f[1] = v.f[2] = v.f[3] = 0.0f;
         v.prevO1 = 0.0f;
+        v.prevG = -1.0f;
         v.lastOut = 0.0f;
         v.noiseLp = 0.0f;
         if (v.os1.dp != 0.0f || v.os1.u[0][0] != 0.0f || v.os1.d[0][0] != 0.0f) {
@@ -3103,9 +3194,11 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);
 
     float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f, glLo = 1.0f, grLo = 1.0f;
-    float cachedOct = -1e9f, cachedHz0 = 20.0f, cachedGBase = 0.0f;
+    float cachedOct = -1e9f, cachedHz0 = 20.0f, cachedGBase = 0.0f, cachedHfShape = 0.0f;
     float cachedG1Base = 1.0f, cachedGBigBase = 0.0f, cachedG4Base = 0.0f;
-    float cachedFilterRes = -1e9f, cachedWRes = 0.0f, cachedFbComp = 1.85f, cachedInvPoleRail = 1.0f / 4.6f;
+    float cachedFilterRes = -1e9f, cachedWRes = 0.0f, cachedWGbw = 0.0f, cachedHopfW = 0.0f;
+    float cachedFbCompBase = 1.85f, cachedFbCompBaseEff = 1.85f, cachedFbComp = 1.85f;
+    float cachedKUse = 0.0f, cachedInvPoleRail = 1.0f / 4.6f;
     float cachedOutComp = 1.0f, cachedInvLinDen = 1.0f;
 
     /* unified ZDF PA397 OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
@@ -3344,6 +3437,8 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             cachedGBigBase = cachedGBase * cachedG1Base;
             const float G2 = cachedGBigBase * cachedGBigBase;
             cachedG4Base = G2 * G2;
+            const float hfU = maxf(cachedHz0 - 950.0f, 0.0f) * (1.0f / 2700.0f);
+            cachedHfShape = hfU * fastRcp(1.0f + hfU * (0.75f + 0.35f * hfU));
             filterDirty = true;
         }
         if (res != cachedFilterRes) {
@@ -3351,37 +3446,62 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             if (pole4) {
                 const float wFb = clampf((res - 0.10f) * (1.0f / 0.35f), 0.0f, 1.0f);
                 cachedWRes = clampf((res - 0.65f) * (1.0f / 0.55f), 0.0f, 1.0f);
-                cachedFbComp = wFb * (1.85f - 1.3542f * cachedWRes);
+                cachedWGbw = clampf((res - 0.74f) * (1.0f / 0.20f), 0.0f, 1.0f)
+                           * clampf((1.20f - res) * (1.0f / 0.14f), 0.0f, 1.0f);
+                cachedHopfW = clampf((1.20f - res) * (1.0f / 0.10f), 0.0f, 1.0f);
+                cachedFbCompBase = wFb * (1.85f - 1.3542f * cachedWRes);
                 cachedInvPoleRail = fastRcp(4.6f + 1.34f * cachedWRes);
                 cachedOutComp = 1.042f + 0.42f * res;
-            } else {
-                cachedOutComp = fastRcp(1.0f + 0.16f * maxf(res - 0.5858f, 0.0f));
             }
+            if (!pole4)
+                cachedOutComp = fastRcp(1.0f + 0.16f * maxf(res - 0.5858f, 0.0f));
             filterDirty = true;
         }
         if (filterDirty) {
-            cachedInvLinDen = pole4 ? fastRcp(1.0f + 4.0f * res * cachedG4Base)
-                                    : fastRcp(maxf(1.0f - res * cachedGBigBase * cachedG1Base, 1e-4f));
+            if (pole4) {
+                const float gbwTerm = cachedHfShape * cachedWGbw;
+                cachedKUse = res + 0.165f * gbwTerm;
+                const float hopfRail = 1.0f - 0.52f * clampf((cachedKUse - 0.99f) * (1.0f / 0.06f), 0.0f, 1.0f) * cachedHopfW;
+                cachedFbCompBaseEff = cachedFbCompBase * (1.0f - 0.32f * gbwTerm) * hopfRail;
+                cachedInvLinDen = fastRcp(1.0f + 4.0f * cachedKUse * cachedG4Base);
+            }
+            if (!pole4) {
+                cachedKUse = res;
+                cachedInvLinDen = fastRcp(maxf(1.0f - res * cachedGBigBase * cachedG1Base, 1e-4f));
+            }
+        }
+        const float gPrev = v.prevG < 0.0f ? cachedGBase : v.prevG;
+        v.prevG = cachedGBase;
+        const float dg = cachedGBase - gPrev;
+        const float absDg = std::fabs(dg);
+        const bool hasGInterp = absDg > 1e-6f;
+        if (pole4) {
+            const float relSlew = absDg * fastRcp(cachedGBase + 0.002f);
+            cachedFbComp = cachedFbCompBaseEff * fastRcp(1.0f + 160.0f * relSlew);
         }
         const float hz0 = cachedHz0;
         const float am = cur[SM_AM];
         const bool hasAm = am > 1e-6f;
-        auto stepSub = [&](float xs, float sVal) {
+        auto stepSub = [&](float xs, float sVal, float alpha) {
             float gs = cachedGBase, g1 = cachedG1Base, G = cachedGBigBase, G4 = cachedG4Base, invLinDen = cachedInvLinDen;
             if (hasAm) {
                 const float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
                 gs = tanW(minf(minf(hz0 * fm, hzTop) * piInvFos, 1.35f));
+            }
+            if (!hasAm && hasGInterp)
+                gs = gPrev + alpha * dg;
+            if (hasAm || hasGInterp) {
                 g1 = fastRcp(1.0f + gs);
                 G = gs * g1;
                 if (pole4) {
                     const float G2 = G * G;
                     G4 = G2 * G2;
-                    invLinDen = fastRcp(1.0f + 4.0f * res * G4);
-                } else {
-                    invLinDen = fastRcp(maxf(1.0f - res * G * g1, 1e-4f));
+                    invLinDen = fastRcp(1.0f + 4.0f * cachedKUse * G4);
                 }
+                if (!pole4)
+                    invLinDen = fastRcp(maxf(1.0f - cachedKUse * G * g1, 1e-4f));
             }
-            return fOta(xs * 1.35f, gs, g1, G, G4, invLinDen, res) * (1.0f / 1.35f);
+            return fOta(xs * 1.35f, gs, g1, G, G4, invLinDen, cachedKUse) * (1.0f / 1.35f);
         };
         float prev1 = v.prevO1;
         v.prevO1 = o1;
@@ -3391,21 +3511,21 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             v.os1.up(x, a, b);
             v.os2.up(a, a0, a1);
             v.os2.up(b, b0, b1);
-            a0 = stepSub(a0, prev1 + 0.25f * (o1 - prev1));
-            a1 = stepSub(a1, prev1 + 0.50f * (o1 - prev1));
-            b0 = stepSub(b0, prev1 + 0.75f * (o1 - prev1));
-            b1 = stepSub(b1, o1);
+            a0 = stepSub(a0, prev1 + 0.25f * (o1 - prev1), 0.25f);
+            a1 = stepSub(a1, prev1 + 0.50f * (o1 - prev1), 0.50f);
+            b0 = stepSub(b0, prev1 + 0.75f * (o1 - prev1), 0.75f);
+            b1 = stepSub(b1, o1, 1.00f);
             float da = v.os2.down(a0, a1);
             float db = v.os2.down(b0, b1);
             y = v.os1.down(da, db);
         } else if (os == 2) {
             float a, b;
             v.os1.up(x, a, b);
-            float fa = stepSub(a, 0.5f * (prev1 + o1));
-            float fb = stepSub(b, o1);
+            float fa = stepSub(a, 0.5f * (prev1 + o1), 0.50f);
+            float fb = stepSub(b, o1, 1.00f);
             y = v.os1.down(fa, fb);
         } else {
-            y = stepSub(x, o1);
+            y = stepSub(x, o1, 1.00f);
         }
         y *= cachedOutComp;
         /* PA397 on-chip DCO-to-VCA oscillator bleed (~-90 dB, preserving 24 dB/oct filter stopband) */
@@ -3422,7 +3542,7 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         const float gainScale = amp * (cur[SM_PGM] * (1.0f / VOICE_GAIN));
         if (splitLow) {
             const float outHi = vcaSat(y * gainScale) * (VOICE_GAIN * 0.9f);
-            const float outLo = vcaSat(yLow * gainScale) * (VOICE_GAIN * 0.9f);
+            const float outLo = vcaSat((yLow + vcaPed) * gainScale) * (VOICE_GAIN * 0.9f);
             v.lastOut = outHi + outLo;
             const float p0 = cur[SM_PAN];
             if (std::fabs(p0 - cachedPan) > 1e-6f) {
@@ -3434,7 +3554,7 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             Ro[s] += outHi * gr + outLo * grLo;
             continue;
         }
-        float out = vcaSat(y * gainScale) * (VOICE_GAIN * 0.9f);
+        float out = vcaSat((y + vcaPed) * gainScale) * (VOICE_GAIN * 0.9f);
         v.lastOut = out;
         float p0 = cur[SM_PAN];
         if (std::fabs(p0 - cachedPan) > 1e-6f) {

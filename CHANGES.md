@@ -3,6 +3,12 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.4.2
+- Calibrated high-frequency (`1..6 kHz`) 4-pole PA397 sub-Hopf resonant `Q` and frequency-dependent Hopf threshold shift from 8-voice V3320 captures (`+5..+7.5 dB` peak-over-passband lift across `2.4..5.7 kHz` at `RESO 94..101`, `RESO 106` crossing Hopf above `2.5 kHz` while staying silent below `1 kHz`, and `0.0`-cent shift to `RESO 127` self-oscillation tuning).
+- Added per-substep `2x/4x` oversampled prewarped cutoff `g(t)` interpolation and slew-rate dynamic feedback relief across fast 4-pole filter sweeps, preserving downward zap-kick limit-cycle punch and upward/downward resonant acid-chirp harmonic transients with `< 1e-6` scalar-vs-SIMD parity and `0.112` `ECO` / `0.142` `HIGH` 24-voice real-time CPU load.
+- Modeled the PA397 VCA control-voltage bias pedestal (`~-28 dB` vs single-voice saw peak, differentiated through the `8.8 Hz` layer coupling high-pass into fast-attack low-end thump with zero steady DC) and Pin-6 capacitive hard-sync ramp over-discharge (`-14.5%` phase reset on continuous shapes, cutting `4:1` and `8:1` synced harmonic error from `16..22 dB` to `< 1.1 dB`).
+- Made headless `SuiteToolbar` tooltip verification independent of OS foreground window focus.
+
 ## 0.4.1
 - Hardware-calibrated PA397 oscillator waveshapers across 8-voice V3340/V3320 captures: diode-folder triangle turnaround rounding (`H3 = -19.7 dBc`, `H5 = -28.7 dBc`, `H2 = -42.6 dBc`, `0.3 dB` STFT distance across four octaves) and deconvolved sawtooth integrator charging curvature (`0.012`).
 - Widened PA397 filter input OTA headroom (`L = 3.45`) with subtle quadratic pair asymmetry (`0.0085`), cutting dual-saw fifth intermodulation (`IMD2`/`IMD3`) by `23 dB` (`-46 / -53 dBc`, matching hardware `-46.6 / -51.3 dBc`).

@@ -189,6 +189,7 @@ private:
         float press = 0.0f, pressTo = 0.0f;      /* its key's pressure (poly aftertouch), gliding to pressTo */
         float lastOut = 0.0f;                    /* its last output sample: the Audio Out source */
         float prevO1 = 0.0f;                     /* previous sample's Osc 1 for oversampled AUDIO MOD */
+        float prevG = -1.0f;                     // Previous sample's prewarped cutoff g for substep interpolation.
         float noiseLp = 0.0f;                    /* gentle analog noise-amp high-frequency rolloff */
     };
 

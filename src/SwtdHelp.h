@@ -85,11 +85,10 @@ public:
         for (auto *comp = &c; comp != nullptr; comp = comp->getParentComponent()) {
             if (comp->isCurrentlyBlockedByAnotherModalComponent())
                 return {};
-            const auto rawTip = comp->getPeer() != nullptr
-                                    ? juce::TooltipWindow::getTipFor(*comp)
-                                    : (dynamic_cast<juce::TooltipClient *>(comp) != nullptr
-                                           ? dynamic_cast<juce::TooltipClient *>(comp)->getTooltip()
-                                           : juce::String());
+            auto *tc = dynamic_cast<juce::TooltipClient *>(comp);
+            if (tc == nullptr)
+                continue;
+            const auto rawTip = tc->getTooltip();
             if (rawTip.isEmpty())
                 continue;
             const auto title = comp->getTitle().trim();

@@ -929,6 +929,8 @@ int main(int argc, char **argv)
                                    : "the step grid writes layer A's gated sequence");
             }
         }
+        juce::PopupMenu::dismissAllActiveMenus();
+        pump();
         check(all > 0 && moved == all,
               "every knob, encoder and key changes what it sets, on both pages for both layers");
         size_t missing = 0;

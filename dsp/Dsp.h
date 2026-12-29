@@ -421,11 +421,12 @@ struct Osc {
         if (w.wTri > 0.0f)
             cross(w.pk, 0.0f, w.triSlopeJump);
     }
-    inline void edge(const float *tab, const Wave &w, float from, float inc, float d)   /* from 'from' to 0 */
+    // Band-limited step and slope jump when phase resets from 'from' to 'to' (0 on wrap, -0.145 on hard sync).
+    inline void edge(const float *tab, const Wave &w, float from, float inc, float d, float to = 0.0f)
     {
-        r.add(tab, w.at(0.0f) - w.at(from), d, 0);
+        r.add(tab, w.at(to) - w.at(from), d, 0);
         if (w.wTri > 0.0f)
-            r.add(tab, (w.triSlope(0.0f) - w.triSlope(from)) * inc, d, 1);
+            r.add(tab, (w.triSlope(to) - w.triSlope(from)) * inc, d, 1);
     }
     /* reset >= 0: hard sync, that many samples ago. wrapped (and wd, how long ago): the phase came round */
     inline float tick(const float *tab, const Wave &w, float inc, float reset, int &wrapped, float &wd)
@@ -447,11 +448,13 @@ struct Osc {
             } else if (on) {
                 corners(tab, w, old, pr, inc, reset);
             }
+            // Pin-6 capacitive sync pulse over-discharges continuous ramp/folder shapes ~14.5 % below the reset rail.
+            const float syncPh = w.wPul > 0.0f ? 0.0f : -0.145f;
             if (on)
-                edge(tab, w, pr, inc, clampf(reset, 0.0f, 0.999f));
-            p = inc * reset;
+                edge(tab, w, pr, inc, clampf(reset, 0.0f, 0.999f), syncPh);
+            p = syncPh + inc * reset;
             if (on)
-                corners(tab, w, -1.0f, p, inc, 0.0f);
+                corners(tab, w, syncPh - 1e-5f, p, inc, 0.0f);
             wrapped = 1;
             wd = reset;
         } else if (p >= 1.0f) {
@@ -471,7 +474,10 @@ struct Osc {
         if (!on || w.wPul > 0.0f)
             return out;
         if (w.wTri > 0.0f && w.wSaw == 0.0f && w.sw == 0.0f) {
-            // PA397 diode-folder turnaround rounding (-0.65 dB odd harmonics) and subtle -42.5 dBc H2 asymmetry.
+            // PA397 diode-folder turnaround rounding (-0.65 dB odd harmonics), -42.5 dBc H2 asymmetry,
+            // and soft lower-rail clamping when hard-sync over-discharge pulls phase below 0.
+            if (out < -1.05f)
+                out = -1.05f - 0.14f * softT((-1.05f - out) * (1.0f / 0.35f));
             const float y2 = out * out, y4 = y2 * y2;
             return 1.007f * (out - 0.013f * out * y2 - 0.009f * out * y4)
                    + 0.0065f * (y2 - 0.33333334f) + 0.003f * (y4 - 0.2f);
