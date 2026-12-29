@@ -1075,12 +1075,12 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
         lBR = buffer.getWritePointer(chOff + 1);
     }
 
-    const auto rt = rtSettingsBuf.read();
+    const auto &rt = rtSettingsBuf.read();
     if (rt.midiChannelFilter != midiChannel) {   /* (the old channel's note-offs and pedal-up are dropped now) */
         midiChannel = rt.midiChannelFilter;
         releaseAll();
     }
-    const auto ts = rtTuningBuf.read();
+    const auto &ts = rtTuningBuf.read();
     engine.setMicrotuning(ts.cents, ts.masterCents, ts.custom);
     engine.setVintageDriftScale(rt.vintageDrift * 2.0f);
     engine.setAnalogUnison(rt.unisonModel, rt.unisonVintage, rt.unisonBody);
@@ -1368,13 +1368,14 @@ void ReevesProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiB
                 sentL[l][i] = engine.program().layer[l][i];
                 follow[(size_t)(l * NLAYER + i)].store(sentL[l][i]);
             }
-    /* what the engine changed itself: wait-free TripleBuffer publish of sequences & chords */
-    if (pendingProgFifo.empty()) {
+    /* what the engine changed itself: wait-free TripleBuffer publish of sequences & chords when dirty */
+    if (pendingProgFifo.empty()
+        && (engine.consumeSeqChordDirty() || !liveFeedbackReady.load(std::memory_order_relaxed))) {
         const Program &ep = engine.program();
-        LiveSeqFeedback fb{};
+        auto &fb = liveFeedback.writeSlot();
         std::memcpy(fb.seq, ep.seq, sizeof(fb.seq));
         std::memcpy(fb.chord, ep.chord, sizeof(fb.chord));
-        liveFeedback.publish(fb);
+        liveFeedback.publish();
         liveFeedbackReady.store(true, std::memory_order_release);
     }
 

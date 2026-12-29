@@ -76,6 +76,8 @@ public:
     void setMasterVolumeDb(float db) noexcept
     {
         const float safe = std::isfinite(db) ? std::clamp(db, -60.0f, 12.0f) : 0.0f;
+        if (safe == masterDb_.load(std::memory_order_relaxed))
+            return;
         masterDb_.store(safe, std::memory_order_relaxed);
         masterLin_.store((safe <= -59.5f) ? 0.0f : std::pow(10.0f, safe * 0.05f), std::memory_order_relaxed);
     }
@@ -84,6 +86,8 @@ public:
     void setCeilingDb(float db) noexcept
     {
         const float safe = std::isfinite(db) ? std::clamp(db, -12.0f, 0.0f) : -0.3f;
+        if (safe == ceilingDb_.load(std::memory_order_relaxed))
+            return;
         ceilingDb_.store(safe, std::memory_order_relaxed);
         ceilingLin_.store(std::pow(10.0f, safe * 0.05f), std::memory_order_relaxed);
     }

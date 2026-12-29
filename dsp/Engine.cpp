@@ -2,16 +2,25 @@
  * Copyright (C) 2026 swtdr34mz (REEVES) */
 #include "Engine.h"
 #include <algorithm>
+#include <array>
 #include <vector>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 
 namespace rv
 {
 /* ------------------------------------------------------------------ tables --- */
 const float *blepTables()
 {
-    /* PROPHET 67's: a Kaiser-windowed sinc (cutoff 0.9 of Nyquist, beta 8) over 16 samples, integrated once (the
-     * band-limited step) and its residual once more (the ramp's), 1024 points a sample. Made once, shared */
-    static const std::vector<float> t = [] {
+    /* Windowed sinc (cutoff 0.9 of Nyquist, beta 8) over 16 samples, integrated once (the band-limited step, with 1.0
+     * pre-subtracted for taps >= BL_H) and its residual once more (the ramp's), 1024 points a sample, transposed into
+     * contiguous 16-tap polyphase rows so each BLEP addition reads 2 adjacent 64-byte cache lines. */
+    struct alignas(64) BlepPoly {
+        float data[2][BL_OS + 1][BL_TAPS];
+    };
+    static BlepPoly poly;
+    static const bool ready = [] {
         const int H = BL_H, OS = BL_OS, N = BL_N;
         const double fc = 0.9, beta = 8.0, pi = 3.14159265358979323846;
         auto i0 = [](double x) {
@@ -46,20 +55,38 @@ const float *blepTables()
             R[i] = (acc += 0.5 * (e0 + e1) / OS);
         }
         double drift = R[2 * H * OS];
-        std::vector<float> out(2 * N);
-        for (int i = 0; i < N; i++) {
-            out[i] = (float)B[i];
-            out[N + i] = (float)(R[i] - drift * std::min(1.0, (double)i / (2 * H * OS)));
+        for (int ph = 0; ph <= OS; ph++) {
+            for (int t = 0; t < BL_TAPS; t++) {
+                const int idx = t * OS + ph;
+                poly.data[0][ph][t] = (float)(B[idx] - (t >= H ? 1.0 : 0.0));
+                poly.data[1][ph][t] = (float)(R[idx] - drift * std::min(1.0, (double)idx / (2 * H * OS)));
+            }
         }
-        out[N - 1] = 1.0f;
-        out[2 * N - 1] = 0.0f;
-        return out;
+        return true;
     }();
-    return t.data();
+    (void)ready;
+    return &poly.data[0][0][0];
 }
 
 namespace
 {
+inline int ctz64(uint64_t m) noexcept
+{
+#if defined(__clang__) || defined(__GNUC__)
+    return __builtin_ctzll(m);
+#elif defined(_MSC_VER)
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, m);
+    return static_cast<int>(idx);
+#else
+    int n = 0;
+    while ((m & 1ull) == 0ull) {
+        m >>= 1;
+        ++n;
+    }
+    return n;
+#endif
+}
 /* symmetric unison detune (-1..+1) and alternating L/R stereo spread (-1..+1) */
 inline float uniNorm(int idx, int count)
 {
@@ -108,24 +135,34 @@ enum { K_ARP = 1000, K_UNI = 2000, K_SEQ = 3000 };
 constexpr float VOICE_GAIN = 0.13f;
 
 /* estimate: between two points of a table, a straight line on a log scale */
-inline float logInterp(const float *x, const float *y, int n, float v)
+template <size_t N>
+std::array<float, N - 1> makeLogSlopes(const float (&x)[N], const float (&y)[N])
+{
+    std::array<float, N - 1> s{};
+    for (size_t i = 0; i < N - 1; ++i)
+        s[i] = std::log2(y[i + 1] / y[i]) / (x[i + 1] - x[i]);
+    return s;
+}
+inline float logInterp(const float *x, const float *y, const float *slope, int n, float v)
 {
     v = clampf(v, x[0], x[n - 1]);
     int i = 0;
     while (i < n - 2 && v > x[i + 1])
         i++;
-    return y[i] * std::pow(y[i + 1] / y[i], (v - x[i]) / (x[i + 1] - x[i]));
+    return y[i] * fexp2(slope[i] * (v - x[i]));
 }
 /* ATTACK: the time to full level (measured on a Rev2) */
 /* estimate: DECAY uses these times to fall 40 dB; an '08 uses the same times */
 static const float ATT_V[17] = {0, 7, 15, 23, 31, 39, 47, 55, 63, 71, 79, 87, 95, 103, 111, 119, 127};
 static const float ATT_SEC[17] = {0.003f, 0.010f, 0.031f, 0.075f, 0.135f, 0.195f, 0.260f, 0.390f, 0.605f,
                                   0.735f, 0.950f, 1.260f, 1.830f, 3.060f, 6.080f, 14.22f, 24.66f};
-inline float attSec(float v) { return logInterp(ATT_V, ATT_SEC, 17, v); }
+static const auto ATT_SLOPE = makeLogSlopes(ATT_V, ATT_SEC);
+inline float attSec(float v) { return logInterp(ATT_V, ATT_SEC, ATT_SLOPE.data(), 17, v); }
 /* estimate: RELEASE, the time to -40 dB (ATTACK * 1.6 at 0 -> 4.8 ms, scaling smoothly through Dafonk's curve to 37 s) */
 static const float AREL_V[6] = {0.0f, 23.0f, 40.0f, 64.0f, 96.0f, 127.0f};
 static const float AREL_SEC[6] = {0.0048f, 0.095f, 0.249f, 0.758f, 2.469f, 37.0f};
-inline float relSec(float v) { return logInterp(AREL_V, AREL_SEC, 6, v); }
+static const auto AREL_SLOPE = makeLogSlopes(AREL_V, AREL_SEC);
+inline float relSec(float v) { return logInterp(AREL_V, AREL_SEC, AREL_SLOPE.data(), 6, v); }
 /* Gaussian-like white noise via 4-sample Irwin-Hall sum (unit-uniform RMS = 1/sqrt(3) preserved) */
 inline float gaussNoise(uint32_t &s) { return 0.5f * (rndF(s) + rndF(s) + rndF(s) + rndF(s)); }
 /* estimate: VELOCITY x velocity adds to an envelope amount, away from zero */
@@ -195,12 +232,24 @@ Engine::Engine()
             V[i].calGain = 1.0f + rndF(calSeed) * 0.025f;
         }
     }
+    const float dt = (float)CH * isr;
+    ctlK = 1.0f - std::exp(-dt / 0.005f);
+    slopKd = 1.0f - std::exp(-dt / 0.65f);
+    cutSmoothKa = 1.0f - std::exp(-dt / 0.0025f);
 }
 
 void Engine::prepare(double sampleRate)
 {
     renderedSamples = 0;
     sr = sampleRate > 1.0 ? (float)sampleRate : 44100.0f;
+    isr = 1.0f / sr;
+    sqrtSrRatio = std::sqrt(sr * (1.0f / 44100.0f));
+    const float dt = (float)CH * isr;
+    ctlK = 1.0f - std::exp(-dt / 0.005f);
+    slopKd = 1.0f - std::exp(-dt / 0.65f);
+    cutSmoothKa = 1.0f - std::exp(-dt / 0.0025f);
+    std::memset(activeVoiceMask, 0, sizeof(activeVoiceMask));
+    layerOutsValid = false;
     for (auto &v : V) {
         uint32_t s = v.seed;
         float ps = v.panSlot, cc = v.calCut, cr = v.calRes, ce = v.calEnv, cg = v.calGain;
@@ -240,6 +289,7 @@ void Engine::setProgram(const Program &p)
     const int oldArp[2] = {prog.layer[0][L_ARP_ON], prog.layer[1][L_ARP_ON]};
     const int oldUniPoly[2] = {prog.layer[0][L_UNI_POLY], prog.layer[1][L_UNI_POLY]};
     prog = p;   /* estimate: held keys, HOLD and a latched arp carry over */
+    seqChordDirty = true;
     for (int l = 0; l < 2; l++) {
         L_[l].P = prog.layer[l];
         L_[l].fx.flush();                       /* estimate: a new program empties the effect (the research) */
@@ -315,9 +365,16 @@ void Engine::setVoices(int n)
     if (n == nVoices)
         return;
     nVoices = n;
-    for (int i = n; i < VOICE_POOL; i++)
-        if (V[i].layer >= 0 && V[i].e[1].st != ES_IDLE)
-            voiceKill(V[i]);
+    for (int w = 0; w < VOICE_WORDS; ++w) {
+        uint64_t bits = activeVoiceMask[w];
+        while (bits != 0ull) {
+            const int b = ctz64(bits);
+            bits &= bits - 1ull;
+            const int i = (w << 6) + b;
+            if (i >= n && V[i].layer >= 0 && V[i].e[1].st != ES_IDLE)
+                voiceKill(V[i]);
+        }
+    }
 }
 
 int Engine::cap(int l) const
@@ -389,6 +446,7 @@ void Engine::layerKey(int l, int note, float vel, bool down)
                     break;
                 }
             ly.recHeld++;
+            seqChordDirty = true;
         }
         if (P[L_ARP_ON] && !(ly.playing)) {   /* estimate: while PLAY runs, keys skip the arp */
             if (P[L_ARP_RELATCH] && holdOn && !wasHeld)   /* estimate: the walk and the clock go on */
@@ -447,6 +505,7 @@ void Engine::layerKey(int l, int note, float vel, bool down)
             ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;   /* estimate: after step 64, step 1 */
             s.length = (uint8_t)std::max<int>(s.length, ly.recStep == 0 ? PSEQ_STEPS : ly.recStep);
             ly.recFresh = true;
+            seqChordDirty = true;
         }
         if (ly.nKeys == 0)
             ly.gRunning = false;
@@ -585,6 +644,7 @@ void Engine::polyUnisonOn(int l, int key, int note, float vel)
                 e.v = 0.0f;
                 e.st = ES_IDLE;
             }
+            clearVoiceActive(i);
         }
     };
 
@@ -624,23 +684,31 @@ void Engine::polyUnisonOn(int l, int key, int note, float vel)
 
 void Engine::stopNote(int l, int key)
 {
-    for (int i = 0; i < VOICE_POOL; i++) {
-        Voice &v = V[i];
-        if (v.pend && v.player == l && v.pkey == key) {
-            v.pend = false;                      /* (the note it was taken for, let go before it began) */
-            v.pendGroupId = 0;
-            v.player = -1;
-            continue;
-        }
-        if (v.layer != l)
-            continue;
-        if (v.key == key && v.gate) {
-            /* estimate: HOLD and the pedal sustain the poly sequencer's notes */
-            if ((susOn || holdOn) && key != K_ARP)   /* (HOLD and the pedal latch the arp; its notes still end) */
-                v.sus = true;
-            else
-                releaseVoice(v);
-            v.gate = false;
+    for (int w = 0; w < VOICE_WORDS; ++w) {
+        uint64_t bits = activeVoiceMask[w];
+        while (bits != 0ull) {
+            const int b = ctz64(bits);
+            bits &= bits - 1ull;
+            const int i = (w << 6) + b;
+            Voice &v = V[i];
+            if (v.pend && v.player == l && v.pkey == key) {
+                v.pend = false;                  /* (the note it was taken for, let go before it began) */
+                v.pendGroupId = 0;
+                v.player = -1;
+                if (v.layer < 0)
+                    clearVoiceActive(i);
+                continue;
+            }
+            if (v.layer != l)
+                continue;
+            if (v.key == key && v.gate) {
+                /* estimate: HOLD and the pedal sustain the poly sequencer's notes */
+                if ((susOn || holdOn) && key != K_ARP)   /* (HOLD and the pedal latch the arp; its notes still end) */
+                    v.sus = true;
+                else
+                    releaseVoice(v);
+                v.gate = false;
+            }
         }
     }
 }
@@ -710,6 +778,7 @@ void Engine::envGate(Env &e, const int16_t *P, int base, const Voice &v, int ei)
 void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retrig, int uniIdx, int uniCount,
                         uint32_t groupId)
 {
+    markVoiceActive(static_cast<int>(&v - V.data()));
     const int16_t *P = L_[l].P;
     Layer &ly = L_[l];
     bool busy = v.e[1].st != ES_IDLE && v.layer >= 0;
@@ -987,12 +1056,20 @@ void Engine::unisonUpdate(int l, bool strike)
 void Engine::sustain(bool on)
 {
     susOn = on;
-    if (!on && !holdOn)
-        for (auto &v : V)
-            if (v.sus) {
-                releaseVoice(v);
-                v.sus = false;
+    if (!on && !holdOn) {
+        for (int w = 0; w < VOICE_WORDS; ++w) {
+            uint64_t bits = activeVoiceMask[w];
+            while (bits != 0ull) {
+                const int b = ctz64(bits);
+                bits &= bits - 1ull;
+                Voice &v = V[(w << 6) + b];
+                if (v.sus) {
+                    releaseVoice(v);
+                    v.sus = false;
+                }
             }
+        }
+    }
     if (!on && !holdOn)
         for (int l = 0; l < 2; l++)
             if (L_[l].arpLatched) {
@@ -1012,9 +1089,17 @@ void Engine::pressure(float v) { prV = clampf(v, 0.0f, 1.0f); }
 /* estimate: a key's pressure reaches the voices it plays, a unison stack too, but not the arp's or a sequence's */
 void Engine::polyPressure(int key, float v)
 {
-    for (auto &vo : V)
-        if (vo.key == key || (vo.key == K_UNI && L_[vo.layer].uniKey == key))
-            vo.pressTo = clampf(v, 0.0f, 1.0f);
+    const float pv = clampf(v, 0.0f, 1.0f);
+    for (int w = 0; w < VOICE_WORDS; ++w) {
+        uint64_t bits = activeVoiceMask[w];
+        while (bits != 0ull) {
+            const int b = ctz64(bits);
+            bits &= bits - 1ull;
+            Voice &vo = V[(w << 6) + b];
+            if (vo.layer >= 0 && (vo.key == key || (vo.key == K_UNI && L_[vo.layer].uniKey == key)))
+                vo.pressTo = pv;
+        }
+    }
 }
 void Engine::breath(float v) { brV = clampf(v, 0.0f, 1.0f); }
 void Engine::foot(float v) { ftV = clampf(v, 0.0f, 1.0f); }
@@ -1044,30 +1129,46 @@ void Engine::allOff()
         ly.anyHeld = false;
         ly.recHeld = 0;
     }
-    for (auto &v : V) {
-        v.gate = v.sus = false;
-        v.pend = false;
-        v.pendGroupId = 0;
-        v.player = -1;
-        v.groupId = 0;
-        releaseVoice(v);
+    for (int w = 0; w < VOICE_WORDS; ++w) {
+        uint64_t bits = activeVoiceMask[w];
+        while (bits != 0ull) {
+            const int b = ctz64(bits);
+            bits &= bits - 1ull;
+            const int i = (w << 6) + b;
+            Voice &v = V[i];
+            v.gate = v.sus = false;
+            v.pend = false;
+            v.pendGroupId = 0;
+            v.player = -1;
+            v.groupId = 0;
+            releaseVoice(v);
+            if (v.layer < 0)
+                clearVoiceActive(i);
+        }
     }
 }
 void Engine::panic()
 {
     allOff();
-    for (auto &v : V) {
-        for (auto &e : v.e) {
-            e.v = 0.0f;
-            e.st = ES_IDLE;
+    for (int w = 0; w < VOICE_WORDS; ++w) {
+        uint64_t bits = activeVoiceMask[w];
+        while (bits != 0ull) {
+            const int b = ctz64(bits);
+            bits &= bits - 1ull;
+            Voice &v = V[(w << 6) + b];
+            for (auto &e : v.e) {
+                e.v = 0.0;
+                e.st = ES_IDLE;
+            }
+            v.layer = -1;
+            v.key = -1;
+            v.groupId = 0;
+            v.uniIdx = 0;
+            v.uniCount = 1;
+            v.fade = 1.0f;
         }
-        v.layer = -1;
-        v.key = -1;
-        v.groupId = 0;
-        v.uniIdx = 0;
-        v.uniCount = 1;
-        v.fade = 1.0f;
     }
+    std::memset(activeVoiceMask, 0, sizeof(activeVoiceMask));
     for (int l = 0; l < 2; l++) {
         L_[l].fx.clear();
         L_[l].dcL = L_[l].dcR = L_[l].dcxL = L_[l].dcxR = 0.0f;
@@ -1078,6 +1179,7 @@ void Engine::panic()
     std::memset(outR, 0, sizeof(outR));
     std::memset(layerOutL, 0, sizeof(layerOutL));
     std::memset(layerOutR, 0, sizeof(layerOutR));
+    layerOutsValid = false;
     gpos = CH;
 }
 
@@ -1157,6 +1259,7 @@ void Engine::seqRest(int l)
     ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;   /* estimate: after step 64, step 1 */
     prog.seq[l].length = (uint8_t)std::max<int>(prog.seq[l].length, ly.recStep == 0 ? PSEQ_STEPS : ly.recStep);
     ly.recFresh = true;
+    seqChordDirty = true;
 }
 void Engine::seqTie(int l)
 {
@@ -1168,6 +1271,7 @@ void Engine::seqTie(int l)
     ly.recStep = (ly.recStep + 1) % PSEQ_STEPS;   /* estimate: after step 64, step 1 */
     prog.seq[l].length = (uint8_t)std::max<int>(prog.seq[l].length, ly.recStep == 0 ? PSEQ_STEPS : ly.recStep);
     ly.recFresh = true;
+    seqChordDirty = true;
 }
 void Engine::seqBack(int l)
 {
@@ -1182,6 +1286,7 @@ void Engine::setGatedStep(int l, int t, int s, int v)
     if (l < 0 || l > 1 || t < 0 || t > 3 || s < 0 || s >= GSEQ_STEPS)
         return;
     prog.seq[l].gated[t][s] = gatedValue(t, v);
+    seqChordDirty = true;
 }
 void Engine::unisonChord(int l)
 {
@@ -1198,6 +1303,7 @@ void Engine::unisonChord(int l)
     std::sort(sorted, sorted + n);
     for (int i = 0; i < 16; i++)   /* estimate: 16 notes; a Rev2 program holds 4 */
         prog.chord[l][i] = i < n ? (int8_t)(sorted[i] - lo) : (int8_t)-1;
+    seqChordDirty = true;
 }
 
 float Engine::stepsPerBeat(int l) const { return DIV_SPB[L_[l].P[L_DIVIDE]]; }
@@ -1257,14 +1363,22 @@ void Engine::clockChunk(int l)
             if (sd.note[nx][0] != PN_TIE)
                 polyNotesOff(l);
         }
-        if (envelopeGate)
-            for (auto &v : V)
-                if (v.layer == l && v.gate) {
-                    v.stepGate = false;
-                    for (auto &e : v.e)
-                        if (e.st != ES_IDLE)
-                            e.st = ES_REL;
+        if (envelopeGate) {
+            for (int w = 0; w < VOICE_WORDS; ++w) {
+                uint64_t bits = activeVoiceMask[w];
+                while (bits != 0ull) {
+                    const int b = ctz64(bits);
+                    bits &= bits - 1ull;
+                    Voice &v = V[(w << 6) + b];
+                    if (v.layer == l && v.gate) {
+                        v.stepGate = false;
+                        for (auto &e : v.e)
+                            if (e.st != ES_IDLE)
+                                e.st = ES_REL;
+                    }
                 }
+            }
+        }
     }
     ly.stepPhase = (float)(x - stepStart);
 }
@@ -1464,14 +1578,22 @@ void Engine::gatedStep(int l, bool fromKey)
     /* NORMAL and NO RESET: each step strikes the envelopes of the keys held, except on a rest */
     /* estimate: Key Step strikes them too */
     int mode = P[L_SEQ_MODE];
-    if (!rest && (gatesEnvelopes(mode) || mode == GS_KEYSTEP))
-        for (auto &v : V)
-            if (v.layer == l && v.gate) {
-                v.stepGate = true;
-                envGate(v.e[0], P, L_FDEL, v, 0);
-                envGate(v.e[1], P, L_ADEL, v, 1);
-                envGate(v.e[2], P, L_E3DEL, v, 2);
+    if (!rest && (gatesEnvelopes(mode) || mode == GS_KEYSTEP)) {
+        for (int w = 0; w < VOICE_WORDS; ++w) {
+            uint64_t bits = activeVoiceMask[w];
+            while (bits != 0ull) {
+                const int b = ctz64(bits);
+                bits &= bits - 1ull;
+                Voice &v = V[(w << 6) + b];
+                if (v.layer == l && v.gate) {
+                    v.stepGate = true;
+                    envGate(v.e[0], P, L_FDEL, v, 0);
+                    envGate(v.e[1], P, L_ADEL, v, 1);
+                    envGate(v.e[2], P, L_E3DEL, v, 2);
+                }
             }
+        }
+    }
 }
 
 /* --------------------------------------------------------------- modulation --- */
@@ -1493,13 +1615,15 @@ float Engine::lfoHz(const Layer &ly, int k, float extra) const
     /* estimate: from 20 to 80, Dafonk's recordings of a Rev2 (known through REEVES) */
     static const float R08[7] = {0.0f, 20.0f, 40.0f, 60.0f, 80.0f, 90.0f, 150.0f};
     static const float HZ08[7] = {0.033f, 0.400f, 1.500f, 3.400f, 5.791f, 8.176f, 261.63f};
+    static const auto HZ08_SLOPE = makeLogSlopes(R08, HZ08);
     if (prog.fromP08)
-        return logInterp(R08, HZ08, 7, v);
+        return logInterp(R08, HZ08, HZ08_SLOPE.data(), 7, v);
     /* the Rev2 guide: 0.022 Hz at 0 */
     /* estimate: from 20, Dafonk's recordings (known through REEVES), with the '08's 8.18 Hz at 90 */
     static const float R2[10] = {0.0f, 20.0f, 40.0f, 60.0f, 80.0f, 90.0f, 100.0f, 120.0f, 134.0f, 150.0f};
     static const float HZ2[10] = {0.022f, 0.400f, 1.500f, 3.400f, 5.791f, 8.176f, 14.51f, 46.05f, 102.1f, 250.6f};
-    return logInterp(R2, HZ2, 10, v);
+    static const auto HZ2_SLOPE = makeLogSlopes(R2, HZ2);
+    return logInterp(R2, HZ2, HZ2_SLOPE.data(), 10, v);
 }
 
 static inline float lfoShape(int sh, float ph, float held)
@@ -1593,19 +1717,46 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
     case ES_ATT: {
         constexpr float c = 2.5f;
         constexpr float over = 0.08942549f;
-        float T = attSec((float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT]) * calEnv;
-        *tgt = 1.0f + over;
-        *k = 1.0 - std::exp(-c / ((double)T * sr));
+        const float p = (float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT];
+        if (e.cachedSt != ES_ATT || p != e.cachedParam || calEnv != e.cachedCal) {
+            float T = attSec(p) * calEnv;
+            e.cachedTgt = 1.0f + over;
+            e.cachedK = 1.0 - std::exp(-c / ((double)T * sr));
+            e.cachedParam = p;
+            e.cachedCal = calEnv;
+            e.cachedSt = ES_ATT;
+        }
+        *tgt = e.cachedTgt;
+        *k = e.cachedK;
         break;
     }
-    case ES_DEC:
-        *tgt = (float)Q[3] / 127.0f;
-        *k = 1.0 - std::exp(-4.6 / ((double)attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * calEnv * sr));
+    case ES_DEC: {
+        const float p = (float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC];
+        if (e.cachedSt != ES_DEC || p != e.cachedParam || Q[3] != e.cachedSus || calEnv != e.cachedCal) {
+            e.cachedTgt = (float)Q[3] * (1.0f / 127.0f);
+            e.cachedK = 1.0 - std::exp(-4.6 / ((double)attSec(p) * calEnv * sr));
+            e.cachedParam = p;
+            e.cachedSus = Q[3];
+            e.cachedCal = calEnv;
+            e.cachedSt = ES_DEC;
+        }
+        *tgt = e.cachedTgt;
+        *k = e.cachedK;
         break;
-    case ES_REL:
-        *tgt = 0.0f;
-        *k = 1.0 - std::exp(-4.6 / ((double)relSec((float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL]) * calEnv * sr));
+    }
+    case ES_REL: {
+        const float p = (float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL];
+        if (e.cachedSt != ES_REL || p != e.cachedParam || calEnv != e.cachedCal) {
+            e.cachedTgt = 0.0f;
+            e.cachedK = 1.0 - std::exp(-4.6 / ((double)relSec(p) * calEnv * sr));
+            e.cachedParam = p;
+            e.cachedCal = calEnv;
+            e.cachedSt = ES_REL;
+        }
+        *tgt = e.cachedTgt;
+        *k = e.cachedK;
         break;
+    }
     default:
         *tgt = e.st == ES_DELAY ? (float)e.v : 0.0f;
         *k = e.st == ES_DELAY ? 0.0 : 1.0;
@@ -1642,14 +1793,960 @@ void Engine::envStepSample(Env &e, int ei, const Voice &v, const int16_t *P, flo
     }
 }
 
+struct Engine::VoiceBatchSlot {
+    Voice *v = nullptr;
+    int voiceIdx = -1;
+    float rawOsc[CH];
+    float xIn[CH];
+    float oct[CH];
+    float res[CH];
+    float am[CH];
+    float amO1[CH];
+    uint8_t w1On[CH];
+    float gainScale[CH];
+    float gl[CH], gr[CH];
+    float glLo[CH], grLo[CH];
+    float prevO1 = 0.0f;
+    bool hasAm = false;
+    bool filterBody = false;
+    bool splitLow = false;
+    bool retireAfter = false;
+};
+
 /* --------------------------------------------------------------- the voice --- */
-void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
+bool Engine::prepareVoiceBatchSlot(Voice &v, VoiceBatchSlot &slot)
 {
     Layer &ly = L_[v.layer];
     const int16_t *P = ly.P;
-    const float dt = (float)CH / sr, isr = 1.0f / sr;
+    const float dt = (float)CH * isr;
+    const float noiseModScale = sqrtSrRatio;
+    float src[NMODSRC];
+    src[MS_OFF] = 0.0f;
+    for (int t = 0; t < 4; t++)
+        src[MS_SEQ1 + t] = (P[L_SEQ_ON] && P[L_SEQ_TYPE] == ST_GATED) ? ly.gVal[t] * (1.0f / 125.0f) : 0.0f;
+    float lfoInc[4];
+    int lfoShp[4];
+    for (int k = 0; k < 4; k++) {
+        const int16_t *Q = P + L_LFO1 + k * LFO_N;
+        lfoInc[k] = lfoHz(ly, k, v.dst[MD_LFO1_FREQ + k] + v.dst[MD_LFO_FREQ]) * isr;
+        lfoShp[k] = Q[LFO_SHAPE];
+        src[MS_LFO1 + k] = lfoShape(lfoShp[k], v.lph[k], v.lsh[k]);
+    }
+    src[MS_ENV_LPF] = (float)v.e[0].v;
+    src[MS_ENV_VCA] = (float)v.e[1].v;
+    src[MS_ENV3] = (float)v.e[2].v;
+    src[MS_PITCHBEND] = ctl[0];
+    src[MS_MODWHEEL] = ctl[1];
+    v.press = flushDn(v.press + (v.pressTo - v.press) * ctlK);
+    src[MS_PRESSURE] = std::max(ctl[2], v.press);
+    src[MS_BREATH] = ctl[3];
+    src[MS_FOOT] = ctl[4];
+    src[MS_EXPRESSION] = ctl[5];
+    src[MS_VELOCITY] = v.vel;
+    src[MS_NOTE] = (float)v.note * (1.0f / 127.0f);
+    src[MS_NOISE] = v.noiseLp * noiseModScale;
+    src[MS_DC] = 1.0f;
+    src[MS_AUDIO] = v.lastOut;
+    FastRoute fast[16];
+    float slowDst[NMODDST];
+    int nFast = buildRoutes(P, ly.gVal, v.dst, v.vel, src, slowDst, fast);
+    bool lfoFast[4] = {};
+    bool fastUsesNoise = false;
+    for (int fi = 0; fi < nFast; fi++) {
+        if (fast[fi].src >= MS_LFO1 && fast[fi].src <= MS_LFO4)
+            lfoFast[fast[fi].src - MS_LFO1] = true;
+        else if (fast[fi].src == MS_NOISE)
+            fastUsesNoise = true;
+    }
+    for (int k = 0; k < 4; k++) {
+        if (lfoFast[k])
+            continue;
+        float ph = v.lph[k] + lfoInc[k] * (float)CH;
+        if (ph >= 1.0f) {
+            ph = ph < 2.0f ? ph - 1.0f : ph - fastFloorF(ph);
+            v.lsh[k] = rndF(v.seed);
+        }
+        v.lph[k] = ph;
+    }
+    for (int i = 0; i < NMODDST; i++)
+        v.dst[i] = slowDst[i];
+    for (int fi = 0; fi < nFast; fi++)
+        v.dst[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
+    v.dst[MD_OFF] = 0.0f;
+    const float *d = v.dst;
+
+    float slopRawBase = (float)P[L_SLOP];
+    float slopRate = clampf(slopRawBase + d[MD_SLOP], 0.0f, 127.0f);
+    float slopInitCents = prog.fromP08 ? minf(slopRate, 14.0f) : slopRate * (14.0f / 127.0f);
+    if (slopInitCents > 0.0f) {
+        if (--v.drn <= 0) {
+            v.dt1 = rndF(v.seed) * 0.50f * slopInitCents;
+            v.dt2 = rndF(v.seed) * 0.50f * slopInitCents;
+            v.drn = (int)((0.40f + 0.85f * (float)(rndU(v.seed) & 1023u) / 1023.0f) / dt);
+        }
+        v.dr1 += (v.dt1 - v.dr1) * slopKd;
+        v.dr2 += (v.dt2 - v.dr2) * slopKd;
+    } else {
+        v.dr1 = v.dr2 = 0.0f;
+    }
+    if (v.gr1 > 0.0f) {
+        float st = v.gr1 * dt;
+        v.p1 = v.p1 < v.t1 ? minf(v.p1 + st, v.t1) : maxf(v.p1 - st, v.t1);
+    } else
+        v.p1 = v.t1;
+    if (v.gr2 > 0.0f) {
+        float st = v.gr2 * dt;
+        v.p2 = v.p2 < v.t2 ? minf(v.p2 + st, v.t2) : maxf(v.p2 - st, v.t2);
+    } else
+        v.p2 = v.t2;
+    float bendS = ctl[0] * (float)(bendRangeOverride > 0 ? bendRangeOverride : P[L_PB_RANGE]);
+    float k1 = P[L_O1_KEY] ? v.p1 + tuneOffsetSemis(v.p1) : 24.0f + masterTuneCents * 0.01f;
+    float k2 = P[L_O2_KEY] ? v.p2 + tuneOffsetSemis(v.p2) : 24.0f + masterTuneCents * 0.01f;
+
+    float et[3];
+    double ek[3];
+    for (int i = 0; i < 3; i++)
+        envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
+    const float cut20 = 23.758f + 15.4868f;
+    {
+        float ka = v.smOk ? cutSmoothKa : 1.0f;
+        v.kCut += (((float)P[L_CUTOFF] - cut20) * (164.0f / 120.0f) - v.kCut) * ka;
+        v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
+    }
+    bool pole4 = P[L_POLE4] != 0;
+    const bool analog = unison.model && v.uniCount >= 2 && !(P[L_O1_RESET] && P[L_O2_RESET]);
+    const float dispersion = analog ? vintageDriftScale * unison.vintage : vintageDriftScale;
+    const float uniGain = v.uniCount > 1 ? 1.0f / std::sqrt((float)v.uniCount) : 1.0f;
+    const float calGainScaled = 1.0f + (v.calGain - 1.0f) * dispersion;
+    const float calResScaled = 1.0f + (v.calRes - 1.0f) * dispersion;
+    float pgmConst = (float)P[L_PGM_VOL] * 0.01f * VOICE_GAIN * calGainScaled * uniGain;
+    const float pos = analog ? unison.detune(v.uniIdx, v.uniCount) : uniNorm(v.uniIdx, v.uniCount);
+    const float uniDet = pos * (float)P[L_UNI_DETUNE] * 2.5f;
+    const float panSlot = analog ? openam_unison::pan(v.uniIdx, v.uniCount) : v.panSlot;
+    const float uniPanOff = v.uniCount > 1 ? (analog ? panSlot : uniPan(v.uniIdx, v.uniCount)) * ((float)P[L_UNI_WIDTH] * 0.01f) : 0.0f;
+    bool sync = P[L_SYNC] != 0;
+    float keyTrack = ((float)P[L_KEYAMT] * (1.0f / 64.0f)) * v.p1 * (1.0f / 12.0f) + v.calCut * dispersion;
+
+    auto shapeOf = [this](int sh, float &modW) {
+        if (!prog.fromP08)
+            return sh;
+        if (sh != SH_PULSE)
+            modW = 0.0f;
+        return sh == SH_PULSE && (modW < 0.5f || modW >= 98.5f) ? (int)SH_OFF : sh;
+    };
+    const float noiseSrScale = sqrtSrRatio * (prog.fromP08 ? 2.0f : 1.0f);
+    const float baseO1Pitch = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + uniDet * 0.01f + bendS;
+    const float baseO2Pitch = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + uniDet * 0.01f + bendS;
+    float cacheN1 = -1e9f, cacheN2 = -1e9f, cacheRes = -1e9f;
+    float cacheInc1 = 0.0f, cacheInc2 = 0.0f, cacheResOut = 0.0f;
+    float slowSl1 = 0.0f, slowSl2 = 0.0f;
+    auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2, float *outN1 = nullptr) {
+        float srRaw = clampf(slopRawBase + dm[MD_SLOP], 0.0f, 127.0f);
+        float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
+        float sl1 = srCents > 0.0f ? (v.dr1 + 0.62f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
+        float sl2 = srCents > 0.0f ? (v.dr2 + 0.62f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
+        slowSl1 = sl1;
+        slowSl2 = sl2;
+        float n1Val = baseO1Pitch + sl1 * 0.01f + dm[MD_OSC1_FREQ] + dm[MD_OSC_FREQ];
+        if (outN1 != nullptr)
+            *outN1 = n1Val;
+        float n2Val = baseO2Pitch + sl2 * 0.01f + dm[MD_OSC2_FREQ] + dm[MD_OSC_FREQ];
+        if (n1Val != cacheN1) {
+            cacheN1 = n1Val;
+            cacheInc1 = minf(440.0f * fexp2((clampf(n1Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+        }
+        if (n2Val != cacheN2) {
+            cacheN2 = n2Val;
+            cacheInc2 = minf(440.0f * fexp2((clampf(n2Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+        }
+        outTgt[SM_INC1] = cacheInc1;
+        outTgt[SM_INC2] = cacheInc2;
+        float mw1 = (float)P[L_O1_SHMOD] + 0.25f * (dm[MD_OSC1_SHAPE] + dm[MD_OSC_SHAPE]);
+        float mw2 = (float)P[L_O2_SHMOD] + 0.25f * (dm[MD_OSC2_SHAPE] + dm[MD_OSC_SHAPE]);
+        int sh1 = shapeOf(P[L_O1_SHAPE], mw1);
+        int sh2 = shapeOf(P[L_O2_SHAPE], mw2);
+        ow1.set(sh1, mw1 * (1.0f / 99.0f));
+        ow2.set(sh2, mw2 * (1.0f / 99.0f));
+        float famt = velAmt((float)(P[L_FENV_AMT] - 127) + dm[MD_FENV_AMT] + dm[MD_ENV_AMT], P[L_FVEL], v.vel);
+        float cutU = v.kCut + (dm[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
+        float resNorm = clampf(v.kRes + dm[MD_RESO], 0.0f, 127.0f) * (1.0f / 127.0f);
+        float mix = clampf((float)P[L_OSC_MIX] + dm[MD_OSC_MIX], 0.0f, 127.0f) * (1.0f / 127.0f);
+        float pan;
+        if (P[L_PAN_MODE] == 0)
+            pan = panSlot * clampf((float)P[L_PAN_SPREAD] + dm[MD_PAN], 0.0f, 127.0f) * (1.0f / 127.0f);
+        else
+            pan = panSlot * (float)P[L_PAN_SPREAD] * (1.0f / 127.0f) + dm[MD_PAN] * (1.0f / 127.0f);
+        pan += uniPanOff + panSlot * stereoVoiceSpread;
+        outTgt[SM_G1] = 0.5f * (1.0f - mix);
+        outTgt[SM_G2] = 0.5f * mix;
+        outTgt[SM_GS] = 0.168f * clampf((float)P[L_SUB] + dm[MD_SUB], 0.0f, 127.0f) * (1.0f / 127.0f);
+        outTgt[SM_GN] = 0.6f * clampf((float)P[L_NOISE] + dm[MD_NOISE], 0.0f, 127.0f) * (1.0f / 127.0f) * noiseSrScale;
+        outTgt[SM_CUT] = cutU * (10.0f / 164.0f) + keyTrack;
+        outTgt[SM_ENV] = famt * (0.96f / 12.0f);
+        if (resNorm != cacheRes) {
+            cacheRes = resNorm;
+            cacheResOut = pole4 ? clampf(reso4(resNorm) * calResScaled, 0.0f, 1.22f)
+                                : reso2(clampf(resNorm * calResScaled, 0.0f, 1.0f));
+        }
+        outTgt[SM_RES] = cacheResOut;
+        outTgt[SM_AM] = clampf((float)P[L_AUDIOMOD] + dm[MD_AUDIOMOD], 0.0f, 127.0f) * (1.0f / 127.0f);
+        outTgt[SM_AMT] =
+            clampf((float)P[L_AENV_AMT] + dm[MD_AENV_AMT] + dm[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) * (1.0f / 127.0f);
+        outTgt[SM_BASE] = clampf(((float)P[L_VCA_LEVEL] + dm[MD_VCA]) * (1.0f / 127.0f), 0.0f, 1.0f);
+        outTgt[SM_PGM] = pgmConst;
+        outTgt[SM_PAN] = clampf(pan, -1.0f, 1.0f);
+    };
+
+    Wave w1, w2;
+    float tgt[NSM], cur[NSM], slowCur[NSM], stp[NSM] = {};
+    evalTargets(slowDst, tgt, w1, w2, &v.n1);
+    const float ramp = v.transition.advance(analog ? v.uniCount : 0, dt, !v.smOk);
+    if (ramp < 1.0f) {
+        for (int i : {SM_PAN, SM_PGM})
+            tgt[i] = v.sm[i] + ramp * (tgt[i] - v.sm[i]);
+    }
+    if (!v.smOk) {
+        for (int i = 0; i < NSM; i++)
+            v.sm[i] = tgt[i];
+        v.smOk = true;
+    }
+    const float inv = 1.0f / (float)CH;
+    for (int i = 0; i < NSM; i++) {
+        cur[i] = slowCur[i] = v.sm[i];
+        stp[i] = (tgt[i] - v.sm[i]) * inv;
+        v.sm[i] = tgt[i];
+    }
+    uint32_t fastSmMask = 0;
+    bool fastW1 = false, fastW2 = false, fastPitch1 = false, fastSlop = false;
+    for (int fi = 0; fi < nFast; fi++) {
+        switch (fast[fi].dst) {
+        case MD_OSC1_FREQ: fastSmMask |= 1u << SM_INC1; fastPitch1 = true; break;
+        case MD_OSC2_FREQ: fastSmMask |= 1u << SM_INC2; break;
+        case MD_OSC_FREQ:
+            fastSmMask |= (1u << SM_INC1) | (1u << SM_INC2);
+            fastPitch1 = true;
+            break;
+        case MD_SLOP:
+            fastSmMask |= (1u << SM_INC1) | (1u << SM_INC2);
+            fastPitch1 = true;
+            fastSlop = true;
+            break;
+        case MD_OSC1_SHAPE: fastW1 = true; break;
+        case MD_OSC2_SHAPE: fastW2 = true; break;
+        case MD_OSC_SHAPE: fastW1 = fastW2 = true; break;
+        case MD_OSC_MIX: fastSmMask |= (1u << SM_G1) | (1u << SM_G2); break;
+        case MD_SUB: fastSmMask |= 1u << SM_GS; break;
+        case MD_NOISE: fastSmMask |= 1u << SM_GN; break;
+        case MD_CUTOFF: fastSmMask |= 1u << SM_CUT; break;
+        case MD_FENV_AMT: fastSmMask |= 1u << SM_ENV; break;
+        case MD_AENV_AMT: fastSmMask |= 1u << SM_AMT; break;
+        case MD_ENV_AMT: fastSmMask |= (1u << SM_ENV) | (1u << SM_AMT); break;
+        case MD_RESO: fastSmMask |= 1u << SM_RES; break;
+        case MD_AUDIOMOD: fastSmMask |= 1u << SM_AM; break;
+        case MD_VCA: fastSmMask |= 1u << SM_BASE; break;
+        case MD_PAN: fastSmMask |= 1u << SM_PAN; break;
+        default: break;
+        }
+    }
+    const bool mayFocus = analog && !sync && !P[L_O1_RESET] && !P[L_O2_RESET] && tgt[SM_AM] == 0.0f
+                          && !(fastSmMask & ((1u << SM_INC1) | (1u << SM_INC2) | (1u << SM_AM)));
+    const bool filterBody = (mayFocus && unison.body > 0.0f) || std::fabs(v.body.gain) > 1e-5f;
+    if (filterBody) {
+        const float a1 = w1.shape == SH_OFF ? 0.0f : tgt[SM_G1];
+        const float a2 = w2.shape == SH_OFF ? 0.0f : tgt[SM_G2];
+        const float amount = mayFocus ? unison.body : 0.0f;
+        const auto focus = openam_unison::Focus::forPair(cacheN1, cacheN2, a1, a2, amount);
+        const bool sub = tgt[SM_GS] > 1e-4f;
+        const bool anchorSub = sub && (a1 + a2 < 1e-5f || focus.amount == 0.0f || focus.useSecond);
+        const float root = anchorSub ? 0.5f * tgt[SM_INC1] : (focus.useSecond ? tgt[SM_INC2] : tgt[SM_INC1]);
+        v.body.tune(root, sub && !anchorSub ? 2 : 0, v.uniIdx, v.uniCount, anchorSub ? amount : focus.amount,
+                    v.body.step == 0.0f ? 1.0f : 125.0f * isr);
+    }
+
+    const bool splitLow = filterBody && v.uniCount == 2 && std::fabs(uniPanOff) > 1e-6f;
+    const bool subSilent = cur[SM_GS] == 0.0f && stp[SM_GS] == 0.0f && !(fastSmMask & (1u << SM_GS));
+    const bool g2Silent = cur[SM_G2] == 0.0f && stp[SM_G2] == 0.0f && !(fastSmMask & (1u << SM_G2));
+    const bool o1ShapeOff = w1.shape == SH_OFF && !fastW1;
+    const bool o2ShapeOff = w2.shape == SH_OFF && !fastW2;
+    const bool noiseSilent = cur[SM_GN] == 0.0f && stp[SM_GN] == 0.0f && !(fastSmMask & (1u << SM_GN)) && !fastUsesNoise;
+    const bool cannotSelfOsc = cur[SM_RES] < 0.60f && tgt[SM_RES] < 0.60f && !(fastSmMask & (1u << SM_RES));
+
+    /* Silent zero-source voice fast path: zero sound sources, non-self-oscillating filter, decayed filter/body state */
+    if (o1ShapeOff && !v.o1.r.active && ((o2ShapeOff && !v.o2.r.active) || g2Silent) && subSilent && noiseSilent && cannotSelfOsc
+        && (std::fabs(v.f[0]) + std::fabs(v.f[1]) + std::fabs(v.f[2]) + std::fabs(v.f[3]) < 1e-8f)
+        && (!filterBody || (std::fabs(v.body.band) + std::fabs(v.body.low)
+                            + std::fabs(v.body.subBand) + std::fabs(v.body.subLow) < 1e-8f))) {
+        if (v.subR.active)
+            v.subR.clear();
+        if (v.o2.r.active)
+            v.o2.r.clear();
+        for (int s = 0; s < CH; s++) {
+            for (int lfk = 0; lfk < 4; lfk++) {
+                if (!lfoFast[lfk])
+                    continue;
+                v.lph[lfk] += lfoInc[lfk];
+                if (v.lph[lfk] >= 1.0f) {
+                    v.lph[lfk] = v.lph[lfk] < 2.0f ? v.lph[lfk] - 1.0f : v.lph[lfk] - fastFloorF(v.lph[lfk]);
+                    v.lsh[lfk] = rndF(v.seed);
+                }
+            }
+            for (int i = 0; i < 3; i++)
+                envStepSample(v.e[i], i, v, P, et[i], ek[i]);
+        }
+        const float ph1 = v.o1.ph + ((float)CH * cur[SM_INC1] + (0.5f * (float)(CH * (CH + 1))) * stp[SM_INC1]);
+        const int wraps1 = (int)fastFloorF(ph1);
+        v.o1.ph = ph1 - (float)wraps1;
+        if (wraps1 & 1)
+            v.flip = -v.flip;
+        const float ph2 = v.o2.ph + ((float)CH * cur[SM_INC2] + (0.5f * (float)(CH * (CH + 1))) * stp[SM_INC2]);
+        v.o2.ph = ph2 - fastFloorF(ph2);
+        v.f[0] = v.f[1] = v.f[2] = v.f[3] = 0.0f;
+        v.prevO1 = 0.0f;
+        v.lastOut = 0.0f;
+        v.noiseLp = 0.0f;
+        if (v.os1.dp != 0.0f || v.os1.u[0][0] != 0.0f || v.os1.d[0][0] != 0.0f) {
+            v.os1 = {};
+            v.os2 = {};
+        }
+        if (filterBody)
+            v.body.band = v.body.low = v.body.subBand = v.body.subLow = 0.0f;
+        if (nFast > 0)
+            std::memcpy(v.dst, slowDst, sizeof v.dst);
+        if (v.e[1].st == ES_REL && v.e[1].v <= 0.0 && !v.pend && P[L_VCA_LEVEL] == 0) {
+            for (auto &e : v.e) {
+                e.v = 0.0;
+                e.st = ES_IDLE;
+            }
+            if (!v.gate)
+                v.layer = -1;
+        }
+        return false;
+    }
+
+    if (subSilent && v.subR.active)
+        v.subR.clear();
+    const bool skipO2 = !sync && (g2Silent || (o2ShapeOff && !v.o2.r.active));
+    if (skipO2) {
+        if (v.o2.r.active)
+            v.o2.r.clear();
+        const float ph2 = v.o2.ph + ((float)CH * cur[SM_INC2] + (0.5f * (float)(CH * (CH + 1))) * stp[SM_INC2]);
+        v.o2.ph = ph2 - fastFloorF(ph2);
+    }
+    const bool skipO1 = !sync && subSilent && o1ShapeOff && !v.o1.r.active;
+    if (skipO1) {
+        const float ph1 = v.o1.ph + ((float)CH * cur[SM_INC1] + (0.5f * (float)(CH * (CH + 1))) * stp[SM_INC1]);
+        const int wraps1 = (int)fastFloorF(ph1);
+        v.o1.ph = ph1 - (float)wraps1;
+        if (wraps1 & 1)
+            v.flip = -v.flip;
+    }
+
+    const float invTgtInc1 = ((fastSmMask & (1u << SM_INC1)) && !skipO1 && tgt[SM_INC1] > 0.0f) ? (1.0f / tgt[SM_INC1]) : 0.0f;
+    const float invTgtInc2 = ((fastSmMask & (1u << SM_INC2)) && !skipO2 && tgt[SM_INC2] > 0.0f) ? (1.0f / tgt[SM_INC2]) : 0.0f;
+    const float maxGn = 0.6f * noiseSrScale;
+    const float minRes = pole4 ? 0.0f : reso2(0.0f);
+    const float maxRes = pole4 ? 1.22f : reso2(1.0f);
+
+    slot.v = &v;
+    slot.prevO1 = v.prevO1;
+    slot.hasAm = false;
+    slot.filterBody = filterBody;
+    slot.splitLow = splitLow;
+
+    float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f, glLo = 1.0f, grLo = 1.0f;
+    float lastO1 = 0.0f;
+    float sd[NMODDST];
+    if (nFast > 0)
+        std::memcpy(sd, slowDst, sizeof sd);
+
+    for (int s = 0; s < CH; s++) {
+        float nSample = gaussNoise(v.seed);
+        v.noiseLp += (nSample - v.noiseLp) * noiseLpK;
+        if (nFast == 0) {
+            for (int i = 0; i < NSM; i++)
+                cur[i] += stp[i];
+        } else {
+            for (int i = 0; i < NSM; i++) {
+                slowCur[i] += stp[i];
+                cur[i] = slowCur[i];
+            }
+            for (int lfk = 0; lfk < 4; lfk++) {
+                if (!lfoFast[lfk])
+                    continue;
+                v.lph[lfk] += lfoInc[lfk];
+                if (v.lph[lfk] >= 1.0f) {
+                    v.lph[lfk] = v.lph[lfk] < 2.0f ? v.lph[lfk] - 1.0f : v.lph[lfk] - fastFloorF(v.lph[lfk]);
+                    v.lsh[lfk] = rndF(v.seed);
+                }
+                src[MS_LFO1 + lfk] = lfoShape(lfoShp[lfk], v.lph[lfk], v.lsh[lfk]);
+            }
+            src[MS_NOISE] = v.noiseLp * noiseModScale;
+            for (int fi = 0; fi < nFast; fi++)
+                sd[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
+            sd[MD_OFF] = 0.0f;
+            if (fastSmMask != 0 || fastW1 || fastW2) {
+                float sl1 = slowSl1, sl2 = slowSl2;
+                if (fastSlop) {
+                    const float srRaw = clampf(slopRawBase + sd[MD_SLOP], 0.0f, 127.0f);
+                    const float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
+                    sl1 = srCents > 0.0f ? (v.dr1 + 0.62f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
+                    sl2 = srCents > 0.0f ? (v.dr2 + 0.62f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
+                }
+                if (fastSmMask & (1u << SM_INC1)) {
+                    const float n1Val = baseO1Pitch + sl1 * 0.01f + sd[MD_OSC1_FREQ] + sd[MD_OSC_FREQ];
+                    if (fastPitch1)
+                        v.n1 = n1Val;
+                    if (!skipO1) {
+                        if (n1Val != cacheN1) {
+                            cacheN1 = n1Val;
+                            cacheInc1 = minf(440.0f * fexp2((clampf(n1Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+                        }
+                        cur[SM_INC1] = invTgtInc1 > 0.0f ? minf(slowCur[SM_INC1] * (cacheInc1 * invTgtInc1), 0.45f) : cacheInc1;
+                    }
+                }
+                if ((fastSmMask & (1u << SM_INC2)) && !skipO2) {
+                    const float n2Val = baseO2Pitch + sl2 * 0.01f + sd[MD_OSC2_FREQ] + sd[MD_OSC_FREQ];
+                    if (n2Val != cacheN2) {
+                        cacheN2 = n2Val;
+                        cacheInc2 = minf(440.0f * fexp2((clampf(n2Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+                    }
+                    cur[SM_INC2] = invTgtInc2 > 0.0f ? minf(slowCur[SM_INC2] * (cacheInc2 * invTgtInc2), 0.45f) : cacheInc2;
+                }
+                if (fastW1) {
+                    float mw1 = (float)P[L_O1_SHMOD] + 0.25f * (sd[MD_OSC1_SHAPE] + sd[MD_OSC_SHAPE]);
+                    const int sh1 = shapeOf(P[L_O1_SHAPE], mw1);
+                    w1.set(sh1, mw1 * (1.0f / 99.0f));
+                }
+                if (fastW2 && !skipO2) {
+                    float mw2 = (float)P[L_O2_SHMOD] + 0.25f * (sd[MD_OSC2_SHAPE] + sd[MD_OSC_SHAPE]);
+                    const int sh2 = shapeOf(P[L_O2_SHAPE], mw2);
+                    w2.set(sh2, mw2 * (1.0f / 99.0f));
+                }
+                if (fastSmMask & (1u << SM_G1)) {
+                    const float mix = clampf((float)P[L_OSC_MIX] + sd[MD_OSC_MIX], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_G1] = clampf(slowCur[SM_G1] + (0.5f * (1.0f - mix) - tgt[SM_G1]), 0.0f, 0.5f);
+                    cur[SM_G2] = clampf(slowCur[SM_G2] + (0.5f * mix - tgt[SM_G2]), 0.0f, 0.5f);
+                }
+                if (fastSmMask & (1u << SM_GS)) {
+                    const float fgs = 0.168f * clampf((float)P[L_SUB] + sd[MD_SUB], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_GS] = clampf(slowCur[SM_GS] + (fgs - tgt[SM_GS]), 0.0f, 0.168f);
+                }
+                if (fastSmMask & (1u << SM_GN)) {
+                    const float fgn = 0.6f * clampf((float)P[L_NOISE] + sd[MD_NOISE], 0.0f, 127.0f) * (1.0f / 127.0f) * noiseSrScale;
+                    cur[SM_GN] = clampf(slowCur[SM_GN] + (fgn - tgt[SM_GN]), 0.0f, maxGn);
+                }
+                if (fastSmMask & (1u << SM_CUT)) {
+                    const float cutU = v.kCut + (sd[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
+                    cur[SM_CUT] = slowCur[SM_CUT] + (cutU * (10.0f / 164.0f) + keyTrack - tgt[SM_CUT]);
+                }
+                if (fastSmMask & (1u << SM_ENV)) {
+                    const float famt = velAmt((float)(P[L_FENV_AMT] - 127) + sd[MD_FENV_AMT] + sd[MD_ENV_AMT], P[L_FVEL], v.vel);
+                    cur[SM_ENV] = slowCur[SM_ENV] + (famt * (0.96f / 12.0f) - tgt[SM_ENV]);
+                }
+                if (fastSmMask & (1u << SM_RES)) {
+                    const float resNorm = clampf(v.kRes + sd[MD_RESO], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    if (resNorm != cacheRes) {
+                        cacheRes = resNorm;
+                        cacheResOut = pole4 ? clampf(reso4(resNorm) * calResScaled, 0.0f, 1.22f)
+                                            : reso2(clampf(resNorm * calResScaled, 0.0f, 1.0f));
+                    }
+                    cur[SM_RES] = clampf(slowCur[SM_RES] + (cacheResOut - tgt[SM_RES]), minRes, maxRes);
+                }
+                if (fastSmMask & (1u << SM_AM)) {
+                    const float fam = clampf((float)P[L_AUDIOMOD] + sd[MD_AUDIOMOD], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_AM] = clampf(slowCur[SM_AM] + (fam - tgt[SM_AM]), 0.0f, 1.0f);
+                }
+                if (fastSmMask & (1u << SM_AMT)) {
+                    const float famtA = clampf((float)P[L_AENV_AMT] + sd[MD_AENV_AMT] + sd[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_AMT] = clampf(slowCur[SM_AMT] + (famtA - tgt[SM_AMT]), 0.0f, 1.0f);
+                }
+                if (fastSmMask & (1u << SM_BASE)) {
+                    const float fbase = clampf(((float)P[L_VCA_LEVEL] + sd[MD_VCA]) * (1.0f / 127.0f), 0.0f, 1.0f);
+                    cur[SM_BASE] = clampf(slowCur[SM_BASE] + (fbase - tgt[SM_BASE]), 0.0f, 1.0f);
+                }
+                if (fastSmMask & (1u << SM_PAN)) {
+                    const float pan = (P[L_PAN_MODE] == 0)
+                                          ? panSlot * clampf((float)P[L_PAN_SPREAD] + sd[MD_PAN], 0.0f, 127.0f) * (1.0f / 127.0f)
+                                          : panSlot * (float)P[L_PAN_SPREAD] * (1.0f / 127.0f) + sd[MD_PAN] * (1.0f / 127.0f);
+                    const float fpan = clampf(pan + uniPanOff + panSlot * stereoVoiceSpread, -1.0f, 1.0f);
+                    cur[SM_PAN] = clampf(slowCur[SM_PAN] + (fpan - tgt[SM_PAN]), -1.0f, 1.0f);
+                }
+            }
+            for (int fi = 0; fi < nFast; fi++)
+                sd[fast[fi].dst] = slowDst[fast[fi].dst];
+        }
+
+        for (int i = 0; i < 3; i++)
+            envStepSample(v.e[i], i, v, P, et[i], ek[i]);
+        const float ae = (float)v.e[1].v;
+
+        int wr1 = 0, wr2 = 0;
+        float wd1 = 0.0f, wd2 = 0.0f;
+        const float o2 = skipO2 ? 0.0f : v.o2.tick(tab, w2, cur[SM_INC2], -1.0f, wr2, wd2);
+        const float o1 = skipO1 ? 0.0f : v.o1.tick(tab, w1, cur[SM_INC1], sync && wr2 ? wd2 : -1.0f, wr1, wd1);
+        lastO1 = o1;
+        if (wr1) {
+            v.flip = -v.flip;
+            if (!subSilent)
+                v.subR.add(tab, 2.0f * v.flip, minf(wd1, 0.999f), 0);
+        }
+        const float sub = subSilent ? 0.0f : v.subR.out(v.flip);
+        const float rawOsc = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
+        slot.rawOsc[s] = rawOsc;
+        slot.xIn[s] = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
+        slot.oct[s] = cur[SM_CUT] + cur[SM_ENV] * (float)v.e[0].v;
+        slot.res[s] = cur[SM_RES];
+        const float am = cur[SM_AM];
+        slot.am[s] = am;
+        slot.amO1[s] = o1;
+        slot.w1On[s] = (w1.shape != SH_OFF) ? 1u : 0u;
+        if (am > 1e-6f)
+            slot.hasAm = true;
+
+        const float amp = clampf(cur[SM_BASE] + cur[SM_AMT] * ae, 0.0f, 1.0f);
+        slot.gainScale[s] = amp * (cur[SM_PGM] * (1.0f / VOICE_GAIN));
+        const float p0 = cur[SM_PAN];
+        if (std::fabs(p0 - cachedPan) > 1e-6f) {
+            panGains(p0, gl, gr);
+            if (splitLow)
+                panGains(clampf(p0 - uniPanOff, -1.0f, 1.0f), glLo, grLo);
+            cachedPan = p0;
+        }
+        slot.gl[s] = gl;
+        slot.gr[s] = gr;
+        if (splitLow) {
+            slot.glLo[s] = glLo;
+            slot.grLo[s] = grLo;
+        }
+    }
+
+    v.prevO1 = lastO1;
+    if (o1ShapeOff && !skipO1)
+        v.o1.r.active = false;
+    if (o2ShapeOff && !skipO2)
+        v.o2.r.active = false;
+    if (nFast > 0)
+        std::memcpy(v.dst, slowDst, sizeof v.dst);
+    v.noiseLp = flushDn(v.noiseLp);
+    slot.retireAfter = (v.e[1].st == ES_REL && v.e[1].v <= 0.0 && !v.pend && P[L_VCA_LEVEL] == 0);
+    return true;
+}
+
+void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *Lo, float *Ro)
+{
+#if RV_HAS_SSE2
+    const int16_t *P = L_[layer].P;
+    const bool pole4 = P[L_POLE4] != 0;
+    int os = qualityOverride == 0 ? 1 : (qualityOverride == 1 ? 2 : (qualityOverride == 2 ? 4 : (quality ? 4 : 2)));
+    if (sr > 80000.0f && os > 1)
+        os /= 2;
+    if (sr > 160000.0f)
+        os = 1;
+    const float cut20 = 23.758f + 15.4868f;
+    const float fos = sr * (float)os, piInvFos = PI / fos, wmax = 0.42f * fos;
+    const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);
+
+    if (count < 4) {
+        for (int c = count; c < 4; ++c) {
+            slots[c].hasAm = false;
+            slots[c].filterBody = false;
+            slots[c].splitLow = false;
+            slots[c].prevO1 = 0.0f;
+            for (int s = 0; s < CH; ++s) {
+                slots[c].rawOsc[s] = 0.0f;
+                slots[c].xIn[s] = 0.0f;
+                slots[c].oct[s] = -1.5f;
+                slots[c].res[s] = 0.0f;
+                slots[c].am[s] = 0.0f;
+                slots[c].amO1[s] = 0.0f;
+                slots[c].w1On[s] = 0u;
+                slots[c].gainScale[s] = 0.0f;
+                slots[c].gl[s] = 0.0f;
+                slots[c].gr[s] = 0.0f;
+                slots[c].glLo[s] = 0.0f;
+                slots[c].grLo[s] = 0.0f;
+            }
+        }
+    }
+
+    bool batchHasAm = false;
+    bool anyFilterBody = false;
+    bool anySplitLow = false;
+    for (int c = 0; c < count; ++c) {
+        batchHasAm = batchHasAm || slots[c].hasAm;
+        anyFilterBody = anyFilterBody || slots[c].filterBody;
+        anySplitLow = anySplitLow || slots[c].splitLow;
+    }
+
+    __m128 vf0 = _mm_setr_ps(slots[0].v->f[0], count > 1 ? slots[1].v->f[0] : 0.0f,
+                             count > 2 ? slots[2].v->f[0] : 0.0f, count > 3 ? slots[3].v->f[0] : 0.0f);
+    __m128 vf1 = _mm_setr_ps(slots[0].v->f[1], count > 1 ? slots[1].v->f[1] : 0.0f,
+                             count > 2 ? slots[2].v->f[1] : 0.0f, count > 3 ? slots[3].v->f[1] : 0.0f);
+    __m128 vf2 = _mm_setr_ps(slots[0].v->f[2], count > 1 ? slots[1].v->f[2] : 0.0f,
+                             count > 2 ? slots[2].v->f[2] : 0.0f, count > 3 ? slots[3].v->f[2] : 0.0f);
+    __m128 vf3 = _mm_setr_ps(slots[0].v->f[3], count > 1 ? slots[1].v->f[3] : 0.0f,
+                             count > 2 ? slots[2].v->f[3] : 0.0f, count > 3 ? slots[3].v->f[3] : 0.0f);
+
+    HalfBand dummyHb1{}, dummyHb2{};
+    HalfBand *hb1Ptrs[4] = {
+        &slots[0].v->os1,
+        count > 1 ? &slots[1].v->os1 : &dummyHb1,
+        count > 2 ? &slots[2].v->os1 : &dummyHb1,
+        count > 3 ? &slots[3].v->os1 : &dummyHb1
+    };
+    HalfBand *hb2Ptrs[4] = {
+        &slots[0].v->os2,
+        count > 1 ? &slots[1].v->os2 : &dummyHb2,
+        count > 2 ? &slots[2].v->os2 : &dummyHb2,
+        count > 3 ? &slots[3].v->os2 : &dummyHb2
+    };
+    HalfBandBatch4 hb1, hb2;
+    if (os >= 2)
+        hb1.load(hb1Ptrs, count);
+    if (os == 4)
+        hb2.load(hb2Ptrs, count);
+
+    __m128 prevVoct = _mm_set1_ps(-1e9f);
+    __m128 prevVres = _mm_set1_ps(-1e9f);
+    __m128 vHz0 = _mm_set1_ps(20.0f), vgBase = _mm_setzero_ps();
+    __m128 vg1Base = _mm_set1_ps(1.0f), vGBase = _mm_setzero_ps(), vG4Base = _mm_setzero_ps();
+    __m128 vwRes = _mm_setzero_ps(), vFbComp = _mm_set1_ps(4.5f), vInvPoleRail = _mm_set1_ps(1.0f / 2.8f);
+    __m128 vOutComp = _mm_set1_ps(1.0f), vInvLinDen = _mm_set1_ps(1.0f);
+    bool anyHighQ = false;
+
+    const __m128 vOctMin = _mm_set1_ps(-1.5f);
+    const __m128 vOctTop = _mm_set1_ps(octTop);
+    const __m128 vHzTop = _mm_set1_ps(hzTop);
+    const __m128 vPiInvFos = _mm_set1_ps(piInvFos);
+    const __m128 v1p35 = _mm_set1_ps(1.35f);
+    const __m128 vInv1p35 = _mm_set1_ps(1.0f / 1.35f);
+    const __m128 vOne = _mm_set1_ps(1.0f);
+    const __m128 vFour = _mm_set1_ps(4.0f);
+
+    auto fOta4 = [&](__m128 vxIn, __m128 vg, __m128 vg1, __m128 vG, __m128 vG4, __m128 vInvLD, __m128 vk) -> __m128 {
+        const __m128 vxi = satOta4(vxIn);
+        __m128 vS = _mm_add_ps(_mm_mul_ps(vG, vf0), vf1);
+        vS = _mm_add_ps(_mm_mul_ps(vG, vS), vf2);
+        vS = _mm_add_ps(_mm_mul_ps(vG, vS), vf3);
+        vS = _mm_mul_ps(vg1, vS);
+
+        const __m128 vy3Lin = _mm_mul_ps(_mm_add_ps(_mm_mul_ps(vG4, vxi), vS), vInvLD);
+        const __m128 vkEff = _mm_mul_ps(vk, fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFbComp, _mm_mul_ps(vy3Lin, vy3Lin)))));
+        const __m128 v4kEff = _mm_mul_ps(vFour, vkEff);
+        const __m128 vu0 = _mm_mul_ps(_mm_sub_ps(vxi, _mm_mul_ps(v4kEff, vS)),
+                                      fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(v4kEff, vG4))));
+
+        const __m128 vy0p = _mm_add_ps(_mm_mul_ps(vG, vu0), _mm_mul_ps(vg1, vf0));
+        const __m128 vy1p = _mm_add_ps(_mm_mul_ps(vG, vy0p), _mm_mul_ps(vg1, vf1));
+        const __m128 vy2p = _mm_add_ps(_mm_mul_ps(vG, vy1p), _mm_mul_ps(vg1, vf2));
+
+        const __m128 vd0 = _mm_mul_ps(vg1, _mm_sub_ps(vu0, vf0));
+        const __m128 vd1 = _mm_mul_ps(vg1, _mm_sub_ps(vy0p, vf1));
+        const __m128 vd2 = _mm_mul_ps(vg1, _mm_sub_ps(vy1p, vf2));
+        const __m128 vd3 = _mm_mul_ps(vg1, _mm_sub_ps(vy2p, vf3));
+
+        const __m128 vG0 = otaStageG_4v(vd0, vg, vInvPoleRail);
+        const __m128 vG1 = otaStageG_4v(vd1, vg, vInvPoleRail);
+        const __m128 vG2s = otaStageG_4v(vd2, vg, vInvPoleRail);
+        const __m128 vG3 = otaStageG_4v(vd3, vg, vInvPoleRail);
+
+        const __m128 vq0 = _mm_mul_ps(_mm_sub_ps(vOne, vG0), vf0);
+        const __m128 vq1 = _mm_mul_ps(_mm_sub_ps(vOne, vG1), vf1);
+        const __m128 vq2 = _mm_mul_ps(_mm_sub_ps(vOne, vG2s), vf2);
+        const __m128 vq3 = _mm_mul_ps(_mm_sub_ps(vOne, vG3), vf3);
+
+        __m128 vQ = _mm_add_ps(_mm_mul_ps(vG1, vq0), vq1);
+        vQ = _mm_add_ps(_mm_mul_ps(vG2s, vQ), vq2);
+        vQ = _mm_add_ps(_mm_mul_ps(vG3, vQ), vq3);
+
+        const __m128 vG0123 = _mm_mul_ps(_mm_mul_ps(vG0, vG1), _mm_mul_ps(vG2s, vG3));
+        const __m128 vu = _mm_mul_ps(_mm_sub_ps(vxi, _mm_mul_ps(v4kEff, vQ)),
+                                     fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(v4kEff, vG0123))));
+
+        const __m128 vv0 = _mm_mul_ps(vG0, _mm_sub_ps(vu, vf0)), vy0 = _mm_add_ps(vv0, vf0);
+        vf0 = _mm_add_ps(vy0, vv0);
+        const __m128 vv1 = _mm_mul_ps(vG1, _mm_sub_ps(vy0, vf1)), vy1 = _mm_add_ps(vv1, vf1);
+        vf1 = _mm_add_ps(vy1, vv1);
+        const __m128 vv2 = _mm_mul_ps(vG2s, _mm_sub_ps(vy1, vf2)), vy2 = _mm_add_ps(vv2, vf2);
+        vf2 = _mm_add_ps(vy2, vv2);
+        const __m128 vv3 = _mm_mul_ps(vG3, _mm_sub_ps(vy2, vf3));
+        __m128 vy3 = _mm_add_ps(vv3, vf3);
+        vf3 = _mm_add_ps(vy3, vv3);
+
+        if (anyHighQ) {
+            const __m128 vy3Sq = _mm_mul_ps(vy3, vy3);
+            const __m128 vyOdd = _mm_sub_ps(_mm_mul_ps(_mm_set1_ps(0.73f),
+                                                       softT4(_mm_mul_ps(vy3, _mm_set1_ps(1.0f / 0.73f)))), vy3);
+            const __m128 vyEven = _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.155f), vy3Sq),
+                                             fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.6f), vy3Sq))));
+            vy3 = _mm_add_ps(vy3, _mm_mul_ps(vwRes, _mm_add_ps(vyOdd, vyEven)));
+        }
+        return vy3;
+    };
+
+    auto fOta2 = [&](__m128 vxIn, __m128 vg, __m128 vg1, __m128 vG, __m128 vInvLD, __m128 vb) -> __m128 {
+        const __m128 vxi = satOta4(vxIn);
+        __m128 vq0 = _mm_mul_ps(vg1, vf0), vq1 = _mm_mul_ps(vg1, vf1);
+        const __m128 vu0 = _mm_mul_ps(_mm_add_ps(vxi, _mm_mul_ps(vb, _mm_sub_ps(_mm_mul_ps(vg1, vq0), vq1))), vInvLD);
+        const __m128 vy0p = _mm_add_ps(_mm_mul_ps(vG, vu0), vq0);
+        const __m128 vd0 = _mm_mul_ps(vg1, _mm_sub_ps(vu0, vf0));
+        const __m128 vd1 = _mm_mul_ps(vg1, _mm_sub_ps(vy0p, vf1));
+        const __m128 vInvRail2 = _mm_set1_ps(1.0f / 1.55f);
+        const __m128 vG0 = otaStageG_4v(vd0, vg, vInvRail2);
+        const __m128 vG1 = otaStageG_4v(vd1, vg, vInvRail2);
+        const __m128 v1mG1 = _mm_sub_ps(vOne, vG1);
+        vq0 = _mm_mul_ps(_mm_sub_ps(vOne, vG0), vf0);
+        vq1 = _mm_mul_ps(v1mG1, vf1);
+        const __m128 vDen = _mm_max_ps(_mm_sub_ps(vOne, _mm_mul_ps(vb, _mm_mul_ps(vG0, v1mG1))), _mm_set1_ps(1e-4f));
+        const __m128 vu = _mm_mul_ps(_mm_add_ps(vxi, _mm_mul_ps(vb, _mm_sub_ps(_mm_mul_ps(v1mG1, vq0), vq1))), fastRcp4(vDen));
+        const __m128 vv0 = _mm_mul_ps(vG0, _mm_sub_ps(vu, vf0)), vy0 = _mm_add_ps(vv0, vf0);
+        vf0 = _mm_add_ps(vy0, vv0);
+        const __m128 vv1 = _mm_mul_ps(vG1, _mm_sub_ps(vy0, vf1)), vy1 = _mm_add_ps(vv1, vf1);
+        vf1 = _mm_add_ps(vy1, vv1);
+        return vy1;
+    };
+
+    float yOut[CH][4];
+    for (int s = 0; s < CH; ++s) {
+        const __m128 vx = _mm_setr_ps(slots[0].xIn[s], slots[1].xIn[s], slots[2].xIn[s], slots[3].xIn[s]);
+        const __m128 vRaw = _mm_setr_ps(slots[0].rawOsc[s], slots[1].rawOsc[s], slots[2].rawOsc[s], slots[3].rawOsc[s]);
+        const __m128 voct = _mm_setr_ps(slots[0].oct[s], slots[1].oct[s], slots[2].oct[s], slots[3].oct[s]);
+        const __m128 vres = _mm_setr_ps(slots[0].res[s], slots[1].res[s], slots[2].res[s], slots[3].res[s]);
+
+        bool filterDirty = false;
+        if (_mm_movemask_ps(_mm_cmpeq_ps(voct, prevVoct)) != 0xF) {
+            prevVoct = voct;
+            const __m128 octClamped = _mm_min_ps(_mm_max_ps(voct, vOctMin), vOctTop);
+            vHz0 = _mm_min_ps(_mm_mul_ps(_mm_set1_ps(20.0f), fexp2_4(octClamped)), vHzTop);
+            vgBase = tanW4(_mm_min_ps(_mm_mul_ps(vHz0, vPiInvFos), v1p35));
+            vg1Base = fastRcp4(_mm_add_ps(vOne, vgBase));
+            vGBase = _mm_mul_ps(vgBase, vg1Base);
+            const __m128 vG2 = _mm_mul_ps(vGBase, vGBase);
+            vG4Base = _mm_mul_ps(vG2, vG2);
+            filterDirty = true;
+        }
+        if (_mm_movemask_ps(_mm_cmpeq_ps(vres, prevVres)) != 0xF) {
+            prevVres = vres;
+            if (pole4) {
+                vwRes = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(vres, _mm_set1_ps(0.65f)),
+                                                         _mm_set1_ps(1.0f / 0.55f)), _mm_setzero_ps()), vOne);
+                anyHighQ = (_mm_movemask_ps(_mm_cmpgt_ps(vwRes, _mm_setzero_ps())) != 0);
+                vFbComp = _mm_sub_ps(_mm_set1_ps(4.5f), _mm_mul_ps(_mm_set1_ps(3.15f), vwRes));
+                vInvPoleRail = fastRcp4(_mm_add_ps(_mm_set1_ps(2.8f), _mm_mul_ps(_mm_set1_ps(0.8f), vwRes)));
+                vOutComp = _mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.45f), vres));
+            } else {
+                const __m128 over = _mm_max_ps(_mm_sub_ps(vres, _mm_set1_ps(0.5858f)), _mm_setzero_ps());
+                vOutComp = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.16f), over)));
+            }
+            filterDirty = true;
+        }
+        if (filterDirty) {
+            if (pole4)
+                vInvLinDen = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFour, _mm_mul_ps(vres, vG4Base))));
+            else
+                vInvLinDen = fastRcp4(_mm_max_ps(_mm_sub_ps(vOne, _mm_mul_ps(vres, _mm_mul_ps(vGBase, vg1Base))),
+                                                 _mm_set1_ps(1e-4f)));
+        }
+
+        __m128 vy;
+        if (!batchHasAm) {
+            auto stepNoAm = [&](__m128 vxs) -> __m128 {
+                const __m128 vxScaled = _mm_mul_ps(vxs, v1p35);
+                const __m128 vySub = pole4
+                    ? fOta4(vxScaled, vgBase, vg1Base, vGBase, vG4Base, vInvLinDen, vres)
+                    : fOta2(vxScaled, vgBase, vg1Base, vGBase, vInvLinDen, vres);
+                return _mm_mul_ps(vySub, vInv1p35);
+            };
+            if (os == 4) {
+                __m128 a, b, a0, a1, b0, b1;
+                hb1.up(vx, a, b);
+                hb2.up(a, a0, a1);
+                hb2.up(b, b0, b1);
+                a0 = stepNoAm(a0);
+                a1 = stepNoAm(a1);
+                b0 = stepNoAm(b0);
+                b1 = stepNoAm(b1);
+                const __m128 da = hb2.down(a0, a1);
+                const __m128 db = hb2.down(b0, b1);
+                vy = hb1.down(da, db);
+            } else if (os == 2) {
+                __m128 a, b;
+                hb1.up(vx, a, b);
+                vy = hb1.down(stepNoAm(a), stepNoAm(b));
+            } else {
+                vy = stepNoAm(vx);
+            }
+        } else {
+            const __m128 vam = _mm_setr_ps(slots[0].am[s], slots[1].am[s], slots[2].am[s], slots[3].am[s]);
+            const __m128 hasAmMask = _mm_cmpgt_ps(vam, _mm_set1_ps(1e-6f));
+            const __m128 w1Mask = _mm_cmpneq_ps(_mm_setr_ps((float)slots[0].w1On[s], (float)slots[1].w1On[s],
+                                                            (float)slots[2].w1On[s], (float)slots[3].w1On[s]),
+                                                _mm_setzero_ps());
+            const __m128 vo1 = _mm_setr_ps(slots[0].amO1[s], slots[1].amO1[s], slots[2].amO1[s], slots[3].amO1[s]);
+            const __m128 vprev1 = (s == 0)
+                ? _mm_setr_ps(slots[0].prevO1, slots[1].prevO1, slots[2].prevO1, slots[3].prevO1)
+                : _mm_setr_ps(slots[0].amO1[s - 1], slots[1].amO1[s - 1], slots[2].amO1[s - 1], slots[3].amO1[s - 1]);
+            const __m128 vdO1 = _mm_sub_ps(vo1, vprev1);
+
+            auto stepWithAm = [&](__m128 vxs, __m128 vsVal) -> __m128 {
+                const __m128 modUnit = _mm_or_ps(_mm_and_ps(w1Mask, _mm_mul_ps(_mm_set1_ps(0.5f), _mm_add_ps(vsVal, vOne))),
+                                                 _mm_andnot_ps(w1Mask, vOne));
+                const __m128 vfm = fexp2_4(_mm_mul_ps(vam, modUnit));
+                const __m128 vgsAm = tanW4(_mm_min_ps(_mm_mul_ps(_mm_min_ps(_mm_mul_ps(vHz0, vfm), vHzTop), vPiInvFos), v1p35));
+                const __m128 vgs = _mm_or_ps(_mm_and_ps(hasAmMask, vgsAm), _mm_andnot_ps(hasAmMask, vgBase));
+                const __m128 vg1 = fastRcp4(_mm_add_ps(vOne, vgs));
+                const __m128 vG = _mm_mul_ps(vgs, vg1);
+                const __m128 vG2 = _mm_mul_ps(vG, vG), vG4 = _mm_mul_ps(vG2, vG2);
+                const __m128 vInvLD = pole4
+                    ? fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(vFour, _mm_mul_ps(vres, vG4))))
+                    : fastRcp4(_mm_max_ps(_mm_sub_ps(vOne, _mm_mul_ps(vres, _mm_mul_ps(vG, vg1))), _mm_set1_ps(1e-4f)));
+                const __m128 vxScaled = _mm_mul_ps(vxs, v1p35);
+                const __m128 vySub = pole4
+                    ? fOta4(vxScaled, vgs, vg1, vG, vG4, vInvLD, vres)
+                    : fOta2(vxScaled, vgs, vg1, vG, vInvLD, vres);
+                return _mm_mul_ps(vySub, vInv1p35);
+            };
+            if (os == 4) {
+                __m128 a, b, a0, a1, b0, b1;
+                hb1.up(vx, a, b);
+                hb2.up(a, a0, a1);
+                hb2.up(b, b0, b1);
+                a0 = stepWithAm(a0, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.25f), vdO1)));
+                a1 = stepWithAm(a1, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.50f), vdO1)));
+                b0 = stepWithAm(b0, _mm_add_ps(vprev1, _mm_mul_ps(_mm_set1_ps(0.75f), vdO1)));
+                b1 = stepWithAm(b1, vo1);
+                const __m128 da = hb2.down(a0, a1);
+                const __m128 db = hb2.down(b0, b1);
+                vy = hb1.down(da, db);
+            } else if (os == 2) {
+                __m128 a, b;
+                hb1.up(vx, a, b);
+                const __m128 mid = _mm_mul_ps(_mm_set1_ps(0.5f), _mm_add_ps(vprev1, vo1));
+                vy = hb1.down(stepWithAm(a, mid), stepWithAm(b, vo1));
+            } else {
+                vy = stepWithAm(vx, vo1);
+            }
+        }
+
+        vy = _mm_add_ps(_mm_mul_ps(vy, vOutComp), _mm_mul_ps(_mm_set1_ps(3e-5f), vRaw));
+        _mm_storeu_ps(yOut[s], vy);
+    }
+
+    float fOut0[4], fOut1[4], fOut2[4], fOut3[4];
+    _mm_storeu_ps(fOut0, flushDn4(vf0));
+    _mm_storeu_ps(fOut1, flushDn4(vf1));
+    _mm_storeu_ps(fOut2, flushDn4(vf2));
+    _mm_storeu_ps(fOut3, flushDn4(vf3));
+    for (int c = 0; c < count; ++c) {
+        slots[c].v->f[0] = fOut0[c];
+        slots[c].v->f[1] = fOut1[c];
+        slots[c].v->f[2] = fOut2[c];
+        slots[c].v->f[3] = fOut3[c];
+    }
+    if (os >= 2)
+        hb1.flushAndStore(hb1Ptrs, count);
+    else {
+        for (int c = 0; c < count; ++c)
+            slots[c].v->os1.flush();
+    }
+    if (os == 4)
+        hb2.flushAndStore(hb2Ptrs, count);
+    else {
+        for (int c = 0; c < count; ++c)
+            slots[c].v->os2.flush();
+    }
+
+    float yLowOut[CH][4] = {};
+    if (anyFilterBody) {
+        for (int c = 0; c < count; ++c) {
+            if (!slots[c].filterBody)
+                continue;
+            openam_unison::Body &body = slots[c].v->body;
+            if (slots[c].splitLow) {
+                for (int s = 0; s < CH; ++s)
+                    yOut[s][c] = body.processSplit(yOut[s][c], yLowOut[s][c]);
+            } else {
+                for (int s = 0; s < CH; ++s)
+                    yOut[s][c] = body.process(yOut[s][c]);
+            }
+        }
+    }
+
+    const __m128 vVcaOutScale = _mm_set1_ps(VOICE_GAIN * 0.9f);
+    for (int s = 0; s < CH; ++s) {
+        const __m128 vy = _mm_loadu_ps(yOut[s]);
+        const __m128 vgs = _mm_setr_ps(slots[0].gainScale[s], slots[1].gainScale[s],
+                                       slots[2].gainScale[s], slots[3].gainScale[s]);
+        const __m128 vout = _mm_mul_ps(vcaSat4(_mm_mul_ps(vy, vgs)), vVcaOutScale);
+        const __m128 vgl = _mm_setr_ps(slots[0].gl[s], slots[1].gl[s], slots[2].gl[s], slots[3].gl[s]);
+        const __m128 vgr = _mm_setr_ps(slots[0].gr[s], slots[1].gr[s], slots[2].gr[s], slots[3].gr[s]);
+        float pL[4], pR[4], outArr[4];
+        _mm_storeu_ps(pL, _mm_mul_ps(vout, vgl));
+        _mm_storeu_ps(pR, _mm_mul_ps(vout, vgr));
+        if (s == CH - 1)
+            _mm_storeu_ps(outArr, vout);
+        if (!anySplitLow) {
+            for (int c = 0; c < count; ++c) {
+                Lo[s] += pL[c];
+                Ro[s] += pR[c];
+            }
+            if (s == CH - 1) {
+                for (int c = 0; c < count; ++c)
+                    slots[c].v->lastOut = outArr[c];
+            }
+        } else {
+            const __m128 vyLo = _mm_loadu_ps(yLowOut[s]);
+            const __m128 voutLo = _mm_mul_ps(vcaSat4(_mm_mul_ps(vyLo, vgs)), vVcaOutScale);
+            const __m128 vglLo = _mm_setr_ps(slots[0].glLo[s], slots[1].glLo[s], slots[2].glLo[s], slots[3].glLo[s]);
+            const __m128 vgrLo = _mm_setr_ps(slots[0].grLo[s], slots[1].grLo[s], slots[2].grLo[s], slots[3].grLo[s]);
+            float pLoL[4], pLoR[4], outLoArr[4];
+            _mm_storeu_ps(pLoL, _mm_mul_ps(voutLo, vglLo));
+            _mm_storeu_ps(pLoR, _mm_mul_ps(voutLo, vgrLo));
+            if (s == CH - 1)
+                _mm_storeu_ps(outLoArr, voutLo);
+            for (int c = 0; c < count; ++c) {
+                if (slots[c].splitLow) {
+                    Lo[s] += pL[c] + pLoL[c];
+                    Ro[s] += pR[c] + pLoR[c];
+                } else {
+                    Lo[s] += pL[c];
+                    Ro[s] += pR[c];
+                }
+            }
+            if (s == CH - 1) {
+                for (int c = 0; c < count; ++c)
+                    slots[c].v->lastOut = slots[c].splitLow ? (outArr[c] + outLoArr[c]) : outArr[c];
+            }
+        }
+    }
+
+    for (int c = 0; c < count; ++c) {
+        if (slots[c].retireAfter) {
+            Voice &v = *slots[c].v;
+            for (auto &e : v.e) {
+                e.v = 0.0;
+                e.st = ES_IDLE;
+            }
+            if (!v.gate)
+                v.layer = -1;
+        }
+    }
+#else
+    (void)layer;
+    (void)slots;
+    (void)count;
+    (void)Lo;
+    (void)Ro;
+#endif
+}
+
+bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
+{
+    Layer &ly = L_[v.layer];
+    const int16_t *P = ly.P;
+    const float dt = (float)CH * isr;
     /* keeps the Noise source level per hertz the same at any sample rate */
-    const float noiseModScale = std::sqrt(sr / 44100.0f);
+    const float noiseModScale = sqrtSrRatio;
     /* slow and chunk-start modulation sources */
     float src[NMODSRC];
     src[MS_OFF] = 0.0f;
@@ -1683,9 +2780,12 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float slowDst[NMODDST];
     int nFast = buildRoutes(P, ly.gVal, v.dst, v.vel, src, slowDst, fast);
     bool lfoFast[4] = {};
+    bool fastUsesNoise = false;
     for (int fi = 0; fi < nFast; fi++) {
         if (fast[fi].src >= MS_LFO1 && fast[fi].src <= MS_LFO4)
             lfoFast[fast[fi].src - MS_LFO1] = true;
+        else if (fast[fi].src == MS_NOISE)
+            fastUsesNoise = true;
     }
     /* advance free LFOs that have no audio-rate route in one chunk step; active ones step per sample below */
     for (int k = 0; k < 4; k++) {
@@ -1715,9 +2815,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             v.dt2 = rndF(v.seed) * 0.50f * slopInitCents;
             v.drn = (int)((0.40f + 0.85f * (float)(rndU(v.seed) & 1023u) / 1023.0f) / dt);
         }
-        float kd = 1.0f - std::exp(-dt / 0.65f);
-        v.dr1 += (v.dt1 - v.dr1) * kd;
-        v.dr2 += (v.dt2 - v.dr2) * kd;
+        v.dr1 += (v.dt1 - v.dr1) * slopKd;
+        v.dr2 += (v.dt2 - v.dr2) * slopKd;
     } else {
         v.dr1 = v.dr2 = 0.0f;
     }
@@ -1745,7 +2844,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     const float cut20 = 23.758f + 15.4868f;
     /* analog DAC/RC knob smoothing over ~2.5 ms: keeps sweeps instantaneous without stepping/crackle */
     {
-        float ka = v.smOk ? 1.0f - std::exp(-dt / 0.0025f) : 1.0f;
+        float ka = v.smOk ? cutSmoothKa : 1.0f;
         v.kCut += (((float)P[L_CUTOFF] - cut20) * (164.0f / 120.0f) - v.kCut) * ka;
         v.kRes += ((float)P[L_RESO] - v.kRes) * ka;
     }
@@ -1771,20 +2870,23 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         /* estimate: a modulated width is off below 0.5 and from 98.5 */
         return sh == SH_PULSE && (modW < 0.5f || modW >= 98.5f) ? (int)SH_OFF : sh;
     };
-    const float noiseSrScale = std::sqrt(sr / 44100.0f) * (prog.fromP08 ? 2.0f : 1.0f);
+    const float noiseSrScale = sqrtSrRatio * (prog.fromP08 ? 2.0f : 1.0f);
+    const float baseO1Pitch = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + uniDet * 0.01f + bendS;
+    const float baseO2Pitch = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + uniDet * 0.01f + bendS;
     float cacheN1 = -1e9f, cacheN2 = -1e9f, cacheRes = -1e9f;
     float cacheInc1 = 0.0f, cacheInc2 = 0.0f, cacheResOut = 0.0f;
+    float slowSl1 = 0.0f, slowSl2 = 0.0f;
     auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2, float *outN1 = nullptr) {
         float srRaw = clampf(slopRawBase + dm[MD_SLOP], 0.0f, 127.0f);
         float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
         float sl1 = srCents > 0.0f ? (v.dr1 + 0.62f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
         float sl2 = srCents > 0.0f ? (v.dr2 + 0.62f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
-        float n1Val = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (sl1 + uniDet) * 0.01f
-                      + bendS + dm[MD_OSC1_FREQ] + dm[MD_OSC_FREQ];
+        slowSl1 = sl1;
+        slowSl2 = sl2;
+        float n1Val = baseO1Pitch + sl1 * 0.01f + dm[MD_OSC1_FREQ] + dm[MD_OSC_FREQ];
         if (outN1 != nullptr)
             *outN1 = n1Val;
-        float n2Val = k2 + (float)(P[L_O2_FREQ] - 24) + (P[L_O2_FINE] - 50) * 0.01f + (sl2 + uniDet) * 0.01f
-                      + bendS + dm[MD_OSC2_FREQ] + dm[MD_OSC_FREQ];
+        float n2Val = baseO2Pitch + sl2 * 0.01f + dm[MD_OSC2_FREQ] + dm[MD_OSC_FREQ];
         if (n1Val != cacheN1) {
             cacheN1 = n1Val;
             cacheInc1 = minf(440.0f * fexp2((clampf(n1Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
@@ -1851,15 +2953,19 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.sm[i] = tgt[i];
     }
     uint32_t fastSmMask = 0;
-    bool fastW1 = false, fastW2 = false, fastPitch1 = false;
+    bool fastW1 = false, fastW2 = false, fastPitch1 = false, fastSlop = false;
     for (int fi = 0; fi < nFast; fi++) {
         switch (fast[fi].dst) {
         case MD_OSC1_FREQ: fastSmMask |= 1u << SM_INC1; fastPitch1 = true; break;
         case MD_OSC2_FREQ: fastSmMask |= 1u << SM_INC2; break;
         case MD_OSC_FREQ:
+            fastSmMask |= (1u << SM_INC1) | (1u << SM_INC2);
+            fastPitch1 = true;
+            break;
         case MD_SLOP:
             fastSmMask |= (1u << SM_INC1) | (1u << SM_INC2);
             fastPitch1 = true;
+            fastSlop = true;
             break;
         case MD_OSC1_SHAPE: fastW1 = true; break;
         case MD_OSC2_SHAPE: fastW2 = true; break;
@@ -1892,10 +2998,81 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.body.tune(root, sub && !anchorSub ? 2 : 0, v.uniIdx, v.uniCount, anchorSub ? amount : focus.amount,
                     v.body.step == 0.0f ? 1.0f : 125.0f * isr);
     }
+    const bool splitLow = filterBody && v.uniCount == 2 && std::fabs(uniPanOff) > 1e-6f;
+    const bool subSilent = cur[SM_GS] == 0.0f && stp[SM_GS] == 0.0f && !(fastSmMask & (1u << SM_GS));
+    const bool g2Silent = cur[SM_G2] == 0.0f && stp[SM_G2] == 0.0f && !(fastSmMask & (1u << SM_G2));
+    const bool o1ShapeOff = w1.shape == SH_OFF && !fastW1;
+    const bool o2ShapeOff = w2.shape == SH_OFF && !fastW2;
+    const bool noiseSilent = cur[SM_GN] == 0.0f && stp[SM_GN] == 0.0f && !(fastSmMask & (1u << SM_GN)) && !fastUsesNoise;
+    const bool cannotSelfOsc = cur[SM_RES] < 0.60f && tgt[SM_RES] < 0.60f && !(fastSmMask & (1u << SM_RES));
+
+    if (v.fade >= 1.0f && o1ShapeOff && !v.o1.r.active && ((o2ShapeOff && !v.o2.r.active) || g2Silent)
+        && subSilent && noiseSilent && cannotSelfOsc
+        && (std::fabs(v.f[0]) + std::fabs(v.f[1]) + std::fabs(v.f[2]) + std::fabs(v.f[3]) < 1e-8f)
+        && (!filterBody || (std::fabs(v.body.band) + std::fabs(v.body.low)
+                            + std::fabs(v.body.subBand) + std::fabs(v.body.subLow) < 1e-8f))) {
+        if (v.subR.active)
+            v.subR.clear();
+        if (v.o2.r.active)
+            v.o2.r.clear();
+        for (int s = 0; s < CH; s++) {
+            for (int lfk = 0; lfk < 4; lfk++) {
+                if (!lfoFast[lfk])
+                    continue;
+                v.lph[lfk] += lfoInc[lfk];
+                if (v.lph[lfk] >= 1.0f) {
+                    v.lph[lfk] = v.lph[lfk] < 2.0f ? v.lph[lfk] - 1.0f : v.lph[lfk] - fastFloorF(v.lph[lfk]);
+                    v.lsh[lfk] = rndF(v.seed);
+                }
+            }
+            for (int i = 0; i < 3; i++)
+                envStepSample(v.e[i], i, v, P, et[i], ek[i]);
+        }
+        const float ph1 = v.o1.ph + ((float)CH * cur[SM_INC1] + (0.5f * (float)(CH * (CH + 1))) * stp[SM_INC1]);
+        const int wraps1 = (int)fastFloorF(ph1);
+        v.o1.ph = ph1 - (float)wraps1;
+        if (wraps1 & 1)
+            v.flip = -v.flip;
+        const float ph2 = v.o2.ph + ((float)CH * cur[SM_INC2] + (0.5f * (float)(CH * (CH + 1))) * stp[SM_INC2]);
+        v.o2.ph = ph2 - fastFloorF(ph2);
+        v.f[0] = v.f[1] = v.f[2] = v.f[3] = 0.0f;
+        v.prevO1 = 0.0f;
+        v.lastOut = 0.0f;
+        v.noiseLp = 0.0f;
+        if (v.os1.dp != 0.0f || v.os1.u[0][0] != 0.0f || v.os1.d[0][0] != 0.0f) {
+            v.os1 = {};
+            v.os2 = {};
+        }
+        if (filterBody)
+            v.body.band = v.body.low = v.body.subBand = v.body.subLow = 0.0f;
+        if (nFast > 0)
+            std::memcpy(v.dst, slowDst, sizeof v.dst);
+        if (v.e[1].st == ES_REL && v.e[1].v <= 0.0 && !v.pend && P[L_VCA_LEVEL] == 0) {
+            for (auto &e : v.e) {
+                e.v = 0.0;
+                e.st = ES_IDLE;
+            }
+            if (!v.gate)
+                v.layer = -1;
+        }
+        return false;
+    }
+
+    if (subSilent && v.subR.active)
+        v.subR.clear();
+    const bool skipO2 = !sync && v.fade >= 1.0f && (g2Silent || (o2ShapeOff && !v.o2.r.active));
+    if (skipO2) {
+        if (v.o2.r.active)
+            v.o2.r.clear();
+        const float ph2 = v.o2.ph + ((float)CH * cur[SM_INC2] + (0.5f * (float)(CH * (CH + 1))) * stp[SM_INC2]);
+        v.o2.ph = ph2 - fastFloorF(ph2);
+    }
+    const float invTgtInc1 = ((fastSmMask & (1u << SM_INC1)) && tgt[SM_INC1] > 0.0f) ? (1.0f / tgt[SM_INC1]) : 0.0f;
+    const float invTgtInc2 = ((fastSmMask & (1u << SM_INC2)) && !skipO2 && tgt[SM_INC2] > 0.0f) ? (1.0f / tgt[SM_INC2]) : 0.0f;
     const float maxGn = 0.6f * noiseSrScale;
     const float minRes = pole4 ? 0.0f : reso2(0.0f);
     const float maxRes = pole4 ? 1.22f : reso2(1.0f);
-    const float steal = 1.0f / (0.0045f * sr);
+    const float steal = isr * (1.0f / 0.0045f);
     /* the filter's rate: HIGH 4x, ECO 2x, or qualityOverride 0=1x / 1=2x / 2=4x */
     int os = qualityOverride == 0 ? 1 : (qualityOverride == 1 ? 2 : (qualityOverride == 2 ? 4 : (quality ? 4 : 2)));
     if (sr > 80000.0f && os > 1)
@@ -1905,67 +3082,69 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     const float fos = sr * (float)os, piInvFos = PI / fos, wmax = 0.42f * fos;
     const float octTop = (164.0f - cut20) / 12.0f, hzTop = minf(20.0f * fexp2(octTop), wmax);
 
+    float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f, glLo = 1.0f, grLo = 1.0f;
+    float cachedOct = -1e9f, cachedHz0 = 20.0f, cachedGBase = 0.0f;
+    float cachedG1Base = 1.0f, cachedGBigBase = 0.0f, cachedG4Base = 0.0f;
+    float cachedFilterRes = -1e9f, cachedWRes = 0.0f, cachedFbComp = 4.5f, cachedInvPoleRail = 1.0f / 2.8f;
+    float cachedOutComp = 1.0f, cachedInvLinDen = 1.0f;
+
     /* unified ZDF PA397 OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
-    auto fOta = [&v, pole4](float xIn, float g, float k) {
-        float xi = satOta(xIn);
-        float g1 = 1.0f / (1.0f + g), G = g * g1;
+    auto fOta = [&](float xIn, float g, float g1, float G, float G4, float invLinDen, float k) {
+        const float xi = satOta(xIn);
         if (!pole4) {
-            float b = k;
-            float q0 = g1 * v.f[0], q1 = g1 * v.f[1];
-            float u0 = (xi + b * (g1 * q0 - q1)) / maxf(1.0f - b * G * g1, 1e-4f);
-            float d0 = g1 * (u0 - v.f[0]), y0p = G * u0 + q0;
-            float d1 = g1 * (y0p - v.f[1]);
-            float g0 = g * otaGain(d0), g1s = g * otaGain(d1);
-            float G0 = g0 / (1.0f + g0), G1 = g1s / (1.0f + g1s);
-            q0 = (1.0f - G0) * v.f[0];
-            q1 = (1.0f - G1) * v.f[1];
-            float u = (xi + b * ((1.0f - G1) * q0 - q1)) / maxf(1.0f - b * G0 * (1.0f - G1), 1e-4f);
-            float v0 = G0 * (u - v.f[0]), y0 = v0 + v.f[0];
+            const float f0 = v.f[0], f1 = v.f[1];
+            const float b = k;
+            float q0 = g1 * f0, q1 = g1 * f1;
+            const float u0 = (xi + b * (g1 * q0 - q1)) * invLinDen;
+            const float y0p = G * u0 + q0;
+            const float dArr[4] = {g1 * (u0 - f0), g1 * (y0p - f1), 0.0f, 0.0f};
+            float GArr[4];
+            otaStageG4(dArr, g, 1.0f / 1.55f, GArr);
+            const float G0 = GArr[0], G1 = GArr[1];
+            q0 = (1.0f - G0) * f0;
+            q1 = (1.0f - G1) * f1;
+            const float u = (xi + b * ((1.0f - G1) * q0 - q1)) * fastRcp(maxf(1.0f - b * G0 * (1.0f - G1), 1e-4f));
+            const float v0 = G0 * (u - f0), y0 = v0 + f0;
             v.f[0] = y0 + v0;
-            float v1 = G1 * (y0 - v.f[1]), y1 = v1 + v.f[1];
+            const float v1 = G1 * (y0 - f1), y1 = v1 + f1;
             v.f[1] = y1 + v1;
             return y1;
         }
-        const float wRes = k > 0.65f ? minf((k - 0.65f) * (1.0f / 0.55f), 1.0f) : 0.0f;
-        const float fbComp = 4.5f - 3.15f * wRes;
-        const float poleRail = 2.8f + 0.8f * wRes;
-        float S = g1 * (G * (G * (G * v.f[0] + v.f[1]) + v.f[2]) + v.f[3]);
-        float G2 = G * G, G4 = G2 * G2;
-        float y3Lin = (G4 * xi + S) / (1.0f + 4.0f * k * G4);
-        float kEff = k / (1.0f + fbComp * y3Lin * y3Lin);
-        float u0 = (xi - 4.0f * kEff * S) / (1.0f + 4.0f * kEff * G4);
-        float d0 = g1 * (u0 - v.f[0]), y0p = G * u0 + g1 * v.f[0];
-        float d1 = g1 * (y0p - v.f[1]), y1p = G * y0p + g1 * v.f[1];
-        float d2 = g1 * (y1p - v.f[2]), y2p = G * y1p + g1 * v.f[2];
-        float d3 = g1 * (y2p - v.f[3]);
-        float g0 = g * otaGain(d0, poleRail), g1s = g * otaGain(d1, poleRail);
-        float g2s = g * otaGain(d2, poleRail), g3 = g * otaGain(d3, poleRail);
-        float G0 = g0 / (1.0f + g0), G1 = g1s / (1.0f + g1s);
-        float G2s = g2s / (1.0f + g2s), G3 = g3 / (1.0f + g3);
-        float q0 = (1.0f - G0) * v.f[0], q1 = (1.0f - G1) * v.f[1];
-        float q2 = (1.0f - G2s) * v.f[2], q3 = (1.0f - G3) * v.f[3];
-        float Q = G3 * (G2s * (G1 * q0 + q1) + q2) + q3;
-        float u = (xi - 4.0f * kEff * Q) / (1.0f + 4.0f * kEff * G0 * G1 * G2s * G3);
-        float v0 = G0 * (u - v.f[0]), y0 = v0 + v.f[0];
+        const float f0 = v.f[0], f1 = v.f[1], f2 = v.f[2], f3 = v.f[3];
+        const float S = g1 * (G * (G * (G * f0 + f1) + f2) + f3);
+        const float y3Lin = (G4 * xi + S) * invLinDen;
+        const float kEff = k * fastRcp(1.0f + cachedFbComp * y3Lin * y3Lin);
+        const float u0 = (xi - 4.0f * kEff * S) * fastRcp(1.0f + 4.0f * kEff * G4);
+        const float y0p = G * u0 + g1 * f0;
+        const float y1p = G * y0p + g1 * f1;
+        const float y2p = G * y1p + g1 * f2;
+        const float dArr[4] = {g1 * (u0 - f0), g1 * (y0p - f1), g1 * (y1p - f2), g1 * (y2p - f3)};
+        float GArr[4];
+        otaStageG4(dArr, g, cachedInvPoleRail, GArr);
+        const float G0 = GArr[0], G1 = GArr[1], G2s = GArr[2], G3 = GArr[3];
+        const float q0 = (1.0f - G0) * f0, q1 = (1.0f - G1) * f1;
+        const float q2 = (1.0f - G2s) * f2, q3 = (1.0f - G3) * f3;
+        const float Q = G3 * (G2s * (G1 * q0 + q1) + q2) + q3;
+        const float u = (xi - 4.0f * kEff * Q) * fastRcp(1.0f + 4.0f * kEff * G0 * G1 * G2s * G3);
+        const float v0 = G0 * (u - f0), y0 = v0 + f0;
         v.f[0] = y0 + v0;
-        float v1 = G1 * (y0 - v.f[1]), y1 = v1 + v.f[1];
+        const float v1 = G1 * (y0 - f1), y1 = v1 + f1;
         v.f[1] = y1 + v1;
-        float v2 = G2s * (y1 - v.f[2]), y2 = v2 + v.f[2];
+        const float v2 = G2s * (y1 - f2), y2 = v2 + f2;
         v.f[2] = y2 + v2;
-        float v3 = G3 * (y2 - v.f[3]), y3 = v3 + v.f[3];
+        const float v3 = G3 * (y2 - f3);
+        float y3 = v3 + f3;
         v.f[3] = y3 + v3;
-        if (wRes <= 0.0f)
+        if (cachedWRes <= 0.0f)
             return y3;
         // High-Q output buffer OTA asymmetry and soft saturation (~-29 dBc H2, ~-31 dBc H3 at full resonance)
         // applied outside the 4-pole phase loop so self-oscillation pitch stays exact across octaves.
         const float y3Sq = y3 * y3;
         const float yOdd = 0.73f * softT(y3 * (1.0f / 0.73f)) - y3;
-        const float yEven = 0.155f * y3Sq / (1.0f + 0.6f * y3Sq);
-        return y3 + wRes * (yOdd + yEven);
+        const float yEven = 0.155f * y3Sq * fastRcp(1.0f + 0.6f * y3Sq);
+        return y3 + cachedWRes * (yOdd + yEven);
     };
 
-    float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f;
-    float cachedOct = -1e9f, cachedHz0 = 20.0f, cachedGBase = 0.0f;
     float sd[NMODDST];
     bool handedOff = false;
     if (nFast > 0)
@@ -1999,41 +3178,90 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
                 sd[fast[fi].dst] += src[fast[fi].src] * fast[fi].w;
             sd[MD_OFF] = 0.0f;
             if (fastSmMask != 0 || fastW1 || fastW2) {
-                float fastTgt[NSM];
-                Wave fw1, fw2;
-                evalTargets(sd, fastTgt, fw1, fw2, fastPitch1 ? &v.n1 : nullptr);
-                if (fastW1)
-                    w1 = fw1;
-                if (fastW2)
-                    w2 = fw2;
-                if (fastSmMask & (1u << SM_INC1))
-                    cur[SM_INC1] = tgt[SM_INC1] > 0.0f ? minf(slowCur[SM_INC1] * (fastTgt[SM_INC1] / tgt[SM_INC1]), 0.45f)
-                                                       : fastTgt[SM_INC1];
-                if (fastSmMask & (1u << SM_INC2))
-                    cur[SM_INC2] = tgt[SM_INC2] > 0.0f ? minf(slowCur[SM_INC2] * (fastTgt[SM_INC2] / tgt[SM_INC2]), 0.45f)
-                                                       : fastTgt[SM_INC2];
-                if (fastSmMask & (1u << SM_G1))
-                    cur[SM_G1] = clampf(slowCur[SM_G1] + (fastTgt[SM_G1] - tgt[SM_G1]), 0.0f, 0.5f);
-                if (fastSmMask & (1u << SM_G2))
-                    cur[SM_G2] = clampf(slowCur[SM_G2] + (fastTgt[SM_G2] - tgt[SM_G2]), 0.0f, 0.5f);
-                if (fastSmMask & (1u << SM_GS))
-                    cur[SM_GS] = clampf(slowCur[SM_GS] + (fastTgt[SM_GS] - tgt[SM_GS]), 0.0f, 0.168f);
-                if (fastSmMask & (1u << SM_GN))
-                    cur[SM_GN] = clampf(slowCur[SM_GN] + (fastTgt[SM_GN] - tgt[SM_GN]), 0.0f, maxGn);
-                if (fastSmMask & (1u << SM_CUT))
-                    cur[SM_CUT] = slowCur[SM_CUT] + (fastTgt[SM_CUT] - tgt[SM_CUT]);
-                if (fastSmMask & (1u << SM_ENV))
-                    cur[SM_ENV] = slowCur[SM_ENV] + (fastTgt[SM_ENV] - tgt[SM_ENV]);
-                if (fastSmMask & (1u << SM_RES))
-                    cur[SM_RES] = clampf(slowCur[SM_RES] + (fastTgt[SM_RES] - tgt[SM_RES]), minRes, maxRes);
-                if (fastSmMask & (1u << SM_AM))
-                    cur[SM_AM] = clampf(slowCur[SM_AM] + (fastTgt[SM_AM] - tgt[SM_AM]), 0.0f, 1.0f);
-                if (fastSmMask & (1u << SM_AMT))
-                    cur[SM_AMT] = clampf(slowCur[SM_AMT] + (fastTgt[SM_AMT] - tgt[SM_AMT]), 0.0f, 1.0f);
-                if (fastSmMask & (1u << SM_BASE))
-                    cur[SM_BASE] = clampf(slowCur[SM_BASE] + (fastTgt[SM_BASE] - tgt[SM_BASE]), 0.0f, 1.0f);
-                if (fastSmMask & (1u << SM_PAN))
-                    cur[SM_PAN] = clampf(slowCur[SM_PAN] + (fastTgt[SM_PAN] - tgt[SM_PAN]), -1.0f, 1.0f);
+                float sl1 = slowSl1, sl2 = slowSl2;
+                if (fastSlop) {
+                    const float srRaw = clampf(slopRawBase + sd[MD_SLOP], 0.0f, 127.0f);
+                    const float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
+                    sl1 = srCents > 0.0f ? (v.dr1 + 0.62f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
+                    sl2 = srCents > 0.0f ? (v.dr2 + 0.62f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
+                }
+                if (fastSmMask & (1u << SM_INC1)) {
+                    const float n1Val = baseO1Pitch + sl1 * 0.01f + sd[MD_OSC1_FREQ] + sd[MD_OSC_FREQ];
+                    if (fastPitch1)
+                        v.n1 = n1Val;
+                    if (n1Val != cacheN1) {
+                        cacheN1 = n1Val;
+                        cacheInc1 = minf(440.0f * fexp2((clampf(n1Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+                    }
+                    cur[SM_INC1] = invTgtInc1 > 0.0f ? minf(slowCur[SM_INC1] * (cacheInc1 * invTgtInc1), 0.45f) : cacheInc1;
+                }
+                if ((fastSmMask & (1u << SM_INC2)) && !skipO2) {
+                    const float n2Val = baseO2Pitch + sl2 * 0.01f + sd[MD_OSC2_FREQ] + sd[MD_OSC_FREQ];
+                    if (n2Val != cacheN2) {
+                        cacheN2 = n2Val;
+                        cacheInc2 = minf(440.0f * fexp2((clampf(n2Val, 0.0f, 120.0f) - 69.0f) * (1.0f / 12.0f)) * isr, 0.45f);
+                    }
+                    cur[SM_INC2] = invTgtInc2 > 0.0f ? minf(slowCur[SM_INC2] * (cacheInc2 * invTgtInc2), 0.45f) : cacheInc2;
+                }
+                if (fastW1) {
+                    float mw1 = (float)P[L_O1_SHMOD] + 0.25f * (sd[MD_OSC1_SHAPE] + sd[MD_OSC_SHAPE]);
+                    const int sh1 = shapeOf(P[L_O1_SHAPE], mw1);
+                    w1.set(sh1, mw1 * (1.0f / 99.0f));
+                }
+                if (fastW2 && !skipO2) {
+                    float mw2 = (float)P[L_O2_SHMOD] + 0.25f * (sd[MD_OSC2_SHAPE] + sd[MD_OSC_SHAPE]);
+                    const int sh2 = shapeOf(P[L_O2_SHAPE], mw2);
+                    w2.set(sh2, mw2 * (1.0f / 99.0f));
+                }
+                if (fastSmMask & (1u << SM_G1)) {
+                    const float mix = clampf((float)P[L_OSC_MIX] + sd[MD_OSC_MIX], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_G1] = clampf(slowCur[SM_G1] + (0.5f * (1.0f - mix) - tgt[SM_G1]), 0.0f, 0.5f);
+                    cur[SM_G2] = clampf(slowCur[SM_G2] + (0.5f * mix - tgt[SM_G2]), 0.0f, 0.5f);
+                }
+                if (fastSmMask & (1u << SM_GS)) {
+                    const float fgs = 0.168f * clampf((float)P[L_SUB] + sd[MD_SUB], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_GS] = clampf(slowCur[SM_GS] + (fgs - tgt[SM_GS]), 0.0f, 0.168f);
+                }
+                if (fastSmMask & (1u << SM_GN)) {
+                    const float fgn = 0.6f * clampf((float)P[L_NOISE] + sd[MD_NOISE], 0.0f, 127.0f) * (1.0f / 127.0f) * noiseSrScale;
+                    cur[SM_GN] = clampf(slowCur[SM_GN] + (fgn - tgt[SM_GN]), 0.0f, maxGn);
+                }
+                if (fastSmMask & (1u << SM_CUT)) {
+                    const float cutU = v.kCut + (sd[MD_CUTOFF] + 127.0f * ctl[6]) * (164.0f / 120.0f);
+                    cur[SM_CUT] = slowCur[SM_CUT] + (cutU * (10.0f / 164.0f) + keyTrack - tgt[SM_CUT]);
+                }
+                if (fastSmMask & (1u << SM_ENV)) {
+                    const float famt = velAmt((float)(P[L_FENV_AMT] - 127) + sd[MD_FENV_AMT] + sd[MD_ENV_AMT], P[L_FVEL], v.vel);
+                    cur[SM_ENV] = slowCur[SM_ENV] + (famt * (0.96f / 12.0f) - tgt[SM_ENV]);
+                }
+                if (fastSmMask & (1u << SM_RES)) {
+                    const float resNorm = clampf(v.kRes + sd[MD_RESO], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    if (resNorm != cacheRes) {
+                        cacheRes = resNorm;
+                        cacheResOut = pole4 ? clampf(reso4(resNorm) * calResScaled, 0.0f, 1.22f)
+                                            : reso2(clampf(resNorm * calResScaled, 0.0f, 1.0f));
+                    }
+                    cur[SM_RES] = clampf(slowCur[SM_RES] + (cacheResOut - tgt[SM_RES]), minRes, maxRes);
+                }
+                if (fastSmMask & (1u << SM_AM)) {
+                    const float fam = clampf((float)P[L_AUDIOMOD] + sd[MD_AUDIOMOD], 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_AM] = clampf(slowCur[SM_AM] + (fam - tgt[SM_AM]), 0.0f, 1.0f);
+                }
+                if (fastSmMask & (1u << SM_AMT)) {
+                    const float famtA = clampf((float)P[L_AENV_AMT] + sd[MD_AENV_AMT] + sd[MD_ENV_AMT] + (float)P[L_AVEL] * v.vel, 0.0f, 127.0f) * (1.0f / 127.0f);
+                    cur[SM_AMT] = clampf(slowCur[SM_AMT] + (famtA - tgt[SM_AMT]), 0.0f, 1.0f);
+                }
+                if (fastSmMask & (1u << SM_BASE)) {
+                    const float fbase = clampf(((float)P[L_VCA_LEVEL] + sd[MD_VCA]) * (1.0f / 127.0f), 0.0f, 1.0f);
+                    cur[SM_BASE] = clampf(slowCur[SM_BASE] + (fbase - tgt[SM_BASE]), 0.0f, 1.0f);
+                }
+                if (fastSmMask & (1u << SM_PAN)) {
+                    const float pan = (P[L_PAN_MODE] == 0)
+                                          ? panSlot * clampf((float)P[L_PAN_SPREAD] + sd[MD_PAN], 0.0f, 127.0f) * (1.0f / 127.0f)
+                                          : panSlot * (float)P[L_PAN_SPREAD] * (1.0f / 127.0f) + sd[MD_PAN] * (1.0f / 127.0f);
+                    const float fpan = clampf(pan + uniPanOff + panSlot * stereoVoiceSpread, -1.0f, 1.0f);
+                    cur[SM_PAN] = clampf(slowCur[SM_PAN] + (fpan - tgt[SM_PAN]), -1.0f, 1.0f);
+                }
             }
             for (int fi = 0; fi < nFast; fi++)
                 sd[fast[fi].dst] = slowDst[fast[fi].dst];
@@ -2072,36 +3300,67 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
 
         int wr1 = 0, wr2 = 0;
         float wd1 = 0.0f, wd2 = 0.0f;
-        float o2 = v.o2.tick(tab, w2, cur[SM_INC2], -1.0f, wr2, wd2);
+        float o2 = skipO2 ? 0.0f : v.o2.tick(tab, w2, cur[SM_INC2], -1.0f, wr2, wd2);
         float o1 = v.o1.tick(tab, w1, cur[SM_INC1], sync && wr2 ? wd2 : -1.0f, wr1, wd1);
         /* the sub: a square an octave under oscillator 1, its edges band-limited as the oscillators' */
         if (wr1) {
             v.flip = -v.flip;
-            v.subR.add(tab, 2.0f * v.flip, minf(wd1, 0.999f), 0);
+            if (!subSilent)
+                v.subR.add(tab, 2.0f * v.flip, minf(wd1, 0.999f), 0);
         }
-        float sub = v.subR.out(v.flip);
+        float sub = subSilent ? 0.0f : v.subR.out(v.flip);
         float rawOsc = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
         float x = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
 
         /* the low-pass, 2x/4x oversampled with exponential AUDIO MOD interpolated per substep */
-        float oct = cur[SM_CUT] + cur[SM_ENV] * (float)v.e[0].v;
+        const float oct = cur[SM_CUT] + cur[SM_ENV] * (float)v.e[0].v;
+        const float res = cur[SM_RES];
+        bool filterDirty = false;
         if (oct != cachedOct) {
             cachedOct = oct;
             cachedHz0 = minf(20.0f * fexp2(clampf(oct, -1.5f, octTop)), hzTop);
             cachedGBase = tanW(minf(cachedHz0 * piInvFos, 1.35f));
+            cachedG1Base = fastRcp(1.0f + cachedGBase);
+            cachedGBigBase = cachedGBase * cachedG1Base;
+            const float G2 = cachedGBigBase * cachedGBigBase;
+            cachedG4Base = G2 * G2;
+            filterDirty = true;
         }
-        float hz0 = cachedHz0;
-        float am = cur[SM_AM];
-        bool hasAm = am > 1e-6f;
-        float res = cur[SM_RES];
-        float gBase = cachedGBase;
-        auto stepSub = [&](float xs, float sVal) {
-            float gs = gBase;
-            if (hasAm) {
-                float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
-                gs = tanW(minf(minf(hz0 * fm, hzTop) * piInvFos, 1.35f));
+        if (res != cachedFilterRes) {
+            cachedFilterRes = res;
+            if (pole4) {
+                cachedWRes = res > 0.65f ? minf((res - 0.65f) * (1.0f / 0.55f), 1.0f) : 0.0f;
+                cachedFbComp = 4.5f - 3.15f * cachedWRes;
+                cachedInvPoleRail = fastRcp(2.8f + 0.8f * cachedWRes);
+                cachedOutComp = 1.0f + 0.45f * res;
+            } else {
+                cachedOutComp = fastRcp(1.0f + 0.16f * maxf(res - 0.5858f, 0.0f));
             }
-            return fOta(xs * 1.35f, gs, res) * (1.0f / 1.35f);
+            filterDirty = true;
+        }
+        if (filterDirty) {
+            cachedInvLinDen = pole4 ? fastRcp(1.0f + 4.0f * res * cachedG4Base)
+                                    : fastRcp(maxf(1.0f - res * cachedGBigBase * cachedG1Base, 1e-4f));
+        }
+        const float hz0 = cachedHz0;
+        const float am = cur[SM_AM];
+        const bool hasAm = am > 1e-6f;
+        auto stepSub = [&](float xs, float sVal) {
+            float gs = cachedGBase, g1 = cachedG1Base, G = cachedGBigBase, G4 = cachedG4Base, invLinDen = cachedInvLinDen;
+            if (hasAm) {
+                const float fm = fexp2(am * (w1.shape != SH_OFF ? 0.5f * (sVal + 1.0f) : 1.0f));
+                gs = tanW(minf(minf(hz0 * fm, hzTop) * piInvFos, 1.35f));
+                g1 = fastRcp(1.0f + gs);
+                G = gs * g1;
+                if (pole4) {
+                    const float G2 = G * G;
+                    G4 = G2 * G2;
+                    invLinDen = fastRcp(1.0f + 4.0f * res * G4);
+                } else {
+                    invLinDen = fastRcp(maxf(1.0f - res * G * g1, 1e-4f));
+                }
+            }
+            return fOta(xs * 1.35f, gs, g1, G, G4, invLinDen, res) * (1.0f / 1.35f);
         };
         float prev1 = v.prevO1;
         v.prevO1 = o1;
@@ -2127,12 +3386,11 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         } else {
             y = stepSub(x, o1);
         }
-        y *= pole4 ? (1.0f + 0.45f * res) : (1.0f / (1.0f + 0.16f * maxf(res - 0.5858f, 0.0f)));
+        y *= cachedOutComp;
         /* PA397 on-chip DCO-to-VCA oscillator bleed (~-90 dB, preserving 24 dB/oct filter stopband) */
         y += 3e-5f * rawOsc;
 
         float yLow = 0.0f;
-        const bool splitLow = filterBody && v.uniCount == 2 && std::fabs(uniPanOff) > 1e-6f;
         if (splitLow)
             y = v.body.processSplit(y, yLow);
         else if (filterBody)
@@ -2147,29 +3405,26 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             v.lastOut = outHi + outLo;
             const float p0 = cur[SM_PAN];
             if (std::fabs(p0 - cachedPan) > 1e-6f) {
-                const float th = (p0 + 1.0f) * (PI * 0.25f);
-                gl = std::cos(th) * 1.41421356f;
-                gr = std::sin(th) * 1.41421356f;
+                panGains(p0, gl, gr);
+                panGains(clampf(p0 - uniPanOff, -1.0f, 1.0f), glLo, grLo);
                 cachedPan = p0;
             }
-            const float pLo = clampf(p0 - uniPanOff, -1.0f, 1.0f);
-            const float thLo = (pLo + 1.0f) * (PI * 0.25f);
-            Lo[s] += outHi * gl + outLo * (std::cos(thLo) * 1.41421356f);
-            Ro[s] += outHi * gr + outLo * (std::sin(thLo) * 1.41421356f);
+            Lo[s] += outHi * gl + outLo * glLo;
+            Ro[s] += outHi * gr + outLo * grLo;
             continue;
         }
         float out = vcaSat(y * gainScale) * (VOICE_GAIN * 0.9f);
         v.lastOut = out;
         float p0 = cur[SM_PAN];
         if (std::fabs(p0 - cachedPan) > 1e-6f) {
-            float th = (p0 + 1.0f) * (PI * 0.25f);
-            gl = std::cos(th) * 1.41421356f;
-            gr = std::sin(th) * 1.41421356f;
+            panGains(p0, gl, gr);
             cachedPan = p0;
         }
         Lo[s] += out * gl;
         Ro[s] += out * gr;
     }
+    if (o2ShapeOff && !skipO2 && !handedOff && v.fade >= 1.0f)
+        v.o2.r.active = false;
     if (nFast > 0 && !handedOff)
         std::memcpy(v.dst, slowDst, sizeof v.dst);
     /* finished: its amp envelope at its end, its key let go; with VCA LEVEL above 0 it drones on (Rev2 guide p.66) */
@@ -2186,16 +3441,16 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     v.noiseLp = flushDn(v.noiseLp);
     v.os1.flush();
     v.os2.flush();
+    return true;
 }
 
 /* ------------------------------------------------------------------ render --- */
-void Engine::chunk()
+void Engine::chunk(bool wantLayerOuts)
 {
-    const float dt = (float)CH / sr;
+    const float dt = (float)CH * isr;
     /* estimate: the wheels, the pressure and the pedals glide (5 ms): no steps in the pitch, no crackle in a filter */
     {
         const float in[7] = {bendV, mwV, prV, brV, ftV, exV, brightV};
-        ctlK = 1.0f - std::exp(-dt / 0.005f);
         for (int i = 0; i < 7; i++)
             ctl[i] = flushDn(ctl[i] + (in[i] - ctl[i]) * ctlK);
     }
@@ -2203,9 +3458,6 @@ void Engine::chunk()
         Layer &ly = L_[l];
         std::memset(bufL[l], 0, sizeof bufL[l]);
         std::memset(bufR[l], 0, sizeof bufR[l]);
-        if (!layerActive(l) && l == 1) {
-            /* (layer B off: its effect's tail still out) */
-        }
         clockChunk(l);
         /* estimate: the layer's free-running LFOs; a voice from silence without KEY SYNC takes their phase, then runs
          * on its own. Synced, the phase follows the clock's position */
@@ -2220,7 +3472,7 @@ void Engine::chunk()
             } else {
                 ly.lfoPh[k] += lfoHz(ly, k, 0.0f) * dt;
                 if (ly.lfoPh[k] >= 1.0f) {
-                    ly.lfoPh[k] -= std::floor(ly.lfoPh[k]);
+                    ly.lfoPh[k] -= fastFloorF(ly.lfoPh[k]);
                     ly.lfoSh[k] = rndF(ly.lfoSeed);
                 }
             }
@@ -2229,31 +3481,46 @@ void Engine::chunk()
         /* the gated sequencer's slew (estimate: a time constant of 2 ms x 2^(value / 12.5)) */
         for (int t = 0; t < 4; t++) {
             if (ly.gSlew[t] > 0.0f) {
-                float T = 0.002f * std::exp2(ly.gSlew[t] * (10.0f / 125.0f));
+                float T = 0.002f * fexp2(ly.gSlew[t] * (10.0f / 125.0f));
                 ly.gVal[t] += (ly.gTarget[t] - ly.gVal[t]) * (1.0f - std::exp(-dt / T));
             }
         }
     }
     /* the voices */
     renderedSamples += CH;
-    int newest[2] = {-1, -1}, lowest[2] = {-1, -1};
+    int newest[2] = {-1, -1}, lowest[2] = {-1, -1}, layerVoices[2] = {0, 0};
+    bool layerProducedAudio[2] = {false, false};
     uint32_t na[2] = {0, 0};
-    for (int i = 0; i < VOICE_POOL; i++) {
-        Voice &v = V[i];
-        if (v.layer < 0)
-            continue;
-        if (v.e[1].st == ES_IDLE && !v.pend && v.fade >= 1.0f) {
-            if (!v.gate) {
-                v.layer = -1;
-                v.key = -1;
-                v.groupId = 0;
-                v.uniIdx = 0;
-                v.uniCount = 1;
+    int layerActiveIdx[2][VOICE_POOL];
+    for (int w = 0; w < VOICE_WORDS; ++w) {
+        uint64_t bits = activeVoiceMask[w];
+        while (bits != 0ull) {
+            const int b = ctz64(bits);
+            bits &= bits - 1ull;
+            const int i = (w << 6) + b;
+            Voice &v = V[i];
+            if (v.layer < 0) {
+                if (!v.pend)
+                    clearVoiceActive(i);
+                continue;
             }
-            continue;
+            if (v.e[1].st == ES_IDLE && !v.pend && v.fade >= 1.0f) {
+                if (!v.gate) {
+                    v.layer = -1;
+                    v.key = -1;
+                    v.groupId = 0;
+                    v.uniIdx = 0;
+                    v.uniCount = 1;
+                    clearVoiceActive(i);
+                }
+                continue;
+            }
+            const int l = v.layer;
+            layerActiveIdx[l][layerVoices[l]++] = i;
         }
-        int l = v.layer;
-        voiceChunk(v, bufL[l], bufR[l]);
+    }
+    auto postVoiceBookkeep = [&](int i, int l) {
+        Voice &v = V[i];
         v.lastActive = renderedSamples;
         if (v.layer == l && v.age >= na[l]) {
             na[l] = v.age;
@@ -2262,6 +3529,68 @@ void Engine::chunk()
         /* RING MOD tracks the lowest key held (the guide); estimate: that voice's OSC 1 pitch (maxter) */
         if (v.layer == l && v.gate && (lowest[l] < 0 || v.note < V[lowest[l]].note))
             lowest[l] = i;
+        if (v.layer < 0 && !v.pend)
+            clearVoiceActive(i);
+    };
+    for (int l = 0; l < 2; ++l) {
+        const int nAct = layerVoices[l];
+        if (nAct == 0)
+            continue;
+#if RV_HAS_SSE2
+        const int16_t *P = L_[l].P;
+        bool layerUsesAudioModSrc = false;
+        for (int k = 0; k < 8; ++k) {
+            const int16_t *Q = P + L_MOD1 + k * MOD_N;
+            if (Q[MOD_SRC] == MS_AUDIO && Q[MOD_DST] != MD_OFF)
+                layerUsesAudioModSrc = true;
+        }
+        if (layerUsesAudioModSrc || nAct == 1) {
+            for (int idx = 0; idx < nAct; ++idx) {
+                const int i = layerActiveIdx[l][idx];
+                if (voiceChunk(V[i], bufL[l], bufR[l]))
+                    layerProducedAudio[l] = true;
+                postVoiceBookkeep(i, l);
+            }
+            continue;
+        }
+        VoiceBatchSlot batch[4];
+        int bCount = 0;
+        auto flushBatch = [&]() {
+            if (bCount <= 0)
+                return;
+            layerProducedAudio[l] = true;
+            runVoiceBatch4(l, batch, bCount, bufL[l], bufR[l]);
+            for (int c = 0; c < bCount; ++c)
+                postVoiceBookkeep(batch[c].voiceIdx, l);
+            bCount = 0;
+        };
+        for (int idx = 0; idx < nAct; ++idx) {
+            const int i = layerActiveIdx[l][idx];
+            Voice &v = V[i];
+            if (v.fade < 1.0f) {
+                flushBatch();
+                if (voiceChunk(v, bufL[l], bufR[l]))
+                    layerProducedAudio[l] = true;
+                postVoiceBookkeep(i, l);
+                continue;
+            }
+            if (prepareVoiceBatchSlot(v, batch[bCount])) {
+                batch[bCount].voiceIdx = i;
+                if (++bCount == 4)
+                    flushBatch();
+            } else {
+                postVoiceBookkeep(i, l);
+            }
+        }
+        flushBatch();
+#else
+        for (int idx = 0; idx < nAct; ++idx) {
+            const int i = layerActiveIdx[l][idx];
+            if (voiceChunk(V[i], bufL[l], bufR[l]))
+                layerProducedAudio[l] = true;
+            postVoiceBookkeep(i, l);
+        }
+#endif
     }
     /* the effects, each layer */
     for (int l = 0; l < 2; l++) {
@@ -2277,22 +3606,28 @@ void Engine::chunk()
         ly.fx.set(P[L_FX_ON] != 0 && P[L_FX_TYPE] != FX_OFF, P[L_FX_TYPE], (float)P[L_FX_MIX] + ly.fxDst[0], (float)P[L_FX_P1] + ly.fxDst[1] * 2.0f,
                   (float)P[L_FX_P2] + ly.fxDst[2], P[L_FX_CLK] != 0, P[L_FX_SYNC], ly.bpmNow,
                   lowest[l] >= 0 ? hzOf(V[lowest[l]].n1) : 0.0f);
-        /* the layer's DC let go (8 Hz: a hard-driven filter or the sub never pushes the sum off the middle) */
-        for (int i = 0; i < CH; i++) {
-            float xl = bufL[l][i], xr = bufR[l][i];
-            ly.dcL = xl - ly.dcxL + dcR * ly.dcL;
-            ly.dcR = xr - ly.dcxR + dcR * ly.dcR;
-            ly.dcxL = xl;
-            ly.dcxR = xr;
-            ly.lpL += (ly.dcL - ly.lpL) * lpK;
-            ly.lpR += (ly.dcR - ly.lpR) * lpK;
-            bufL[l][i] = ly.lpL;
-            bufR[l][i] = ly.lpR;
+        const bool dcLpZero = !layerProducedAudio[l] && ly.dcL == 0.0f && ly.dcR == 0.0f
+                              && ly.dcxL == 0.0f && ly.dcxR == 0.0f && ly.lpL == 0.0f && ly.lpR == 0.0f;
+        if (!layerActive(l) && dcLpZero && ly.fx.isIdleOff())
+            continue;
+        if (!dcLpZero) {
+            /* the layer's DC let go (8 Hz: a hard-driven filter or the sub never pushes the sum off the middle) */
+            for (int i = 0; i < CH; i++) {
+                float xl = bufL[l][i], xr = bufR[l][i];
+                ly.dcL = xl - ly.dcxL + dcR * ly.dcL;
+                ly.dcR = xr - ly.dcxR + dcR * ly.dcR;
+                ly.dcxL = xl;
+                ly.dcxR = xr;
+                ly.lpL += (ly.dcL - ly.lpL) * lpK;
+                ly.lpR += (ly.dcR - ly.lpR) * lpK;
+                bufL[l][i] = ly.lpL;
+                bufR[l][i] = ly.lpR;
+            }
+            ly.dcL = flushDn(ly.dcL);
+            ly.dcR = flushDn(ly.dcR);
+            ly.lpL = flushDn(ly.lpL);
+            ly.lpR = flushDn(ly.lpR);
         }
-        ly.dcL = flushDn(ly.dcL);
-        ly.dcR = flushDn(ly.dcR);
-        ly.lpL = flushDn(ly.lpL);
-        ly.lpR = flushDn(ly.lpR);
         ly.fx.process(bufL[l], bufR[l], CH);
     }
     /* a soft limit from -2 dB to -0.2 dB after MASTER VOLUME, so no volume setting clips */
@@ -2300,18 +3635,28 @@ void Engine::chunk()
         float a = std::fabs(x);
         if (a <= 0.8f)
             return x;
-        float y = 0.8f + 0.18f * std::tanh((a - 0.8f) * (1.0f / 0.18f));
+        float y = 0.8f + 0.18f * fastTanh((a - 0.8f) * (1.0f / 0.18f));
         return x < 0.0f ? -y : y;
     };
-    for (int s = 0; s < CH; s++) {
-        float g = volNow + (vol - volNow) * (float)(s + 1) / (float)CH;
-        layerOutL[0][s] = safe(busSat(g * bufL[0][s]));
-        layerOutR[0][s] = safe(busSat(g * bufR[0][s]));
-        layerOutL[1][s] = safe(busSat(g * bufL[1][s]));
-        layerOutR[1][s] = safe(busSat(g * bufR[1][s]));
-        outL[s] = safe(busSat(g * (bufL[0][s] + bufL[1][s])));
-        outR[s] = safe(busSat(g * (bufR[0][s] + bufR[1][s])));
+    const float volStep = (vol - volNow) * (1.0f / (float)CH);
+    if (wantLayerOuts) {
+        for (int s = 0; s < CH; s++) {
+            float g = volNow + volStep * (float)(s + 1);
+            layerOutL[0][s] = safe(busSat(g * bufL[0][s]));
+            layerOutR[0][s] = safe(busSat(g * bufR[0][s]));
+            layerOutL[1][s] = safe(busSat(g * bufL[1][s]));
+            layerOutR[1][s] = safe(busSat(g * bufR[1][s]));
+            outL[s] = safe(busSat(g * (bufL[0][s] + bufL[1][s])));
+            outR[s] = safe(busSat(g * (bufR[0][s] + bufR[1][s])));
+        }
+    } else {
+        for (int s = 0; s < CH; s++) {
+            float g = volNow + volStep * (float)(s + 1);
+            outL[s] = safe(busSat(g * (bufL[0][s] + bufL[1][s])));
+            outR[s] = safe(busSat(g * (bufR[0][s] + bufR[1][s])));
+        }
     }
+    layerOutsValid = wantLayerOuts;
     volNow = vol;
 }
 
@@ -2326,9 +3671,15 @@ void Engine::renderMulti(float *L, float *R, float *lAL, float *lAR, float *lBL,
     if (hostSync && hostPlaying)
         hostPpq += n * hostBpm / (60.0 * sr);
     renderSampleCursor = 0;
+    const bool wantLayerOuts = (lAL != nullptr || lAR != nullptr || lBL != nullptr || lBR != nullptr);
+    if (wantLayerOuts && !layerOutsValid && gpos < CH) {
+        std::memset(layerOutL, 0, sizeof(layerOutL));
+        std::memset(layerOutR, 0, sizeof(layerOutR));
+        layerOutsValid = true;
+    }
     while (n > 0) {
         if (gpos >= CH) {
-            chunk();
+            chunk(wantLayerOuts);
             gpos = 0;
         }
         int k = std::min(CH - gpos, n);
@@ -2357,8 +3708,15 @@ void Engine::renderMulti(float *L, float *R, float *lAL, float *lAR, float *lBL,
 int Engine::voicesSounding() const
 {
     int n = 0;
-    for (const auto &v : V)
-        n += v.layer >= 0 && v.e[1].st != ES_IDLE;
+    for (int w = 0; w < VOICE_WORDS; ++w) {
+        uint64_t bits = activeVoiceMask[w];
+        while (bits != 0ull) {
+            const int b = ctz64(bits);
+            bits &= bits - 1ull;
+            const Voice &v = V[(w << 6) + b];
+            n += v.layer >= 0 && v.e[1].st != ES_IDLE;
+        }
+    }
     return n;
 }
 } // namespace rv

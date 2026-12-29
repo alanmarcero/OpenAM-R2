@@ -62,9 +62,16 @@ public:
     void setMicrotuning(const float *cents128, float masterCents, bool custom)
     {
         masterTuneCents = masterCents;
-        useCustomTuning = custom && cents128 != nullptr;
-        if (useCustomTuning)
+        const bool wantCustom = custom && cents128 != nullptr;
+        if (wantCustom && (!useCustomTuning || std::memcmp(tuningCents, cents128, sizeof(tuningCents)) != 0))
             std::memcpy(tuningCents, cents128, sizeof(tuningCents));
+        useCustomTuning = wantCustom;
+    }
+    bool consumeSeqChordDirty() noexcept
+    {
+        const bool d = seqChordDirty;
+        seqChordDirty = false;
+        return d;
     }
     int voiceCount() const { return nVoices; }
 
@@ -127,10 +134,18 @@ public:
     float lfoValue(int layer, int k) const { return L_[layer].lfoShow[k]; }
 
 private:
+    static constexpr int VOICE_WORDS = (VOICE_POOL + 63) / 64;
+
     struct Env {
         double v = 0.0;                          /* double: float rounds away a step under half a float step */
+        double cachedK = 0.0;
+        float cachedTgt = 0.0f;
+        float cachedParam = -1e9f;
+        float cachedCal = -1.0f;
         float dly = 0.0f;
+        int16_t cachedSus = -1;
         uint8_t st = 0;                          /* ES_* */
+        uint8_t cachedSt = 255;
     };
     enum { ES_IDLE, ES_DELAY, ES_ATT, ES_DEC, ES_REL };
 
@@ -222,19 +237,24 @@ private:
     Program prog;
     Layer L_[2];
     std::vector<Voice> V;
+    uint64_t activeVoiceMask[VOICE_WORDS] = {};
+    void markVoiceActive(int i) noexcept { activeVoiceMask[(unsigned)i >> 6] |= 1ull << (i & 63); }
+    void clearVoiceActive(int i) noexcept { activeVoiceMask[(unsigned)i >> 6] &= ~(1ull << (i & 63)); }
     int nVoices = MAXV, quality = 1;
     uint32_t groupSeq = 0;
-    float sr = 44100.0f;
+    float sr = 44100.0f, isr = 1.0f / 44100.0f, sqrtSrRatio = 1.0f;
     float vol = volumeGain(VOLUME_DEFAULT), volNow = volumeGain(VOLUME_DEFAULT);
     const float *tab = nullptr;
     uint32_t ageN = 0, noiseSeed = 0x2545F491u;
     float bendV = 0, mwV = 0, prV = 0, brV = 0, ftV = 0, exV = 0, brightV = 0;
     float ctl[7] = {};                           /* the same, gliding (chunk) */
-    float ctlK = 0.0f;                           /* the glide's step this chunk */
+    float ctlK = 0.0f, slopKd = 0.0f, cutSmoothKa = 0.0f;
     float dcR = 0.999f;
     float lpK = 1.0f;
     float noiseLpK = 1.0f;
     bool susOn = false, holdOn = false;   /* estimate: HOLD is not program data */
+    bool seqChordDirty = true;
+    bool layerOutsValid = false;
     bool hostPlaying = false, hostSync = true;
     double hostPpq = 0.0, hostBpm = 120.0;
     float bufL[2][CH] = {}, bufR[2][CH] = {};
@@ -289,14 +309,17 @@ private:
     void assignRoles(int l, int note, int base, const int *indices, int count, int (&roles)[MAXV]);
     void releaseVoice(Voice &v);
     void voiceKill(Voice &v);
-    void chunk();
+    void chunk(bool wantLayerOuts = false);
     void clockChunk(int l);
     void arpStep(int l);
     void arpRebuild(int l);
     void polyStep(int l);
     void polyNotesOff(int l);
     void gatedStep(int l, bool fromKey);
-    void voiceChunk(Voice &v, float *L, float *R);
+    struct VoiceBatchSlot;
+    bool prepareVoiceBatchSlot(Voice &v, VoiceBatchSlot &slot);
+    void runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *Lo, float *Ro);
+    bool voiceChunk(Voice &v, float *L, float *R);
     void modulate(Voice &v, Layer &ly, float *src);
     float lfoHz(const Layer &ly, int k, float extra) const;
     double lfoCycle(const Layer &ly, int k) const;

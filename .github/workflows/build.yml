@@ -89,7 +89,12 @@ jobs:
 
       - name: configure
         shell: bash
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cmake -B build -A x64 -T ClangCL -DCMAKE_BUILD_TYPE=Release
+          else
+            cmake -B build -DCMAKE_BUILD_TYPE=Release
+          fi
 
       - name: build
         shell: bash

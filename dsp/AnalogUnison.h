@@ -148,27 +148,38 @@ struct Body {
     float band = 0.0f, low = 0.0f, subBand = 0.0f, subLow = 0.0f;
     float k = 0.0f, ks = 0.0f, m = 0.0f, ms = 0.0f, inv = 0.0f;
     float gain = 0.0f, target = 0.0f, step = 0.0f;
+    float cachedCps = -1.0f, cachedAmount = -1.0f;
+    int cachedSubDiv = -1, cachedSlot = -1, cachedCount = -1;
 
     void tune(float cyclesPerSample, int subDivider, int slot, int count, float amount, float smoothing)
     {
-        const float n = static_cast<float>(count);
-        float next = 0.0f;
-        if (amount > 0.0f && count > 1) {
-            const float power = n * centerShare(n, amount);
-            const float weight = slot == 0 ? power : (n - power) / (n - 1.0f);
-            next = std::sqrt(weight) - 1.0f;
+        if (slot != cachedSlot || count != cachedCount || amount != cachedAmount) {
+            cachedSlot = slot;
+            cachedCount = count;
+            cachedAmount = amount;
+            const float n = static_cast<float>(count);
+            float next = 0.0f;
+            if (amount > 0.0f && count > 1) {
+                const float power = n * centerShare(n, amount);
+                const float weight = slot == 0 ? power : (n - power) / (n - 1.0f);
+                next = std::sqrt(weight) - 1.0f;
+            }
+            target = next;
         }
-        target = next;
         step = smoothing;
         if (smoothing >= 1.0f)
-            gain = next;
+            gain = target;
+        if (subDivider <= 1)
+            subBand = subLow = 0.0f;
+        if (cyclesPerSample == cachedCps && subDivider == cachedSubDiv)
+            return;
+        cachedCps = cyclesPerSample;
+        cachedSubDiv = subDivider;
         const float w = 3.14159265f * std::clamp(cyclesPerSample, 0.00005f, 0.44f);
         k = std::tan(w);
         ks = 0.0f;
         if (subDivider > 1)
             ks = std::tan(w / static_cast<float>(subDivider));
-        if (subDivider <= 1)
-            subBand = subLow = 0.0f;
         m = 1.0f / (1.0f + k * k);
         ms = 1.0f / (1.0f + ks * ks);
         inv = 1.0f / (2.0f + k * m + ks * ms);

@@ -99,10 +99,23 @@ public:
         }
     }
     float tailLevel() const { return tail; }
+    bool isIdleOff() const { return !on && !wantOn && !flushing && xf == 0.0f && wantType == type; }
     void flush() { flushing = init; }       /* fade out, empty the lines, fade back in (a new effect is empty) */
 
     void process(float *L, float *R, int n)
     {
+        if (isIdleOff()) {
+            if (sMix != tMix || sP1 != tP1 || sP2 != tP2 || tail > 0.0f) {
+                for (int i = 0; i < n; i++) {
+                    sMix += (tMix - sMix) * kp;
+                    sP1 += (tP1 - sP1) * kp;
+                    sP2 += (tP2 - sP2) * kp;
+                    tail *= 0.9999f;
+                }
+                tail = flushDn(tail);
+            }
+            return;
+        }
         for (int i = 0; i < n; i++) {
             /* a new type or off fades out, then the new type fades in; a silent effect changes type at once */
             bool wantRun = wantOn;
@@ -222,7 +235,7 @@ private:
                 bbdWob += 2.0f * PI * 0.6f * isr;
                 if (bbdWob > 2.0f * PI)
                     bbdWob -= 2.0f * PI;
-                d *= 1.0f + 0.0025f * std::sin(bbdWob);
+                d *= 1.0f + 0.0025f * fastSin0To2Pi(bbdWob);
             }
             d = clampf(d, 2.0f, (float)dlN - 4.0f);
             /* estimate: the echoes' tone, from Dafonk's recordings: a low-pass at about 7.5 kHz (mono), 5.6 kHz
@@ -259,11 +272,19 @@ private:
             if (type == FX_CHORUS) {
                 /* estimate: Dafonk's recordings, 0.045 / 0.52 / 1.84 / 3.16 / 3.66 Hz at 0 / 25 / 50 / 75 / 100 % */
                 static const float HZ[5] = {0.045f, 0.52f, 1.84f, 3.16f, 3.66f};
-                float x = clampf(sP1 / 255.0f, 0.0f, 1.0f) * 4.0f;
+                static const float LOG2_RATIO[4] = {
+                    std::log2(0.52f / 0.045f),
+                    std::log2(1.84f / 0.52f),
+                    std::log2(3.16f / 1.84f),
+                    std::log2(3.66f / 3.16f)
+                };
+                float x = clampf(sP1 * (1.0f / 255.0f), 0.0f, 1.0f) * 4.0f;
                 int i = x >= 3.0f ? 3 : (int)x;
-                rate = HZ[i] * std::pow(HZ[i + 1] / HZ[i], x - (float)i);   /* estimate: a log curve between them */
-            } else
-                rate = 0.02f + std::pow(sP1 / 255.0f, 2.0f) * 6.0f;   /* estimate: the flangers' rate */
+                rate = HZ[i] * fexp2(LOG2_RATIO[i] * (x - (float)i));   /* estimate: a log curve between them */
+            } else {
+                const float u = sP1 * (1.0f / 255.0f);
+                rate = 0.02f + u * u * 6.0f;   /* estimate: the flangers' rate */
+            }
             float depth = sP2 / 127.0f;
             lfoPh += rate * isr;
             if (lfoPh >= 1.0f)
@@ -298,15 +319,18 @@ private:
         case FX_PHASER_HI:
         case FX_PHASER_LO:
         case FX_PHASER_MST: {
-            float rate = 0.03f + std::pow(sP1 / 255.0f, 2.0f) * 7.0f, depth = sP2 / 127.0f; /* estimate: the rate */
+            const float u = sP1 * (1.0f / 255.0f);
+            float rate = 0.03f + u * u * 7.0f, depth = sP2 * (1.0f / 127.0f); /* estimate: the rate */
             float fb = type == FX_PHASER_HI ? 0.78f : type == FX_PHASER_LO ? 0.35f : 0.6f;  /* estimate: the feedback */
             lfoPh += rate * isr;
             if (lfoPh >= 1.0f)
                 lfoPh -= 1.0f;
             for (int c = 0; c < 2; c++) {
                 float ph = lfoPh + (c ? 0.25f : 0.0f);   /* estimate: all three in stereo (Razmo) */
-                float m = 0.5f + 0.5f * std::sin(2.0f * PI * ph);   /* estimate: a sine */
-                float fc = 180.0f * std::exp2(depth * 4.5f * m + (1.0f - depth) * 2.0f);   /* estimate: the sweep */
+                if (ph >= 1.0f)
+                    ph -= 1.0f;
+                float m = 0.5f + 0.5f * fastSin0To2Pi(2.0f * PI * ph);   /* estimate: a sine */
+                float fc = 180.0f * fexp2(depth * 4.5f * m + (1.0f - depth) * 2.0f);   /* estimate: the sweep */
                 float t = tanW(clampf(PI * fc * isr, 0.0f, 1.2f)), a = (t - 1.0f) / (t + 1.0f);
                 float x = (c ? x1 : x0) + fbS[c] * fb;
                 for (int k = 0; k < 6; k++) {                    /* first-order allpasses */
@@ -351,7 +375,7 @@ private:
                 if (rvMph[i] >= 1.0f)
                     rvMph[i] -= 1.0f;
                 /* estimate: TIME lengthens the lines, up to 40 % */
-                float d = minf(RV_LEN[i] * lenScale + modDepth * std::sin(2.0f * PI * rvMph[i]), (float)N - 3.0f);
+                float d = minf(RV_LEN[i] * lenScale + modDepth * fastSin0To2Pi(2.0f * PI * rvMph[i]), (float)N - 3.0f);
                 float p = (float)rvW[i] - d;
                 while (p < 0.0f)
                     p += (float)N;
@@ -403,8 +427,9 @@ private:
         }
         case FX_DISTORTION: {
             /* estimate: a near-clean boost up to about P1 150 to 190, heavy drive above (Montyrivers, jurfin) */
-            float g = 1.0f + std::pow(sP1 / 255.0f, 10.0f) * 60.0f;   /* estimate: up to 35.7 dB */
-            float fc = 800.0f * std::exp2(sP2 / 127.0f * 4.3f);      /* estimate: 800 Hz to 15.8 kHz */
+            const float u = sP1 * (1.0f / 255.0f), u2 = u * u, u4 = u2 * u2, u8 = u4 * u4;
+            float g = 1.0f + (u8 * u2) * 60.0f;                      /* estimate: up to 35.7 dB */
+            float fc = 800.0f * fexp2(sP2 * (4.3f / 127.0f));        /* estimate: 800 Hz to 15.8 kHz */
             float k = 1.0f - std::exp(-2.0f * PI * fc * isr);
             float lvl = 1.0f / (1.0f + 0.35f * std::sqrt(g));        /* estimate: the trim, with the 1.4 below */
             for (int c = 0; c < 2; c++) {

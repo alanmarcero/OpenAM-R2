@@ -92,14 +92,24 @@ target_compile_definitions(OpenAMR2 PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0)
 
+set(_openam_lto_flags juce::juce_recommended_lto_flags)
+add_library(openamr2_opt_flags INTERFACE)
+if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(_openam_lto_flags "")
+    target_compile_options(openamr2_opt_flags INTERFACE
+        $<$<NOT:$<CONFIG:Debug>>:/O2>
+        $<$<NOT:$<CONFIG:Debug>>:/clang:-O3>)
+endif()
+
 target_link_libraries(OpenAMR2 PRIVATE
     OpenAMR2Data
     juce::juce_audio_utils
     $<$<PLATFORM_ID:Linux>:atomic>
     PUBLIC
     juce::juce_recommended_config_flags
-    juce::juce_recommended_lto_flags
-    juce::juce_recommended_warning_flags)
+    ${_openam_lto_flags}
+    juce::juce_recommended_warning_flags
+    openamr2_opt_flags)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/OpenAMSuite.cmake")
 openam_configure_audio_drivers(OpenAMR2)
@@ -117,7 +127,7 @@ if(OPENAMR2_SNAPSHOT)
     target_compile_definitions(OpenAMR2Shot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1
         JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1
         JucePlugin_VersionString="${PLUGIN_VERSION}")
-    target_link_libraries(OpenAMR2Shot PRIVATE OpenAMR2Data juce::juce_audio_utils $<$<PLATFORM_ID:Linux>:atomic> juce::juce_recommended_config_flags)
+    target_link_libraries(OpenAMR2Shot PRIVATE OpenAMR2Data juce::juce_audio_utils $<$<PLATFORM_ID:Linux>:atomic> juce::juce_recommended_config_flags openamr2_opt_flags)
 endif()
 
 include(CTest)
@@ -126,14 +136,17 @@ if(BUILD_TESTING)
     target_include_directories(openamr2_engine_tests PRIVATE dsp)
     target_compile_definitions(openamr2_engine_tests PRIVATE _USE_MATH_DEFINES
         OPENAMR2_BANK="${CMAKE_CURRENT_SOURCE_DIR}/presets/Alan-M_Prophet_08_Patches_rev4.syx")
+    target_link_libraries(openamr2_engine_tests PRIVATE openamr2_opt_flags)
     add_test(NAME openamr2_engine_tests COMMAND openamr2_engine_tests)
 
     add_executable(openamr2_midi_tests tests/midi_tests.cpp dsp/Rev2Midi.cpp dsp/Rev2Syx.cpp dsp/Params.cpp)
     target_include_directories(openamr2_midi_tests PRIVATE dsp)
+    target_link_libraries(openamr2_midi_tests PRIVATE openamr2_opt_flags)
     add_test(NAME openamr2_midi_tests COMMAND openamr2_midi_tests)
 
     add_executable(openamr2_sysex_tests tests/sysex_tests.cpp dsp/P08Program.cpp dsp/P08Syx.cpp dsp/Rev2Syx.cpp dsp/Params.cpp)
     target_include_directories(openamr2_sysex_tests PRIVATE dsp)
+    target_link_libraries(openamr2_sysex_tests PRIVATE openamr2_opt_flags)
     add_test(NAME openamr2_sysex_tests COMMAND openamr2_sysex_tests "${CMAKE_CURRENT_SOURCE_DIR}/presets/Alan-M_Prophet_08_Patches_rev4.syx")
 
     if(OPENAMR2_SNAPSHOT)

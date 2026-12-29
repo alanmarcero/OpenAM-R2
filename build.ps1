@@ -43,8 +43,8 @@ if (Test-Path $juceLocal) {
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($Target -ne "") {
-    & cmake --build build --target $Target
+    & cmake --build build --target $Target --parallel 4
 } else {
-    & cmake --build build
+    & cmake --build build --parallel 4
 }
 exit $LASTEXITCODE
