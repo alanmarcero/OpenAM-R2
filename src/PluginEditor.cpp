@@ -3127,27 +3127,23 @@ void Panel::paintBackground(juce::Graphics &g)
 
 void Panel::paint(juce::Graphics &g)
 {
-    float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
-    /* (under the section zoom: the whole panel at the size without the zoom, the shown section sharp on top) */
-    float full = sharp.full(sc);
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
     auto &image = background[view];
     float &made = backgroundScale[view];
-    const bool remake = sharp.remake(image, made, full);
+    const bool remake = image.isNull() || std::fabs(sc - made) > 0.01f;
     /* (a resize drag stretches the last picture until the mouse button is up) */
     pictureHeld = remake && image.isValid() && isShowing()
                   && juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown();
     if (remake && !pictureHeld) {
-        made = full;
-        image = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * full)),
-                            juce::jmax(1, (int)std::ceil(H * full)), true);
+        made = sc;
+        image = juce::Image(juce::Image::RGB, juce::jmax(1, (int)std::ceil(W * sc)),
+                            juce::jmax(1, (int)std::ceil(H * sc)), true);
         juce::Graphics bg(image);
-        bg.addTransform(juce::AffineTransform::scale(full));
+        bg.addTransform(juce::AffineTransform::scale(sc));
         paintBackground(bg);
     }
     /* (one picture pixel to one screen pixel, except while held) */
     g.drawImageTransformed(image, juce::AffineTransform::scale(1.0f / made));
-    if (!pictureHeld)
-        sharp.draw(g, sc, made, [this](juce::Graphics &zg, float) { paintBackground(zg); });
 }
 
 void Panel::timerCallback()
@@ -3170,8 +3166,6 @@ void Panel::showView(int v)
         parts[i]->setVisible(((partViews[i] >> v) & 1) != 0 && (!kbPart || keyboardDeckVisible_));
     }
     timerCallback();
-    if (viewChanged)
-        viewChanged();
     repaint();
 }
 
@@ -3239,32 +3233,9 @@ ReevesEditor::ReevesEditor(ReevesProcessor &p)
 
     setWantsKeyboardFocus(proc.extendedSettings.qwertyCaptureEnabled);
 
-    /* the section zoom's sections: the page's frames, each with its title (a click there zooms) */
-    panel.viewChanged = [this] {
-        std::vector<Frame> frames;
-        if (panel.view == 0)
-            frames.assign(std::begin(FRAMES), std::end(FRAMES));
-        for (const auto &f : EDIT_FRAMES) {
-            if (f.view != panel.view)
-                continue;
-            const float top = f.rows == 1 ? EB_TOP : EA_TOP;
-            const float bottom = f.rows == 0 ? EA_BOTTOM : EB_BOTTOM;
-            frames.push_back({{f.x, top, f.w, bottom - top}, f.title});
-        }
-        std::vector<szoom::Section> sections;
-        for (const auto &f : frames) {
-            const auto gap = titleGap(f.r, f.title);
-            const juce::Rectangle<float> tab(gap.getStart(), f.r.getY() - 2.5f, gap.getLength() + 4.5f, 5.0f);
-            sections.push_back({toPanel(f.r.expanded(0.45f)), toPanel(tab)});
-        }
-        zoom.setSections(sections);
-    };
-    panel.viewChanged();
-
     currentPanelH = proc.extendedSettings.keyboardVisible ? ReevesPanel::H : ReevesPanel::H_NO_KB;
     panel.setKeyboardDeckVisible(proc.extendedSettings.keyboardVisible);
     panel.setSize(ReevesPanel::W, currentPanelH);
-    zoom.setPanelSize((float)ReevesPanel::W, (float)currentPanelH);
     applyTheme(proc.extendedSettings.theme);
 
     const double W = ReevesPanel::W;
@@ -3412,7 +3383,6 @@ void ReevesEditor::applyKeyboardVisible(bool visible)
     panel.setKeyboardDeckVisible(visible);
     currentPanelH = visible ? ReevesPanel::H : ReevesPanel::H_NO_KB;
     panel.setSize(ReevesPanel::W, currentPanelH);
-    zoom.setPanelSize((float)ReevesPanel::W, (float)currentPanelH);
     const int chromeH = kToolbarH + (proc.extendedSettings.hoverBarEnabled ? kHoverBarH : 0);
     const float s = (float)getWidth() / (float)ReevesPanel::W;
     setResizeLimits((int)(ReevesPanel::W * 0.4), (int)(currentPanelH * 0.4) + chromeH,
@@ -3819,8 +3789,9 @@ void ReevesEditor::resized()
     if (showHover)
         hoverBar.setBounds(b.removeFromBottom(kHoverBarH));
 
-    zoom.setViewport(b);
-    zoom.resized();
+    const float panelScale = juce::jmin((float)b.getWidth() / (float)ReevesPanel::W,
+                                        (float)b.getHeight() / (float)currentPanelH);
+    panel.setTransform(juce::AffineTransform::scale(panelScale).translated((float)b.getX(), (float)b.getY()));
 
     if (browserOverlay != nullptr && browserOverlay->isVisible())
         browserOverlay->setBounds(getLocalBounds().withTrimmedTop(kToolbarH).reduced(24, 16));

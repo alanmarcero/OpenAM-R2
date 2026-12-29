@@ -17,7 +17,6 @@
 #include "TipsText.h"
 #include "PluginProcessor.h"
 #include "ui/Look.h"
-#include "SectionZoom.h"
 #include "ui/Render.h"
 #include "suite/ExtendedSettingsDialog.h"
 #include "suite/PatchBrowserComponent.h"
@@ -33,7 +32,6 @@ public:
     void paint(juce::Graphics &) override;
 
     ReevesProcessor &proc;
-    szoom::Sharp sharp;                      /* (the section zoom: the shown section drawn sharp) */
     int layer() const { return proc.editLayer.load(); }
 
     /* the page under the top strip: FRONT (0) or one of EDIT's views (1 to 3) */
@@ -41,7 +39,6 @@ public:
     void showView(int v);
     void setKeyboardDeckVisible(bool visible);
     void cancelPerformanceDrag();
-    std::function<void()> viewChanged;       /* (the editor's: the zoom's sections follow the page) */
 
     /* what the display shows */
     enum Page { P_HOME, P_MISC, P_MOD, P_ARP, P_GSEQ, P_STEPS, P_GLOBAL, P_POLYREC };
@@ -149,8 +146,6 @@ private:
     std::unique_ptr<suite::PatchBrowserComponent> browserOverlay;
     std::unique_ptr<suite::ExtendedSettingsDialog> settingsOverlay;
     std::unique_ptr<juce::FileChooser> fileChooser;
-    szoom::Driver zoom{*this, panel, (float)ReevesPanel::W, (float)ReevesPanel::H, rvui::col::ink, rvui::col::ink,
-                       rvui::col::closeTop, rvui::col::closeBottom, &panel.sharp};
     /* tooltips (the control under the mouse: its name and a line on what it does; SwtdHelp.h) */
     swtd::Tips tips { this, "openamr2", kTips };
     int currentPanelH = ReevesPanel::H;
