@@ -170,7 +170,7 @@ inline float velAmt(float amt, int velocity, float vel)
 {
     return clampf(amt + (amt < 0.0f ? -1.0f : 1.0f) * (float)velocity * vel, -127.0f, 127.0f);
 }
-// 4-pole resonance (0..1) -> feedback k: Curtis 4-pole Q curve up to 78 % (0.88 at 20 %, 1.42 at 40 %,
+// 4-pole resonance (0..1) -> feedback k: PA397 4-pole Q curve up to 78 % (0.88 at 20 %, 1.42 at 40 %,
 // 2.15 at 50 %), then linear to 1.2 so self-oscillation starts at RESONANCE 112 ('08 BD at 114, Drop Da Bomb at 116).
 inline float reso4(float r)
 {
@@ -225,10 +225,10 @@ Engine::Engine()
         V[i].seed = 0x1234567u + 7919u * (uint32_t)i;
         V[i].panSlot = PAN_SLOT[i % MAXV];
         if (i > 0) {
-            // Post-autotune 8-voice Curtis voice-card component tolerances (voice 0 centered).
-            V[i].calCut = rndF(calSeed) * 0.0075f;
+            // Post-autotune 8-voice PA397 voice-card component tolerances (voice 0 centered).
+            V[i].calCut = rndF(calSeed) * 0.0135f;
             V[i].calRes = 1.0f + rndF(calSeed) * 0.022f;
-            V[i].calEnv = 1.0f + rndF(calSeed) * 0.036f;
+            V[i].calEnv = 1.0f + rndF(calSeed) * 0.038f;
             V[i].calGain = 1.0f + rndF(calSeed) * 0.025f;
         }
     }
@@ -879,6 +879,24 @@ void Engine::startVoice(Voice &v, int l, int key, int note, float vel, bool retr
             d = 0.0f;
         for (float &fs : v.f)
             fs = 0.0f;
+        if (P[L_POLE4]) {
+            // An analog 4-pole ladder stays powered behind the closed VCA; seed its steady limit-cycle eigenvector
+            // above the Hopf threshold so self-oscillating kicks, zaps, and leads speak within the 2.5 ms VCA attack.
+            const bool analog = unison.model && uniCount >= 2 && !(P[L_O1_RESET] && P[L_O2_RESET]);
+            const float disp = analog ? vintageDriftScale * unison.vintage : vintageDriftScale;
+            const float calResScaled = 1.0f + (v.calRes - 1.0f) * disp;
+            const float kInit = clampf(reso4(clampf((float)P[L_RESO], 0.0f, 127.0f) * (1.0f / 127.0f)) * calResScaled, 0.0f, 1.22f);
+            if (kInit > 1.002f) {
+                const float wResInit = minf((kInit - 0.65f) * (1.0f / 0.55f), 1.0f);
+                const float fbCompInit = 1.85f - 1.3542f * wResInit;
+                const float amp3 = 0.85f * std::sqrt(2.0f * (kInit - 1.002f) / fbCompInit);
+                const float th = PI * (rndF(v.seed) + 1.0f);
+                v.f[3] = amp3 * std::cos(th - 0.75f * PI);
+                v.f[2] = amp3 * 1.41421356f * std::cos(th - 0.50f * PI);
+                v.f[1] = amp3 * 2.0f * std::cos(th - 0.25f * PI);
+                v.f[0] = amp3 * 2.82842712f * std::cos(th);
+            }
+        }
         v.prevO1 = 0.0f;
         v.noiseLp = 0.0f;
         v.smOk = false;
@@ -2293,7 +2311,7 @@ bool Engine::prepareVoiceBatchSlot(Voice &v, VoiceBatchSlot &slot)
         const float sub = subSilent ? 0.0f : v.subR.out(v.flip);
         const float rawOsc = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
         slot.rawOsc[s] = rawOsc;
-        slot.xIn[s] = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
+        slot.xIn[s] = rawOsc + (cur[SM_GN] * 0.872f + 2e-5f) * nSample;
         slot.oct[s] = cur[SM_CUT] + cur[SM_ENV] * (float)v.e[0].v;
         slot.res[s] = cur[SM_RES];
         const float am = cur[SM_AM];
@@ -2410,7 +2428,7 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
     __m128 prevVres = _mm_set1_ps(-1e9f);
     __m128 vHz0 = _mm_set1_ps(20.0f), vgBase = _mm_setzero_ps();
     __m128 vg1Base = _mm_set1_ps(1.0f), vGBase = _mm_setzero_ps(), vG4Base = _mm_setzero_ps();
-    __m128 vwRes = _mm_setzero_ps(), vFbComp = _mm_set1_ps(4.5f), vInvPoleRail = _mm_set1_ps(1.0f / 2.8f);
+    __m128 vwRes = _mm_setzero_ps(), vFbComp = _mm_set1_ps(1.85f), vInvPoleRail = _mm_set1_ps(1.0f / 4.6f);
     __m128 vOutComp = _mm_set1_ps(1.0f), vInvLinDen = _mm_set1_ps(1.0f);
     bool anyHighQ = false;
 
@@ -2475,10 +2493,10 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
 
         if (anyHighQ) {
             const __m128 vy3Sq = _mm_mul_ps(vy3, vy3);
-            const __m128 vyOdd = _mm_sub_ps(_mm_mul_ps(_mm_set1_ps(0.73f),
-                                                       softT4(_mm_mul_ps(vy3, _mm_set1_ps(1.0f / 0.73f)))), vy3);
-            const __m128 vyEven = _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.155f), vy3Sq),
-                                             fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.6f), vy3Sq))));
+            const __m128 vyOdd = _mm_sub_ps(_mm_mul_ps(_mm_set1_ps(1.205f),
+                                                       softT4(_mm_mul_ps(vy3, _mm_set1_ps(1.0f / 1.205f)))), vy3);
+            const __m128 vyEven = _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.0939f), vy3Sq),
+                                             fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.2202f), vy3Sq))));
             vy3 = _mm_add_ps(vy3, _mm_mul_ps(vwRes, _mm_add_ps(vyOdd, vyEven)));
         }
         return vy3;
@@ -2491,7 +2509,7 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
         const __m128 vy0p = _mm_add_ps(_mm_mul_ps(vG, vu0), vq0);
         const __m128 vd0 = _mm_mul_ps(vg1, _mm_sub_ps(vu0, vf0));
         const __m128 vd1 = _mm_mul_ps(vg1, _mm_sub_ps(vy0p, vf1));
-        const __m128 vInvRail2 = _mm_set1_ps(1.0f / 1.55f);
+        const __m128 vInvRail2 = _mm_set1_ps(1.0f / 4.6f);
         const __m128 vG0 = otaStageG_4v(vd0, vg, vInvRail2);
         const __m128 vG1 = otaStageG_4v(vd1, vg, vInvRail2);
         const __m128 v1mG1 = _mm_sub_ps(vOne, vG1);
@@ -2528,12 +2546,14 @@ void Engine::runVoiceBatch4(int layer, VoiceBatchSlot *slots, int count, float *
         if (_mm_movemask_ps(_mm_cmpeq_ps(vres, prevVres)) != 0xF) {
             prevVres = vres;
             if (pole4) {
+                const __m128 vwFb = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(vres, _mm_set1_ps(0.10f)),
+                                                                     _mm_set1_ps(1.0f / 0.35f)), _mm_setzero_ps()), vOne);
                 vwRes = _mm_min_ps(_mm_max_ps(_mm_mul_ps(_mm_sub_ps(vres, _mm_set1_ps(0.65f)),
                                                          _mm_set1_ps(1.0f / 0.55f)), _mm_setzero_ps()), vOne);
                 anyHighQ = (_mm_movemask_ps(_mm_cmpgt_ps(vwRes, _mm_setzero_ps())) != 0);
-                vFbComp = _mm_sub_ps(_mm_set1_ps(4.5f), _mm_mul_ps(_mm_set1_ps(3.15f), vwRes));
-                vInvPoleRail = fastRcp4(_mm_add_ps(_mm_set1_ps(2.8f), _mm_mul_ps(_mm_set1_ps(0.8f), vwRes)));
-                vOutComp = _mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.45f), vres));
+                vFbComp = _mm_mul_ps(vwFb, _mm_sub_ps(_mm_set1_ps(1.85f), _mm_mul_ps(_mm_set1_ps(1.3542f), vwRes)));
+                vInvPoleRail = fastRcp4(_mm_add_ps(_mm_set1_ps(4.6f), _mm_mul_ps(_mm_set1_ps(1.34f), vwRes)));
+                vOutComp = _mm_add_ps(_mm_set1_ps(1.042f), _mm_mul_ps(_mm_set1_ps(0.42f), vres));
             } else {
                 const __m128 over = _mm_max_ps(_mm_sub_ps(vres, _mm_set1_ps(0.5858f)), _mm_setzero_ps());
                 vOutComp = fastRcp4(_mm_add_ps(vOne, _mm_mul_ps(_mm_set1_ps(0.16f), over)));
@@ -3085,7 +3105,7 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f, glLo = 1.0f, grLo = 1.0f;
     float cachedOct = -1e9f, cachedHz0 = 20.0f, cachedGBase = 0.0f;
     float cachedG1Base = 1.0f, cachedGBigBase = 0.0f, cachedG4Base = 0.0f;
-    float cachedFilterRes = -1e9f, cachedWRes = 0.0f, cachedFbComp = 4.5f, cachedInvPoleRail = 1.0f / 2.8f;
+    float cachedFilterRes = -1e9f, cachedWRes = 0.0f, cachedFbComp = 1.85f, cachedInvPoleRail = 1.0f / 4.6f;
     float cachedOutComp = 1.0f, cachedInvLinDen = 1.0f;
 
     /* unified ZDF PA397 OTA filter: 4-pole ladder or 2-pole tapped from stages 1..2 with bandpass feedback */
@@ -3099,7 +3119,7 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             const float y0p = G * u0 + q0;
             const float dArr[4] = {g1 * (u0 - f0), g1 * (y0p - f1), 0.0f, 0.0f};
             float GArr[4];
-            otaStageG4(dArr, g, 1.0f / 1.55f, GArr);
+            otaStageG4(dArr, g, 1.0f / 4.6f, GArr);
             const float G0 = GArr[0], G1 = GArr[1];
             q0 = (1.0f - G0) * f0;
             q1 = (1.0f - G1) * f1;
@@ -3140,8 +3160,8 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         // High-Q output buffer OTA asymmetry and soft saturation (~-29 dBc H2, ~-31 dBc H3 at full resonance)
         // applied outside the 4-pole phase loop so self-oscillation pitch stays exact across octaves.
         const float y3Sq = y3 * y3;
-        const float yOdd = 0.73f * softT(y3 * (1.0f / 0.73f)) - y3;
-        const float yEven = 0.155f * y3Sq * fastRcp(1.0f + 0.6f * y3Sq);
+        const float yOdd = 1.205f * softT(y3 * (1.0f / 1.205f)) - y3;
+        const float yEven = 0.0939f * y3Sq * fastRcp(1.0f + 0.2202f * y3Sq);
         return y3 + cachedWRes * (yOdd + yEven);
     };
 
@@ -3310,7 +3330,7 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         }
         float sub = subSilent ? 0.0f : v.subR.out(v.flip);
         float rawOsc = cur[SM_G1] * o1 + cur[SM_G2] * o2 + cur[SM_GS] * sub;
-        float x = rawOsc + (cur[SM_GN] + 2e-5f) * v.noiseLp;
+        float x = rawOsc + (cur[SM_GN] * 0.872f + 2e-5f) * nSample;
 
         /* the low-pass, 2x/4x oversampled with exponential AUDIO MOD interpolated per substep */
         const float oct = cur[SM_CUT] + cur[SM_ENV] * (float)v.e[0].v;
@@ -3329,10 +3349,11 @@ bool Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         if (res != cachedFilterRes) {
             cachedFilterRes = res;
             if (pole4) {
-                cachedWRes = res > 0.65f ? minf((res - 0.65f) * (1.0f / 0.55f), 1.0f) : 0.0f;
-                cachedFbComp = 4.5f - 3.15f * cachedWRes;
-                cachedInvPoleRail = fastRcp(2.8f + 0.8f * cachedWRes);
-                cachedOutComp = 1.0f + 0.45f * res;
+                const float wFb = clampf((res - 0.10f) * (1.0f / 0.35f), 0.0f, 1.0f);
+                cachedWRes = clampf((res - 0.65f) * (1.0f / 0.55f), 0.0f, 1.0f);
+                cachedFbComp = wFb * (1.85f - 1.3542f * cachedWRes);
+                cachedInvPoleRail = fastRcp(4.6f + 1.34f * cachedWRes);
+                cachedOutComp = 1.042f + 0.42f * res;
             } else {
                 cachedOutComp = fastRcp(1.0f + 0.16f * maxf(res - 0.5858f, 0.0f));
             }

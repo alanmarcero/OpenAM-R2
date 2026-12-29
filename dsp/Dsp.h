@@ -208,14 +208,12 @@ inline float softT(float x)
     float x2 = x * x;
     return x * (27.0f + x2) * fastRcp(27.0f + 9.0f * x2);
 }
-/* the PA397 filter's input stage: division-free soft clip with subtle even-harmonic warmth as drive rises */
+// The PA397 filter's input stage: wide linear OTA headroom with subtle quadratic pair asymmetry.
 inline float satOta(float x)
 {
-    x = clampf(x, -1.5f, 1.5f);   /* estimate: no published input level */
-    float x2 = x * x;
-    float x4 = x2 * x2;
-    float even = 0.032f * x4 * (27.0f + x4) * fastRcp(27.0f + 9.0f * x4);
-    return x + even - 0.148148f * x2 * x;
+    constexpr float L = 3.45f, invL = 1.0f / L;
+    const float x2 = x * x;
+    return L * softT(x * invL) + 0.0085f * x2 * fastRcp(1.0f + 0.25f * x2);
 }
 /* the PA397 VCA's mild overdrive: linear through normal levels, gently asymmetric soft clip when pushed hot */
 inline float vcaSat(float x)
@@ -376,8 +374,8 @@ struct Wave {
     {
         float y = 0.0f;
         if (wSaw > 0.0f)
-            /* subtle RC charging curvature + reset bias of the PA397 integrator capacitor */
-            y += wSaw * ((2.0f * ph - 1.0f) + 0.045f * (ph * (1.0f - ph) - 1.0f / 6.0f));
+            // Deconvolved RC charging curvature of the PA397 integrator capacitor.
+            y += wSaw * ((2.0f * ph - 1.0f) + 0.012f * (ph * (1.0f - ph) - 1.0f / 6.0f));
         if (sw > 0.0f)
             y += sw * ((ph < spos ? 0.5f : -0.5f) - (spos - 0.5f));
         if (wTri > 0.0f)
@@ -470,8 +468,15 @@ struct Osc {
         }
         ph = p;
         float out = r.out(on ? w.at(p) : 0.0f);
-        /* mild analog differential waveshaper compression (preserves 50 % duty symmetry and pulse test levels) */
-        return on && w.wPul == 0.0f ? out - 0.015f * out * out * out : out;
+        if (!on || w.wPul > 0.0f)
+            return out;
+        if (w.wTri > 0.0f && w.wSaw == 0.0f && w.sw == 0.0f) {
+            // PA397 diode-folder turnaround rounding (-0.65 dB odd harmonics) and subtle -42.5 dBc H2 asymmetry.
+            const float y2 = out * out, y4 = y2 * y2;
+            return 1.007f * (out - 0.013f * out * y2 - 0.009f * out * y4)
+                   + 0.0065f * (y2 - 0.33333334f) + 0.003f * (y4 - 0.2f);
+        }
+        return out - 0.015f * out * out * out;
     }
 };
 
@@ -616,13 +621,12 @@ inline __m128 softT4(__m128 vx)
 
 inline __m128 satOta4(__m128 vx)
 {
-    vx = _mm_min_ps(_mm_max_ps(vx, _mm_set1_ps(-1.5f)), _mm_set1_ps(1.5f));
     const __m128 vx2 = _mm_mul_ps(vx, vx);
-    const __m128 vx4 = _mm_mul_ps(vx2, vx2);
-    const __m128 v27 = _mm_set1_ps(27.0f);
-    const __m128 num = _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.032f), vx4), _mm_add_ps(v27, vx4));
-    const __m128 even = _mm_mul_ps(num, fastRcp4(_mm_add_ps(v27, _mm_mul_ps(_mm_set1_ps(9.0f), vx4))));
-    return _mm_sub_ps(_mm_add_ps(vx, even), _mm_mul_ps(_mm_set1_ps(0.148148f), _mm_mul_ps(vx2, vx)));
+    const __m128 even = _mm_mul_ps(_mm_mul_ps(_mm_set1_ps(0.0085f), vx2),
+                                   fastRcp4(_mm_add_ps(_mm_set1_ps(1.0f), _mm_mul_ps(_mm_set1_ps(0.25f), vx2))));
+    const __m128 odd = _mm_mul_ps(_mm_set1_ps(3.45f),
+                                  softT4(_mm_mul_ps(vx, _mm_set1_ps(1.0f / 3.45f))));
+    return _mm_add_ps(odd, even);
 }
 
 inline __m128 otaStageG_4v(__m128 vd, __m128 vg, __m128 vInvL)

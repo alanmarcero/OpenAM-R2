@@ -7,6 +7,16 @@
 
 namespace openam_unison
 {
+// Each lane is a permanent trim on one physical voice, independent of note allocation.
+inline float trim(uint32_t card, uint32_t lane)
+{
+    uint32_t x = (card + 1u) * 0x9e3779b9u + (lane + 1u) * 0x85ebca6bu;
+    x = (x ^ (x >> 16)) * 0x7feb352du;
+    x = (x ^ (x >> 15)) * 0x846ca68bu;
+    x ^= x >> 16;
+    return static_cast<float>(x >> 8) * (1.0f / 8388608.0f) - 1.0f;
+}
+
 struct Settings {
     int model = 1; // Classic, Analog tight, Analog full
     float vintage = 1.0f;
@@ -17,8 +27,15 @@ struct Settings {
         const float scale = model == 1 ? 0.6f : 1.0f;
         if (count <= 2)
             return scale * (slot == 0 ? -0.32f : 0.68f);
+        if (slot <= 0)
+            return 0.0f;
         const int step = (slot & 1) ? slot : -slot;
-        return scale * static_cast<float>(step) / static_cast<float>(count - 1);
+        const float base = static_cast<float>(step) / static_cast<float>(count - 1);
+        if (vintage <= 0.0f || slot >= count - 1)
+            return scale * base;
+        // Break uniform integer-multiple comb beating across interior unison voice cards.
+        const float jitter = trim(static_cast<uint32_t>(slot), 9u) * (0.26f * vintage / static_cast<float>(count - 1));
+        return scale * std::clamp(base + jitter, -1.0f, 1.0f);
     }
 };
 
@@ -63,18 +80,8 @@ inline float pan(int slot, int count)
 inline float centerShare(float count, float body)
 {
     const float sides = count - 1.0f;
-    const float maximum = std::max(0.9f, sides / (sides + 0.65f * 0.65f));
+    const float maximum = std::max(0.81f, sides / (sides + 0.81f * 0.81f));
     return (1.0f - body) / count + body * maximum;
-}
-
-// Each lane is a permanent trim on one physical voice, independent of note allocation.
-inline float trim(uint32_t card, uint32_t lane)
-{
-    uint32_t x = (card + 1u) * 0x9e3779b9u + (lane + 1u) * 0x85ebca6bu;
-    x = (x ^ (x >> 16)) * 0x7feb352du;
-    x = (x ^ (x >> 15)) * 0x846ca68bu;
-    x ^= x >> 16;
-    return static_cast<float>(x >> 8) * (1.0f / 8388608.0f) - 1.0f;
 }
 
 

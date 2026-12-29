@@ -3,12 +3,18 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.4.1
+- Hardware-calibrated PA397 oscillator waveshapers across 8-voice V3340/V3320 captures: diode-folder triangle turnaround rounding (`H3 = -19.7 dBc`, `H5 = -28.7 dBc`, `H2 = -42.6 dBc`, `0.3 dB` STFT distance across four octaves) and deconvolved sawtooth integrator charging curvature (`0.012`).
+- Widened PA397 filter input OTA headroom (`L = 3.45`) with subtle quadratic pair asymmetry (`0.0085`), cutting dual-saw fifth intermodulation (`IMD2`/`IMD3`) by `23 dB` (`-46 / -53 dBc`, matching hardware `-46.6 / -51.3 dBc`).
+- Calibrated 4-pole PA397 ladder limit-cycle startup, feedback VCA headroom (`1.85 -> 0.496`), and stage rail (`4.6 -> 5.94`), cutting cold self-oscillation onset from `160..800+ ms` to `< 2.5 ms`, tightening harmonic entrainment capture bandwidth by `1.65x`, slashing resonant formant droop under `+24 dB` input overdrive from `-86` to `-6.6` cents, and unifying 2-pole stage headroom (`11.3 dB/oct` stopband).
+- Refined 8-card physical voice tolerances (`±16.2` cents cutoff peak / `9.35` cents std, `±2.2%` resonance, `±3.8%` envelope timing, `±0.22 dB` VCA gain), routed audio white noise directly past the modulation-only LPF, and added non-uniform deterministic `AnalogUnison` interior card dispersion with balanced stereo body width.
+
 ## 0.4.0
-- Vectorized the 4x/2x oversampled 4-pole and 2-pole PA397/Curtis ladder filter, half-band allpass cascades, cutoff prewarping, and VCA saturation 4 voices wide in SSE2 (`__m128`) with algebraically fused OTA stage gains and zero-source silent-layer voice skipping, cutting polyphonic real-time CPU load by ~3x while maintaining `>105 dB` null-test SNR.
+- Vectorized the 4x/2x oversampled 4-pole and 2-pole PA397 ladder filter, half-band allpass cascades, cutoff prewarping, and VCA saturation 4 voices wide in SSE2 (`__m128`) with algebraically fused OTA stage gains and zero-source silent-layer voice skipping, cutting polyphonic real-time CPU load by ~3x while maintaining `>105 dB` null-test SNR.
 - Transposed the 16-tap polyphase BLEP table into contiguous cache lines, skipped silent sub-oscillator and unsynced silent Osc 2 BLEP passes, replaced per-sample full target re-evaluation on fast modulation with masked delta updates, added a 576-voice active bitmask, and enabled `ClangCL` (`-O3`) on Windows builds.
 
 ## 0.3.9
-- Hardware-calibrated 4-pole Curtis ladder resonance taper (`Q` progression up to 78%), high-`Q` output-buffer OTA harmonic saturation (`~-29 dBc` `H2`, `~-31 dBc` `H3` at self-oscillation with `0.1`-cent tracking across four octaves), and mid/high-resonance passband body (`1 + 0.45k`).
+- Hardware-calibrated 4-pole PA397 ladder resonance taper (`Q` progression up to 78%), high-`Q` output-buffer OTA harmonic saturation (`~-29 dBc` `H2`, `~-31 dBc` `H3` at self-oscillation with `0.1`-cent tracking across four octaves), and mid/high-resonance passband body (`1 + 0.45k`).
 - Calibrated 8-voice post-autotune component tolerances (`±9.0` cents cutoff, `±2.2%` resonance, `±3.6%` envelope timing scaled by Vintage Drift, `±0.22 dB` VCA gain, and `±3.2` cents per-card idle oscillator trim), static-dominant `OSC SLOP` thermal dispersion, `100%` nominal `Vintage Drift` default (`0.50`), and `8.8 Hz / 14.8 kHz` analog output-stage coupling filters.
 - Fixed headless `Leds::tip()` hit-testing so `OpenAMR2Shot` tooltip verification is independent of desktop cursor coordinates.
 

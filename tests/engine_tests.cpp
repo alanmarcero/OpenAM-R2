@@ -9,11 +9,13 @@
 #include "P08Syx.h"
 #include "Rev2Syx.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -4857,6 +4859,147 @@ int main(int argc, char **argv)
             checkModeRelease(LM_STACK, false);
             checkModeRelease(LM_SPLIT, false);
             checkModeRelease(LM_SINGLE, true);
+        }
+
+        // PA397 hardware-calibrated contracts: < 5 ms self-oscillation onset from cold silence, diode-folder triangle
+        // harmonics, low dual-saw fifth IMD, non-uniform analog unison voice gaps, and scalar vs 4-voice SIMD parity.
+        {
+            auto coldSelfOscRms5ms = [](int reso, int note) {
+                Program p;
+                programInit(p);
+                p.layer[0][L_O1_SHAPE] = SH_OFF;
+                p.layer[0][L_O2_SHAPE] = SH_OFF;
+                p.layer[0][L_NOISE] = 0;
+                p.layer[0][L_CUTOFF] = 45;
+                p.layer[0][L_KEYAMT] = 64;
+                p.layer[0][L_RESO] = (int16_t)reso;
+                Engine e;
+                e.prepare(48000.0);
+                e.setProgram(p);
+                e.noteOn(note, 1.0f);
+                return run(e, 240).rms;
+            };
+            const float onset100 = coldSelfOscRms5ms(100, 36);
+            const float onset114 = coldSelfOscRms5ms(114, 36);
+            const float onset127 = coldSelfOscRms5ms(127, 36);
+            CHECK(onset100 < 1e-4f && onset114 > 0.004f && onset127 > 0.015f,
+                  "PA397 4-pole cold self-oscillation 5 ms RMS out of bounds: res100=%.6f res114=%.5f res127=%.5f",
+                  onset100, onset114, onset127);
+
+            Program triP;
+            programInit(triP);
+            triP.layer[0][L_O1_SHAPE] = SH_TRI;
+            const auto triWave = noteSamples(triP, 57);
+            const float triA1 = amplitudeAt(triWave, 220.0);
+            const float triH2 = 20.0f * std::log10(amplitudeAt(triWave, 440.0) / triA1);
+            const float triH3 = 20.0f * std::log10(amplitudeAt(triWave, 660.0) / triA1);
+            CHECK(triH2 > -48.0f && triH2 < -40.5f && triH3 > -20.4f && triH3 < -19.2f,
+                  "PA397 triangle folder harmonics out of range: H2=%.2f dBc H3=%.2f dBc", triH2, triH3);
+
+            Program fifthP;
+            programInit(fifthP);
+            fifthP.layer[0][L_O1_SHAPE] = SH_SAW;
+            fifthP.layer[0][L_O2_SHAPE] = SH_SAW;
+            fifthP.layer[0][L_O2_FREQ] = 31;
+            fifthP.layer[0][L_OSC_MIX] = 64;
+            fifthP.layer[0][L_CUTOFF] = 115;
+            fifthP.layer[0][L_RESO] = 0;
+            const auto fifthWave = noteSamples(fifthP, 48);
+            const double f1 = 440.0 * std::exp2((48.0 - 69.0) / 12.0);
+            const double f2 = 440.0 * std::exp2((55.0 - 69.0) / 12.0);
+            const float aRef = amplitudeAt(fifthWave, f1);
+            const float imd2Db = 20.0f * std::log10(amplitudeAt(fifthWave, f1 + f2) / aRef);
+            const float imd3Db = 20.0f * std::log10(amplitudeAt(fifthWave, 2.0 * f1 + f2) / aRef);
+            CHECK(imd2Db < -38.0f && imd3Db < -44.0f,
+                  "PA397 dual-saw fifth IMD too high: IMD2=%.2f dBc IMD3=%.2f dBc", imd2Db, imd3Db);
+
+            openam_unison::Settings sAn{2, 1.0f, 1.0f};
+            openam_unison::Settings sClean{2, 0.0f, 1.0f};
+            std::array<float, 8> detAn = {sAn.detune(0, 8), sAn.detune(1, 8), sAn.detune(2, 8), sAn.detune(3, 8),
+                                          sAn.detune(4, 8), sAn.detune(5, 8), sAn.detune(6, 8), sAn.detune(7, 8)};
+            std::array<float, 8> detCl = {sClean.detune(0, 8), sClean.detune(1, 8), sClean.detune(2, 8), sClean.detune(3, 8),
+                                          sClean.detune(4, 8), sClean.detune(5, 8), sClean.detune(6, 8), sClean.detune(7, 8)};
+            std::sort(detAn.begin(), detAn.end());
+            std::sort(detCl.begin(), detCl.end());
+            std::array<float, 8> diffAn{}, diffCl{};
+            std::adjacent_difference(detAn.begin(), detAn.end(), diffAn.begin());
+            std::adjacent_difference(detCl.begin(), detCl.end(), diffCl.begin());
+            const auto [minAn, maxAn] = std::minmax_element(diffAn.begin() + 1, diffAn.begin() + 4);
+            const auto [minCl, maxCl] = std::minmax_element(diffCl.begin() + 1, diffCl.begin() + 4);
+            CHECK((*maxAn - *minAn) > 0.04f && (*maxCl - *minCl) < 1e-5f,
+                  "AnalogUnison 8-voice gap spread: analog=%.4f clean=%.6f", *maxAn - *minAn, *maxCl - *minCl);
+
+            auto checkBatchParity = [](int reso) {
+                Program p1;
+                programInit(p1);
+                p1.layer[0][L_O1_SHAPE] = SH_SAW;
+                p1.layer[0][L_O1_RESET] = 1;
+                p1.layer[0][L_O2_RESET] = 1;
+                p1.layer[0][L_CUTOFF] = 104;
+                p1.layer[0][L_RESO] = (int16_t)reso;
+                p1.layer[0][L_PGM_VOL] = 50;
+                Program p4 = p1;
+                p4.layer[0][L_UNISON] = 1;
+                p4.layer[0][L_UNI_MODE] = 3;
+                p4.layer[0][L_UNI_DETUNE] = 0;
+                p4.layer[0][L_UNI_WIDTH] = 0;
+                Engine e1, e4;
+                e1.prepare(48000.0);
+                e4.prepare(48000.0);
+                e1.setVolume(0.35f);
+                e4.setVolume(0.35f);
+                e1.setVintageDriftScale(0.0f);
+                e4.setVintageDriftScale(0.0f);
+                e1.setAnalogUnison(0, 0.0f, 0.0f);
+                e4.setAnalogUnison(0, 0.0f, 0.0f);
+                e1.setProgram(p1);
+                e4.setProgram(p4);
+                e1.noteOn(48, 1.0f);
+                e4.noteOn(48, 1.0f);
+                std::vector<float> sL(1024), sR(1024), bL(1024), bR(1024);
+                e1.render(sL.data(), sR.data(), 1024);
+                e4.render(bL.data(), bR.data(), 1024);
+                return std::inner_product(sL.begin(), sL.end(), bL.begin(), 0.0f,
+                                          [](float a, float b) { return std::max(a, b); },
+                                          [](float s, float b) { return std::fabs(2.0f * s - b); });
+            };
+            const float errR0 = checkBatchParity(0);
+            const float errR72 = checkBatchParity(72);
+            const float errR96 = checkBatchParity(96);
+            CHECK(errR0 < 1e-4f && errR72 < 1e-4f && errR96 < 1e-4f,
+                  "Scalar voiceChunk vs SIMD runVoiceBatch4 mismatch: r0=%.6f r72=%.6f r96=%.6f",
+                  errR0, errR72, errR96);
+
+            auto drivenFormantHz = [](int oscMix) {
+                Program p;
+                programInit(p);
+                p.layer[0][L_O1_SHAPE] = SH_SAW;
+                p.layer[0][L_O2_SHAPE] = SH_OFF;
+                p.layer[0][L_O1_RESET] = 1;
+                p.layer[0][L_OSC_MIX] = (int16_t)oscMix;
+                p.layer[0][L_CUTOFF] = 104;
+                p.layer[0][L_RESO] = 86;
+                const auto wave = noteSamples(p, 24);
+                const double f0 = 440.0 * std::exp2((24.0 - 69.0) / 12.0);
+                const std::array<double, 5> freqs = {23.0 * f0, 24.0 * f0, 25.0 * f0, 26.0 * f0, 27.0 * f0};
+                const std::array<double, 5> weights = {
+                    std::pow((double)amplitudeAt(wave, freqs[0]), 4.0),
+                    std::pow((double)amplitudeAt(wave, freqs[1]), 4.0),
+                    std::pow((double)amplitudeAt(wave, freqs[2]), 4.0),
+                    std::pow((double)amplitudeAt(wave, freqs[3]), 4.0),
+                    std::pow((double)amplitudeAt(wave, freqs[4]), 4.0),
+                };
+                const double wSum = std::accumulate(weights.begin(), weights.end(), 1e-30);
+                return std::inner_product(freqs.begin(), freqs.end(), weights.begin(), 0.0) / wSum;
+            };
+            const double fSoft = drivenFormantHz(119);
+            const double fMid = drivenFormantHz(64);
+            const double fHot = drivenFormantHz(0);
+            const double pullMidCents = 1200.0 * std::log2(fMid / fSoft);
+            const double pullCents = 1200.0 * std::log2(fHot / fSoft);
+            CHECK(std::fabs(pullMidCents) < 35.0 && std::fabs(pullCents) < 35.0,
+                  "PA397 4-pole resonant formant pulled mid=%.2f hot=%.2f cents under +24 dB input drive (soft=%.1f Hz hot=%.1f Hz)",
+                  pullMidCents, pullCents, fSoft, fHot);
         }
     }
     std::printf(fails ? "%d FAILED\n" : "all passed\n", fails);
