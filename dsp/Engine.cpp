@@ -133,18 +133,17 @@ inline float velAmt(float amt, int velocity, float vel)
 {
     return clampf(amt + (amt < 0.0f ? -1.0f : 1.0f) * (float)velocity * vel, -127.0f, 127.0f);
 }
-/* estimate: the 4-pole's resonance (0..1) as f4's feedback, from REEVES's Q up to 78 % (0.6 at 20 %, 1.4 at 40 %,
- * 2.75 at 50 %), then straight to 1.2 so it sings from RESONANCE 112 ('08 bank BD sings at 114, Drop Da Bomb at
- * 116). (Q is a 2-pole section's after a neutral one; f4 sings from about k 1.04.) */
+// 4-pole resonance (0..1) -> feedback k: Curtis 4-pole Q curve up to 78 % (0.88 at 20 %, 1.42 at 40 %,
+// 2.15 at 50 %), then linear to 1.2 so self-oscillation starts at RESONANCE 112 ('08 BD at 114, Drop Da Bomb at 116).
 inline float reso4(float r)
 {
     static const float R[5] = {0.0f, 0.2f, 0.4f, 0.5f, 1.0f};
-    static const float Q[5] = {0.5f, 0.6f, 1.4f, 2.75f, 25.0f};
+    static const float Q[5] = {0.5f, 0.88f, 1.42f, 2.15f, 30.4f};
     static const float S[4] = {
-        std::log2(0.6f / 0.5f) / 0.2f,
-        std::log2(1.4f / 0.6f) / 0.2f,
-        std::log2(2.75f / 1.4f) / 0.1f,
-        std::log2(25.0f / 2.75f) / 0.5f
+        std::log2(0.88f / 0.5f) / 0.2f,
+        std::log2(1.42f / 0.88f) / 0.2f,
+        std::log2(2.15f / 1.42f) / 0.1f,
+        std::log2(30.4f / 2.15f) / 0.5f
     };
     auto kOf = [](float x) {
         int i = 0;
@@ -189,10 +188,11 @@ Engine::Engine()
         V[i].seed = 0x1234567u + 7919u * (uint32_t)i;
         V[i].panSlot = PAN_SLOT[i % MAXV];
         if (i > 0) {
-            V[i].calCut = rndF(calSeed) * 0.0045f;        /* +-5.4 cents filter cutoff spread */
-            V[i].calRes = 1.0f + rndF(calSeed) * 0.015f;  /* +-1.5 % resonance spread */
-            V[i].calEnv = 1.0f + rndF(calSeed) * 0.025f;  /* +-2.5 % envelope time spread */
-            V[i].calGain = 1.0f + rndF(calSeed) * 0.025f; /* +-0.22 dB VCA gain spread */
+            // Post-autotune 8-voice Curtis voice-card component tolerances (voice 0 centered).
+            V[i].calCut = rndF(calSeed) * 0.0075f;
+            V[i].calRes = 1.0f + rndF(calSeed) * 0.022f;
+            V[i].calEnv = 1.0f + rndF(calSeed) * 0.036f;
+            V[i].calGain = 1.0f + rndF(calSeed) * 0.025f;
         }
     }
 }
@@ -223,8 +223,8 @@ void Engine::prepare(double sampleRate)
         ly.dcL = ly.dcR = ly.dcxL = ly.dcxR = 0.0f;
         ly.lpL = ly.lpR = 0.0f;
     }
-    dcR = std::exp(-2.0f * PI * 8.0f / sr);
-    lpK = 1.0f - std::exp(-2.0f * PI * 15000.0f / sr);
+    dcR = std::exp(-2.0f * PI * 8.8f / sr);
+    lpK = 1.0f - std::exp(-2.0f * PI * 14800.0f / sr);
     noiseLpK = 1.0f - std::exp(-2.0f * PI * 14000.0f / sr);
     volNow = vol;
     for (float &c : ctl)
@@ -863,9 +863,9 @@ void Engine::assignRoles(int l, int note, int base, const int *indices, int coun
             v.o1.ph = 0.5f + 0.5f * openam_unison::trim(static_cast<uint32_t>(i), 13);
             v.o2.ph = 0.5f + 0.5f * openam_unison::trim(static_cast<uint32_t>(i), 14);
             v.flip = openam_unison::trim(static_cast<uint32_t>(i), 15) < 0.0f ? -1.0f : 1.0f;
-            const double card1 = std::exp2(static_cast<double>(openam_unison::trim(static_cast<uint32_t>(i), 0)) * 1.4
+            const double card1 = std::exp2(static_cast<double>(openam_unison::trim(static_cast<uint32_t>(i), 0)) * 3.2
                                            * static_cast<double>(unison.vintage) / 1200.0);
-            const double card2 = std::exp2(static_cast<double>(openam_unison::trim(static_cast<uint32_t>(i), 1)) * 1.4
+            const double card2 = std::exp2(static_cast<double>(openam_unison::trim(static_cast<uint32_t>(i), 1)) * 3.2
                                            * static_cast<double>(unison.vintage) / 1200.0);
             inc1 = baseInc1 * card1;
             inc2 = baseInc2 * card2;
@@ -1586,23 +1586,25 @@ void Engine::envChunk(Env &e, int ei, const Voice &v, const int16_t *P, float *t
 {
     static const int BASE[3] = {L_FDEL, L_ADEL, L_E3DEL};
     const int16_t *Q = P + BASE[ei];
-    /* all three envelopes: the attack aims past full to reach it on time */
+    const bool analog = unison.model && v.uniCount >= 2 && !(P[L_O1_RESET] && P[L_O2_RESET]);
+    const float calEnv = 1.0f + (v.calEnv - 1.0f) * (analog ? vintageDriftScale * unison.vintage : vintageDriftScale);
+    // Aim attack ~9 % past full so the one-pole exponential reaches 1.0 on time.
     switch (e.st) {
     case ES_ATT: {
         constexpr float c = 2.5f;
-        constexpr float over = 0.08942549f; /* exp(-2.5) / (1 - exp(-2.5)) */
-        float T = attSec((float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT]) * v.calEnv;
+        constexpr float over = 0.08942549f;
+        float T = attSec((float)Q[1] + v.dst[MD_FENV_ATT + ei] + v.dst[MD_ENV_ATT]) * calEnv;
         *tgt = 1.0f + over;
         *k = 1.0 - std::exp(-c / ((double)T * sr));
         break;
     }
     case ES_DEC:
         *tgt = (float)Q[3] / 127.0f;
-        *k = 1.0 - std::exp(-4.6 / ((double)attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * v.calEnv * sr));
+        *k = 1.0 - std::exp(-4.6 / ((double)attSec((float)Q[2] + v.dst[MD_FENV_DEC + ei] + v.dst[MD_ENV_DEC]) * calEnv * sr));
         break;
     case ES_REL:
         *tgt = 0.0f;
-        *k = 1.0 - std::exp(-4.6 / ((double)relSec((float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL]) * v.calEnv * sr));
+        *k = 1.0 - std::exp(-4.6 / ((double)relSec((float)Q[4] + v.dst[MD_FENV_REL + ei] + v.dst[MD_ENV_REL]) * calEnv * sr));
         break;
     default:
         *tgt = e.st == ES_DELAY ? (float)e.v : 0.0f;
@@ -1703,17 +1705,17 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     v.dst[MD_OFF] = 0.0f;
     const float *d = v.dst;
 
-    /* OSC SLOP: per-note thermal offset plus slow organic wander ('08 SLOP 0..5 spans up to 10 cents) */
+    // OSC SLOP: static per-note voice-card dispersion plus slow thermal wander ('08 SLOP 0..5 spans up to 10 cents).
     float slopRawBase = (float)P[L_SLOP];
     float slopRate = clampf(slopRawBase + d[MD_SLOP], 0.0f, 127.0f);
     float slopInitCents = prog.fromP08 ? minf(slopRate, 14.0f) : slopRate * (14.0f / 127.0f);
     if (slopInitCents > 0.0f) {
         if (--v.drn <= 0) {
-            v.dt1 = rndF(v.seed) * 0.75f * slopInitCents;
-            v.dt2 = rndF(v.seed) * 0.75f * slopInitCents;
-            v.drn = (int)((0.2f + 0.5f * (float)(rndU(v.seed) & 1023u) / 1023.0f) / dt);
+            v.dt1 = rndF(v.seed) * 0.50f * slopInitCents;
+            v.dt2 = rndF(v.seed) * 0.50f * slopInitCents;
+            v.drn = (int)((0.40f + 0.85f * (float)(rndU(v.seed) & 1023u) / 1023.0f) / dt);
         }
-        float kd = 1.0f - std::exp(-dt / 0.35f);
+        float kd = 1.0f - std::exp(-dt / 0.65f);
         v.dr1 += (v.dt1 - v.dr1) * kd;
         v.dr2 += (v.dt2 - v.dr2) * kd;
     } else {
@@ -1740,7 +1742,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     for (int i = 0; i < 3; i++)
         envChunk(v.e[i], i, v, P, &et[i], &ek[i]);
     /* the filter: ZDF cutoff in its units (0..164 over ten octaves from 20 Hz) */
-    const float cut20 = 23.86f + 15.4868f;   /* theoretical 20 Hz reference, compensated for OTA self-osc compression */
+    const float cut20 = 23.758f + 15.4868f;
     /* analog DAC/RC knob smoothing over ~2.5 ms: keeps sweeps instantaneous without stepping/crackle */
     {
         float ka = v.smOk ? 1.0f - std::exp(-dt / 0.0025f) : 1.0f;
@@ -1775,8 +1777,8 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
     auto evalTargets = [&](const float *dm, float *outTgt, Wave &ow1, Wave &ow2, float *outN1 = nullptr) {
         float srRaw = clampf(slopRawBase + dm[MD_SLOP], 0.0f, 127.0f);
         float srCents = prog.fromP08 ? minf(srRaw, 14.0f) : srRaw * (14.0f / 127.0f);
-        float sl1 = srCents > 0.0f ? (v.dr1 + 0.45f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
-        float sl2 = srCents > 0.0f ? (v.dr2 + 0.45f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
+        float sl1 = srCents > 0.0f ? (v.dr1 + 0.62f * v.ds1 * srCents) * vintageDriftScale : 0.0f;
+        float sl2 = srCents > 0.0f ? (v.dr2 + 0.62f * v.ds2 * srCents) * vintageDriftScale : 0.0f;
         float n1Val = k1 + (float)(P[L_O1_FREQ] - 24) + (P[L_O1_FINE] - 50) * 0.01f + (sl1 + uniDet) * 0.01f
                       + bendS + dm[MD_OSC1_FREQ] + dm[MD_OSC_FREQ];
         if (outN1 != nullptr)
@@ -1924,17 +1926,20 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
             v.f[1] = y1 + v1;
             return y1;
         }
+        const float wRes = k > 0.65f ? minf((k - 0.65f) * (1.0f / 0.55f), 1.0f) : 0.0f;
+        const float fbComp = 4.5f - 3.15f * wRes;
+        const float poleRail = 2.8f + 0.8f * wRes;
         float S = g1 * (G * (G * (G * v.f[0] + v.f[1]) + v.f[2]) + v.f[3]);
         float G2 = G * G, G4 = G2 * G2;
         float y3Lin = (G4 * xi + S) / (1.0f + 4.0f * k * G4);
-        float kEff = k / (1.0f + 4.5f * y3Lin * y3Lin);
+        float kEff = k / (1.0f + fbComp * y3Lin * y3Lin);
         float u0 = (xi - 4.0f * kEff * S) / (1.0f + 4.0f * kEff * G4);
         float d0 = g1 * (u0 - v.f[0]), y0p = G * u0 + g1 * v.f[0];
         float d1 = g1 * (y0p - v.f[1]), y1p = G * y0p + g1 * v.f[1];
         float d2 = g1 * (y1p - v.f[2]), y2p = G * y1p + g1 * v.f[2];
         float d3 = g1 * (y2p - v.f[3]);
-        float g0 = g * otaGain(d0, 2.8f), g1s = g * otaGain(d1, 2.8f);
-        float g2s = g * otaGain(d2, 2.8f), g3 = g * otaGain(d3, 2.8f);
+        float g0 = g * otaGain(d0, poleRail), g1s = g * otaGain(d1, poleRail);
+        float g2s = g * otaGain(d2, poleRail), g3 = g * otaGain(d3, poleRail);
         float G0 = g0 / (1.0f + g0), G1 = g1s / (1.0f + g1s);
         float G2s = g2s / (1.0f + g2s), G3 = g3 / (1.0f + g3);
         float q0 = (1.0f - G0) * v.f[0], q1 = (1.0f - G1) * v.f[1];
@@ -1949,7 +1954,14 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         v.f[2] = y2 + v2;
         float v3 = G3 * (y2 - v.f[3]), y3 = v3 + v.f[3];
         v.f[3] = y3 + v3;
-        return y3;
+        if (wRes <= 0.0f)
+            return y3;
+        // High-Q output buffer OTA asymmetry and soft saturation (~-29 dBc H2, ~-31 dBc H3 at full resonance)
+        // applied outside the 4-pole phase loop so self-oscillation pitch stays exact across octaves.
+        const float y3Sq = y3 * y3;
+        const float yOdd = 0.73f * softT(y3 * (1.0f / 0.73f)) - y3;
+        const float yEven = 0.155f * y3Sq / (1.0f + 0.6f * y3Sq);
+        return y3 + wRes * (yOdd + yEven);
     };
 
     float cachedPan = 99.0f, gl = 1.0f, gr = 1.0f;
@@ -2115,7 +2127,7 @@ void Engine::voiceChunk(Voice &v, float *Lo, float *Ro)
         } else {
             y = stepSub(x, o1);
         }
-        y *= pole4 ? (1.0f + 0.30f * res) : (1.0f / (1.0f + 0.16f * maxf(res - 0.5858f, 0.0f)));
+        y *= pole4 ? (1.0f + 0.45f * res) : (1.0f / (1.0f + 0.16f * maxf(res - 0.5858f, 0.0f)));
         /* PA397 on-chip DCO-to-VCA oscillator bleed (~-90 dB, preserving 24 dB/oct filter stopband) */
         y += 3e-5f * rawOsc;
 

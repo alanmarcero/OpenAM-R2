@@ -576,7 +576,8 @@ public:
         swtd::Found f;
         f.param = param ? param() : nullptr;
         if (!tipNames.empty() && !at.empty()) {
-            const int idx = juce::jlimit(0, (int)tipNames.size() - 1, nearestLed(pt.toFloat()));
+            const int raw = getPeer() != nullptr && getLocalBounds().contains(pt) ? nearestLed(pt.toFloat()) : 0;
+            const int idx = juce::jlimit(0, (int)tipNames.size() - 1, raw);
             f.label = tipNames[(size_t)idx];
             return f;
         }

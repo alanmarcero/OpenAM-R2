@@ -615,7 +615,7 @@ struct RtSettings
     int notePriority = 0;
     int scaleLockRoot = 0;
     int scaleLockType = 0;
-    float vintageDrift = 0.15f;
+    float vintageDrift = 0.50f;
     float voiceSpread = 0.0f;
     int unisonModel = 1;
     float unisonVintage = 1.0f;

@@ -3,6 +3,11 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.3.9
+- Hardware-calibrated 4-pole Curtis ladder resonance taper (`Q` progression up to 78%), high-`Q` output-buffer OTA harmonic saturation (`~-29 dBc` `H2`, `~-31 dBc` `H3` at self-oscillation with `0.1`-cent tracking across four octaves), and mid/high-resonance passband body (`1 + 0.45k`).
+- Calibrated 8-voice post-autotune component tolerances (`±9.0` cents cutoff, `±2.2%` resonance, `±3.6%` envelope timing scaled by Vintage Drift, `±0.22 dB` VCA gain, and `±3.2` cents per-card idle oscillator trim), static-dominant `OSC SLOP` thermal dispersion, `100%` nominal `Vintage Drift` default (`0.50`), and `8.8 Hz / 14.8 kHz` analog output-stage coupling filters.
+- Fixed headless `Leds::tip()` hit-testing so `OpenAMR2Shot` tooltip verification is independent of desktop cursor coordinates.
+
 ## 0.3.8
 - Display the plugin version in the bottom-right corner of the hover info bar, clear of hover text and the resize grip.
 
