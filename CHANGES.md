@@ -3,6 +3,10 @@
 The newest first. To release a new version, raise the number in VERSION and put its notes here under
 "## <the new number>".
 
+## 0.4.3
+- Added interactive one-click MIDI Learn across all 230 parameters with top-level right-click / Alt-click `MIDI Learn` and `MIDI Unlearn (CC N)` menu items, a pulsing floating editor banner with Esc/click cancel and learned confirmation, live hover-bar parameter display, and host-display dirty notifications.
+- Guarded MIDI Learn against DAW channel mode messages (`CC 120-127`) and routed `CC 64` (sustain) and `CC 0/32` through `MidiCcMapping` before default performance handlers so any CC `0-119` can be learned and mapped cleanly without affecting unmapped sustain.
+
 ## 0.4.2
 - Calibrated high-frequency (`1..6 kHz`) 4-pole PA397 sub-Hopf resonant `Q` and frequency-dependent Hopf threshold shift from 8-voice V3320 captures (`+5..+7.5 dB` peak-over-passband lift across `2.4..5.7 kHz` at `RESO 94..101`, `RESO 106` crossing Hopf above `2.5 kHz` while staying silent below `1 kHz`, and `0.0`-cent shift to `RESO 127` self-oscillation tuning).
 - Added per-substep `2x/4x` oversampled prewarped cutoff `g(t)` interpolation and slew-rate dynamic feedback relief across fast 4-pole filter sweeps, preserving downward zap-kick limit-cycle punch and upward/downward resonant acid-chirp harmonic transients with `< 1e-6` scalar-vs-SIMD parity and `0.112` `ECO` / `0.142` `HIGH` 24-voice real-time CPU load.

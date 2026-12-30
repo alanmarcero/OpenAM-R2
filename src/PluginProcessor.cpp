@@ -996,11 +996,6 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
             midiCc.clearPerformance();
             return;
         }
-        if (cc == 64) {
-            const bool down = raw >= 64;
-            engine.sustain(rt.sustainInverted ? !down : down);
-            return;
-        }
         dataEntry(cc, raw);                       /* (NRPN data entry works on a mapped CC too) */
         if (midiCc.applyCc(cc, raw)) {
             sendParams();
@@ -1009,6 +1004,11 @@ void ReevesProcessor::handleMidi(const juce::MidiMessage &m)
         switch (cc) {
         case 0: bankMsb = raw; break;
         case 32: bankLsb = raw; break;
+        case 64: {
+            const bool down = raw >= 64;
+            engine.sustain(rt.sustainInverted ? !down : down);
+            break;
+        }
         case 1:
             engine.modWheel(v);
             modWheelNow.store(v, std::memory_order_relaxed);

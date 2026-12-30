@@ -798,6 +798,51 @@ int main(int argc, char **argv)
         proc.command(ReevesProcessor::C_PANIC);
         block({});
         check(outNotes > 0, "arpeggiator emits MIDI Note-On events on plugin MIDI output");
+
+        /* Interactive MIDI Learn: CC 120/121/123 ignored, CC 64 learned & applied immediately, flushHostNotification(), unlearn */
+        {
+            const auto learnId = ReevesProcessor::layerId(0, rv::L_CUTOFF);
+            proc.loadBasicProgram();
+            proc.setValue(0, rv::L_CUTOFF, 90);
+            proc.midiCc.assignCc(learnId, -1);
+            proc.midiCc.startLearn(learnId);
+            const bool armed = proc.midiCc.isLearning(learnId) && proc.midiCc.learningDisplayName() == "A Cutoff";
+
+            juce::MidiBuffer modeMsgs;
+            modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+            modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 4);
+            modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 8);
+            block(modeMsgs);
+            const bool ignoredMode = proc.midiCc.isLearning(learnId) && proc.midiCc.assignment(learnId) == -1;
+
+            juce::MidiBuffer learnCc64;
+            learnCc64.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+            block(learnCc64);
+            const bool bound64 = !proc.midiCc.isLearning() && proc.midiCc.assignment(learnId) == 64;
+            const bool appliedNow = proc.value(0, rv::L_CUTOFF) == 0;
+            const bool hostNotified = proc.midiCc.flushHostNotification() && !proc.midiCc.flushHostNotification();
+
+            proc.midiCc.assignCc(learnId, -1);
+            block({});
+            const bool unlearned = proc.midiCc.assignment(learnId) == -1 && proc.value(0, rv::L_CUTOFF) == 90;
+
+            /* Unmapped CC 64 resumes holding sustain pedal */
+            juce::MidiBuffer susHold;
+            susHold.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
+            susHold.addEvent(juce::MidiMessage::noteOn(1, 60, (juce::uint8)100), 2);
+            susHold.addEvent(juce::MidiMessage::noteOff(1, 60), 64);
+            block(susHold);
+            float susPeak = 0.0f;
+            for (int b = 0; b < 30; ++b)
+                susPeak = block({});
+            juce::MidiBuffer susUp;
+            susUp.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
+            block(susUp);
+            proc.command(ReevesProcessor::C_PANIC);
+            block({});
+            check(armed && ignoredMode && bound64 && appliedNow && hostNotified && unlearned && susPeak > 0.005f,
+                  "MIDI Learn ignores CC 120/121/123, binds and applies CC 64 immediately, flushes host notification, and restores sustain after unlearn");
+        }
     }
     std::printf("host checks: %d failed\n", fails);
     }
@@ -1321,6 +1366,17 @@ int main(int argc, char **argv)
             const bool blockedInOverlay = !rvEd->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0))
                                        && !rvEd->keyPressed(juce::KeyPress('Z'));
             rvEd->toggleBrowser();
+
+            /* Editor-anchored MIDI Learn banner attaches to ReevesEditor and Esc cancels cleanly */
+            const int kidsBeforeLearn = ed->getNumChildComponents();
+            proc.midiCc.startLearn("a_cutoff", panel);
+            const bool bannerAttached = proc.midiCc.isLearning("a_cutoff")
+                                     && ed->getNumChildComponents() == kidsBeforeLearn + 1;
+            const bool escCanceled = rvEd->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey))
+                                  && !proc.midiCc.isLearning()
+                                  && ed->getNumChildComponents() == kidsBeforeLearn;
+            check(bannerAttached && escCanceled,
+                  "MIDI Learn banner attaches to ReevesEditor and Escape cancels and detaches cleanly");
 
             check(zoom125Ok && rightUpKeptNote && offBoundsReleased && rightUpKeptBend && hideSnappedBend
                       && lockHeldUi && stepLockHeld && blockedInOverlay,

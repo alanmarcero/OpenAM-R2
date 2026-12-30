@@ -3600,6 +3600,10 @@ bool ReevesEditor::keyPressed(const juce::KeyPress &key)
             settingsOverlay->setVisible(false);
             return true;
         }
+        if (proc.midiCc.isLearning()) {
+            proc.midiCc.cancelLearn();
+            return true;
+        }
     }
     if ((browserOverlay != nullptr && browserOverlay->isVisible())
         || (settingsOverlay != nullptr && settingsOverlay->isVisible()))
@@ -3690,6 +3694,13 @@ void ReevesEditor::updateHoverBarFromMouse()
 {
     if (!hoverBar.isVisible())
         return;
+    if (proc.midiCc.isLearning()) {
+        const auto learnName = proc.midiCc.learningDisplayName();
+        hoverBar.setInfo(learnName.isNotEmpty() ? learnName : juce::String("MIDI Learn"),
+                         "Waiting...", -1, false, true,
+                         "Move any MIDI CC (0-119) to bind, or press Esc to cancel");
+        return;
+    }
     const auto screenPos = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition().roundToInt();
     auto *under = juce::Desktop::getInstance().findComponentAt(screenPos);
     if (under != nullptr && (under == &panel || panel.isParentOf(under))) {
